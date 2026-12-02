@@ -137,6 +137,9 @@ This repository's user-facing areas, for `release-notes`'s "Section shape" group
 
 **Why:** an early release draft shipped a blank Enhancements section although its range held over a dozen `template/`-shipped changes a downstream owner directly benefits from: with no definition of "user" for a project shaped like this one, the drafting agent fell back to "no new UI capability" and put every internally-ticketed skill change in the internal bucket.
 
+The two Enhancements headings the skill's "Section shape" orders by are, here: "Changes the project owner will notice" (what the downstream owner, as the human driving a forge-enabled project, needs to know to do their job: a new coordinator routine such as the timer tick triaging unlabelled tickets, a check that now fails their commits or PRs, a renamed field they write) first, then "Changes that improve agents' autonomous work" (better self-review, design checks, guard internals), each grouped by the areas above.
+Behaviour that binds only agents acting under the forge's instructions says "agents", never "anyone": the downstream owner reads "anyone" as including themselves.
+
 ### Contributing to `template/`
 
 - **Forge-owned rule files** live under `template/.forge/`, one topic per file, one sentence per line, so a consuming project's `copier update` conflicts on the sentence that changed rather than a re-wrapped paragraph.

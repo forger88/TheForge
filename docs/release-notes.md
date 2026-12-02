@@ -9,100 +9,155 @@ skill (Enhancements, Bug fixes, Known issues and For integrators, with
 notes as its tag message, per `CLAUDE.md`'s "Tagging a release of this
 repository."
 
-## v0.4.0 (2026-12-01)
+## v0.4.1 (2026-12-02)
 
-A guard-hardening and back-port release: the review gate now fails closed on a partial fetch, a negated clean-context claim and a PR body missing a template field, self-review is restructured into a ranked core with triggered modules, a hook now fails a commit that edits a forge-owned file without logging it, the pin guard rejects a download piped into an interpreter, a second hook rejects a workflow file that is not valid YAML, and a ticket's request-trace field is renamed from `Serves:` to `Request-trace:`.
+This release adds the changes that were merged after the commit v0.4.0 was tagged from, and carries the corrected v0.4.0 notes below. It changes how agents are told to reuse existing helpers, how shared helpers are designed, who may correct the threat model, and how release notes and accepted risks are handled. Sync to v0.4.1, not v0.4.0.
 
 ### Enhancements
 
-#### Review and merge gate
+#### Changes the project owner will notice
 
-- The review-gate check now **requires each review record to name its performer's real tier**, rejects a design- or review-tier claim beside a lower-tier model, and rejects one sub-agent recorded for two entries. (#803)
-- `self-review` now checks that **a pending action's captured context, relevance check and clear-on-change logic live in one place**, and that a stated "cleared on context change" is a real reset. (#793)
-- The pre-merge review-gate check now **fails a PR body that is missing a field of the PR template, or leaves one as the template's placeholder**, project-added fields included. (#935)
-- The pre-merge review-gate script **fails closed on a truncated or empty file list and on a failed or empty fetch**, and is run from `main`'s copy. (#765)
-- The review-gate check **rejects a negated clean-context claim** and finds waiting words anywhere in a review entry. (#783, #796)
-- `self-review` is now **a five-item ranked core plus triggered modules**, replacing the numbered nine parts and the repeat-offender section. (#848)
-- A PR's `Self-review:` entry must now **carry six labelled clauses**, one per core item, or the review-gate check fails it; it is enforced from 2026-12-06. (#849)
-- `self-review` now **flags a copied predicate, mapping or rule as a parallel version** even when a comment beside it names the original. (#933)
-- A fix that adds rules now has to **show each added rule red when removed alone**, and the `tdd` and `self-review` skills name the shapes a rule hides in. (#902)
-- The shipped `tdd` guidance now says that **turning off only the rules of a changed guard, one at a time, is guard-removal verification, not mutation testing**, so a downstream agent needs no check with the human to do it. (#850)
-- The pre-merge gate now **reads its checker, tier mapping and PR template from the local `origin/main` ref after one best-effort fetch**, instead of three contents-API calls, and prints the commit it graded against. (#951)
-- **Every sub-agent dispatch must now name its tier's model** explicitly, and the sub-agent's self-report confirms it. (#926)
-- The pre-merge review-gate script now **also runs the `forge-overrides-log` check against the PR head**, so an unlogged edit to a forge-owned file stops the merge even where no pre-commit hook ran, and it **reads `main` through the fully qualified remote-tracking ref with replace objects off**, so a local branch, tag or replace ref cannot choose what a PR is graded with. (#922, #979)
+##### Release process
 
-#### Feature pipeline and tickets
+- A risk you accept as a permanent boundary of the system's scope is no longer listed as a known issue, while a risk you accept but may revisit still is. (#1014)
 
-- The shipped decisions-log rule now says **newest entries go at the bottom**, ending conflicting order instructions for downstream agents. (#879)
-- A multi-slice design's shared-idioms table now **also names a classification, mapping or derived fact an existing module already owns**, and the design-exit and stage 8 checks verify them. (#934)
-- **Stage 5 now says approved requirements govern** where they differ from the stage 3 design. (#918)
-- A feature built as one ticket via the stage 3 discernment path now **amends its design before build** when the approved wording differs from it. (#924)
-- **Every ticket is now checked against the requirements specification before it is built**, recording the result on a `Requirements:` line; behaviour no requirement or recorded decision covers stops at the spec-only PR path. (#911)
-- A ticket's request-trace field is **renamed from `Serves:` to `Request-trace:`** in every shipped skill, rule and template. (#895)
-- Stage 5 design docs now **name how each claimed downstream effect is checked**, at the earliest slice able to, and stage 8 flags any claim still unverified. (#952)
+#### Changes that improve agents' autonomous work
 
-#### Coordinator and orchestration
+##### Self-review and review
 
-- The coordinator core's codewords are now **short, common words**, enforced by its shape check. (#931)
-- The coordinator now **runs a no-state-label check on every timer tick and sends each unlabelled ticket to triage**, with one canonical state-label list that includes `needs-decision` and `wontfix`; anyone choosing a state label must read the issue's body and every comment first, and only a comment by the owner or an `OWNER`, `MEMBER` or `COLLABORATOR` author counts as the owner's decision; the receipt records the check, and each hit is labelled `needs-triage` at once so a slow triage thread is not sent it twice. (#991, #995)
+- Builders are now told to look for an existing helper before writing one, and the Standards review (one of the two independent reviews before a merge) checks new code for a second version of an existing helper. (#1004)
+- Builders may now make a pure citation or line-number correction to the threat model themselves, without a separate design-tier run of the `security-docs` skill; any change to a security claim still needs that run. (#1007)
 
-#### Security and threat model
+##### Release process
 
-- The worktree setup script now **runs without a prompt only when it matches the reviewed copy on `origin/main`**, and the gate that reads that reference can no longer be fooled by a local branch, tag or replace ref that shadows it. (#942, #977)
+- Release notes that agents draft now explain each change by its effect on you, spell out every check, process and stage they mention, use no bold, and put what you need to know ahead of agent-only improvements. (#1013)
 
-#### Toolchain and guards
+##### Feature design
 
-- A hook now **fails a commit that edits a forge-owned file without logging it** in `docs/forge-overrides.md`. (#807)
-- The pin guard **rejects a download piped into an interpreter** in a Dockerfile or workflow step, and says on every commit that only that check runs until the floating-version checks are added. (#806, #878)
-- **Guard tests now run under a throwaway git config**, so a test that strays onto a real remote fails within seconds instead of hanging on a credential prompt, and a new Default rule says a hook makes no network call and tells you to guard it with a test. (#951)
-- A `workflow-yaml` commit hook **fails a workflow file that is not valid YAML**, which GitHub would otherwise skip silently. (#844)
-- The pinned-dependencies rule and the pin guard's docstring now say that a project's own **manifest check must read every manifest the project lists and every `overrides`-style pin map**, nested entries included; the shipped guard still adds no manifest check. (#947, #961)
+- A multi-slice design's shared-idioms table now also names the input each shared helper takes, and the design-exit check and the stage 8 architecture pass flag a slice that feeds a helper a different input. (#1003)
+
+### Known issues
+
+No change from the v0.4.0 notes, with one addition for projects already on v0.4.0: when you synced to v0.4.0, one integrator step was dropped from the list, so check by hand that `.forge/model-tiers.md` keeps its `<Model family> for <tier>-tier` phrase, because the review-gate tier check reads it and refuses the entry when it is missing. (#1033)
+
+### For integrators
+
+**Breaking changes: none**
+
+- After syncing, `docs/software-development-lifecycle.md` carries a reworded SDLC-078: a risk you accept as a permanent boundary of the system's scope is no longer a known issue, while an accepted risk you may revisit still is; `forge-sync` holds the sync PR at this point until you approve the new wording (SDLC-117), but expect that hold, it is not a sync failure. (#1014)
+
+Plus 12 internal changes.
+
+## v0.4.0 (2026-12-01)
+
+The v0.4.0 tag and its GitHub Release were first published from an earlier commit with an earlier draft of these notes, which left out some changes and described others poorly. These are the corrected notes for the changes in v0.4.0; the few changes merged after the tagged commit are listed under v0.4.1.
+
+This release makes the checks agents must pass before merging a pull request harder to get around, makes agents' reviews of their own work more thorough and easier for you to audit, and has the coordinator triage unlabelled tickets on its own. After syncing, four changes affect how you run your project. The coordinator now looks for open tickets with no state label on its 30-minute timer tick and sends each one to triage, so a ticket you file without a label is picked up instead of sitting unnoticed. `Serves:` is retired as a name for the ticket field that links a ticket to the request it serves, so open tickets that still use it need rewriting to `Request-trace:` (a breaking change; see For integrators). Any commit or merge that edits a file the forge owns (a `.forge/` rule, a shipped skill, script or template) now fails unless that local change is logged in `docs/forge-overrides.md`. And the check agents run on a pull request just before merging it now fails a PR description with a field of your PR template missing or left as placeholder text, and a review record that names no model tier, claims a higher tier than its model, or admits that no independent review ran. The rest of the release improves the quality of agents' autonomous work: self-review becomes five ranked checks recorded one clause each, feature designs follow the requirement wording you approved, and several guard scripts are harder to fool.
+
+### Enhancements
+
+#### Changes the project owner will notice
+
+##### Coordinator and orchestration
+
+- The coordinator now checks for open tickets with no state label at the start of each session and on each 30-minute timer tick that finds work in flight or queued, labels each one `needs-triage` straight away and sends it to a triage thread when one can be started, so a ticket filed without a label gets classified instead of sitting unnoticed. (#991, #995)
+- When agents take a state-label decision from a ticket comment, they now count only a comment written by you or another owner, member or collaborator of the repository, and they read the issue's body and every comment before choosing. (#991, #995)
+- The two words the coordinator quotes to prove it has reloaded its core instructions (the end-of-file codeword and the mid-file check word) are now short, common words, so they are quicker to check. (#931)
+
+##### Feature pipeline and tickets
+
+- `Serves:` is now a retired name for the ticket field that links a ticket to the request it serves: the queue sweep (the routine check for unqueued and mislabelled tickets) lists any open ticket still using it, and the coordinator rewrites it to `Request-trace:` before queuing or handing the ticket out; open tickets need the new name. (#895)
+- Before agents build any ticket, including one that never went through the feature pipeline's design stages, they now check it against the requirements specification and record the result on the ticket's `Requirements:` line; when nothing traces the behaviour, the build stops until a requirements change you approve has merged, and when only an ADR, design document or recorded decision traces it, the build goes ahead and the proposed requirement wording comes to you as a `needs-decision` ticket. (#911)
+- Stage 5 of the feature pipeline (the detailed design document) now follows the requirement wording you approved at stage 4 (requirements approval) wherever it differs from the high-level design reached at stage 3, so the design that gets built matches the requirements you approved. (#918)
+- A feature built as a single ticket straight from stage 3, skipping stage 5, now has its stage 3 design amended before the build starts when the requirement wording you approved at stage 4 differs from it. (#924)
+
+##### Pull requests and the merge gate
+
+- The check agents run on a pull request just before merging it (the pre-merge review-gate check) now fails a PR description that leaves out a field of your PR template, or leaves one as the template's placeholder text, including fields your project added. (#935)
+- Each review recorded on a PR's `Review:` line must now name the model tier that performed it (design-, review-, build- or mechanical-tier); the pre-merge review-gate check rejects a missing tier, a design- or review-tier claim beside a lower-tier model, and one reviewer recorded as two of the independent reviews. (#803)
+- An agent's self-review record on a PR now has one labelled clause for each of its five core checks plus one naming the extra checks the change triggered, so you can see which checks ran; the pre-merge review-gate check enforces this from 2026-12-06. (#849)
+- The pre-merge review-gate check now also fails a PR that edits a forge-owned file without logging it in `docs/forge-overrides.md`, so the merge stops even when the agent's sandbox never ran the commit hooks. (#922)
+
+##### Toolchain and guards
+
+- A commit that edits a forge-owned file (a `.forge/` rule, a shipped skill, script or template) now fails unless the edit is logged in `docs/forge-overrides.md`, so every local departure from what the forge ships is recorded. (#807)
+- A new commit hook fails a GitHub Actions workflow file that is not valid YAML, which GitHub would otherwise skip without running and without reporting it. (#844)
+- The pin guard (the commit hook that checks dependencies are pinned to exact versions) now rejects a download piped straight into an interpreter, such as `curl ... | sh`, in a Dockerfile or workflow step, and says on every commit that this is the only check it runs until your project adds its floating-version checks. (#806, #878)
+- Guard-script tests, which a commit hook runs, now run under a throwaway git config, so a test that reaches for a real remote fails within seconds instead of hanging the commit on a credential prompt, and a new rule says a commit hook makes no network call. (#951)
+
+##### Security and threat model
+
+- The script agents use to set up a worktree for each ticket now runs without a permission prompt only when it is identical to the reviewed copy on `origin/main`, so an unreviewed change to it on a branch prompts you before it runs; a local branch, tag or replace ref can no longer fake that match. (#942, #977)
+
+#### Changes that improve agents' autonomous work
+
+##### Self-review and review
+
+- Self-review (the check an agent runs on its own pull request after the two independent reviews) is now five ranked core checks plus extra checks triggered by what the change touches, replacing about 54 equally weighted checks restated in several places. (#848)
+- Self-review now treats a copied predicate, mapping or rule as a second version to replace with a call to the original, even when a comment beside the copy names the original. (#933)
+- Self-review now checks that a pending action's captured context, its "is this still relevant" check and its clear-on-change logic live in one place, and that a stated "cleared when the context changes" really resets the state. (#793)
+- When an agent's fix adds rules to a guard script, it must now show each added rule going red when that rule alone is removed, and the `tdd` and `self-review` skills list the shapes such rules hide in. (#902)
+- The shipped `tdd` guidance now says that removing a changed guard's rules one at a time is guard-removal verification, which agents do as routine, not mutation testing, which needs your go-ahead, so agents no longer stop to ask you before doing it. (#850)
+- The pre-merge review-gate check now reads its checker, tier mapping and PR template from the local copy of `main` after one best-effort fetch, instead of three GitHub API calls, and prints the commit it graded against; if that fetch fails, it warns and grades against the local copy, which may be stale, while a missing copy still stops the merge; it reads `main` through the full remote-tracking name with replace objects off, so a local branch, tag or replace ref cannot choose the rules a PR is graded with. (#951, #979)
+
+##### Feature design
+
+- A multi-slice design's shared-idioms table (stage 5's list of concerns every build slice must solve the same way) now also names any classification, mapping or derived fact an existing module already owns; the design-exit check and the stage 8 architecture pass flag a slice that re-derives one. (#934)
+- Stage 5 design documents now say how each claimed effect on a later slice (for example, that a record an early slice creates will appear in a later slice's report) is checked, at the earliest slice able to check it, and the stage 8 architecture pass flags any claim still unchecked. (#952)
+- The stage 0 guidance for the pin guard now says a project's own manifest check must read every package manifest the project lists and every `overrides`-style pin map, nested entries included; the shipped guard still adds no manifest check. (#961)
 
 ### Bug fixes
 
 #### Security and threat model
 
-- The SDLC-hold check **passed a sync that had silently rewritten a statement already matching upstream's new wording**, and its account mode did not exit 1 on a locally changed statement. (#729)
+- The check that holds a sync for your approval of changed SDLC statements passed a sync that had silently rewritten a statement already matching upstream's new wording, and its mode that compares your project's statements before and after a sync did not exit 1 on a locally changed statement. (#729)
 
 #### Review and merge gate
 
-- The integrator-steps check **passed a body that addressed none of its items** by matching ids as substrings, mid-sentence or after the section. (#795)
-- The review record's evidence section **named the context word `clean` where the checker requires `clean-context`**. (#832)
+- The pre-merge review-gate check could pass a pull request when GitHub returned a truncated changed-file list or a fetch failed or came back empty, and the wrapper script itself ran from the PR's own branch rather than from `main`. (#765)
+- The pre-merge review-gate check accepted a review entry stating that no independent (clean-context) review had run, and one saying the review was still awaited anywhere but at the start of the entry. (#783, #796)
+- Agents dispatched review sub-agents without naming a model, so the sub-agents ran on the session's default, lower-tier model while the review record claimed review-tier. (#926)
+- The check that lists a release's integrator steps and confirms a sync PR's description addresses each one passed a description that addressed none of them, because it matched step ids as substrings, mid-sentence or after the section. (#795)
+- The review record's evidence section named the context word `clean` where the checker requires `clean-context`. (#832)
+
+#### Feature pipeline and tickets
+
+- The shipped decisions-log rule said newest entries go first while the shipped decisions log said newest go at the bottom, so agents got conflicting instructions. (#879)
 
 #### Toolchain and guards
 
-- A new worktree **could be reported ready with the pre-commit hook missing**, so a ticket could be built with the lint gate silently off. (#811)
-- `release-notes` and `queue-sweep` **read a PR number from a squash commit's subject**, which a custom squash title can replace or omit, so the lookup could fail or read the wrong PR. (#790)
-- A few shipped skills and rule files **had drifted in meaning during the pithiness pass**: the retrofit skill's pin, concrete model names in a queue-sweep example, and an absolute in the coordinator core. (#757)
+- A new worktree could be reported ready with the pre-commit hook missing, so a ticket could be built with the lint gate silently off. (#811)
+- `release-notes` and `queue-sweep` read a PR number from a squash commit's subject, which a custom squash title can replace or omit, so the lookup could fail or read the wrong PR. (#790)
+- A few shipped skills and rule files lost their meaning when their wording was shortened for v0.3.0: the skill for adopting the forge in an existing project told agents to pin it to a commit of `main` instead of the latest release tag, a queue-sweep example named concrete models instead of tiers, and a coordinator-core rule said tickets are "never queued" where its source said they never match the default-queue rule. (#757)
 
 ### Known issues
 
-- The coordinator-core reload proof's quoted `origin/main` sha is self-reported, not independently verified. (#668)
-- A coordinator's reload proof can still be satisfied by a plain grep for the mid-file check word's fixed label; the owner accepted this as residual risk. (ADR-0013)
-- Nothing server-side protects `main`, release tags or `green`; the review gate, neutrality checks and merge-text scan are rules a push credential can skip, and the owner accepted this as residual risk. (#74)
-- A harness that does not follow `@`-imports recursively may load only `.forge/entrypoint.md` and miss the rule files it imports. (#86)
 - A project spread over several repositories has no single point of truth for policy, skills and instructions. (#1)
 - Mermaid rendering still needs a Chromium installed on the machine. (#468)
-- The root copies of shipped guard scripts, including the three `check-merge-text.sh` runs at every merge, are tested only through their `template/scripts/` sources, not at root; the owner accepted this as residual risk. (#606)
-- The example of a badly named branch in the shipped branch-naming rule may not be generic enough for shipped content; the owner accepted this as a known issue. (#724)
 - The integrator-steps check counts release tags as they exist now, so a later release can change an earlier sync's verdict. (#839)
-- The review-gate checker's `Review:` field regex can backtrack quadratically on a crafted PR body; the owner accepted this as residual risk. (#819)
-- A PR that skipped `pre-commit` before merge is guarded only by the pre-merge script's `forge-overrides-log` check and the post-merge health routine; the owner accepted this as residual risk. (#925)
-- The pre-merge and worktree gates trust the local `origin/main` ref as it stands, so a stale or deliberately rewritten ref grades against older rules, and three further reads of `main` go through the short name that a local branch or tag can shadow; the owner accepted both as residual risk. (decisions-log, "Qualify the remaining `origin/main` trust reads")
-- `worktree_setup.py` installs the commit hook with whichever `pre-commit` is on PATH, pinned or not; the owner accepted this as residual risk. (#812)
-- The overrides-log manifest can be rebuilt with any answers-file change, which can hide an unlogged edit; the owner accepted this as residual risk. (#889)
-- One further architecture finding is deferred rather than scheduled (epic #343): logging three unlogged root-only hooks and dropping stale root test copies. (#897)
+- Three architecture findings are deferred rather than scheduled (epic #343): logging three unlogged root-only hooks and dropping stale root test copies, the no-network scan missing a timeout wrapper that takes a separate flag argument, and the worktree setup script's own git calls still honouring replace objects. (#897, #971, #982)
+- A harness that does not resolve `@` imports may load only `.forge/entrypoint.md` and not the rule files it imports, so an agent in it can follow the framing without the rules; `AGENTS.md` tells it to open each imported file by hand. (#86)
+- This repository's root copies of shipped guard scripts are not tested against their template sources, so a hand edit that weakens a root copy passes every hook; only the review gate and the next self-sync would catch it. (#606)
+- Whether the example branch name used in the shipped branch-naming rules and their check's test is generic enough is undecided; it may be too close to a real example. (#724)
+- A crafted pull request body can make the pre-merge review-gate check's pattern for the `Review:` field backtrack for about ten seconds per run, bounded by GitHub's body size limit. (#819)
+- Nothing mechanical stops a pull request that skipped `pre-commit` before merge: the review-gate check does not read the `Tests:` field. (#925)
+- The worktree setup script installs the commit hook with whichever `pre-commit` is first on the path, which may not be the version the project pins. (#812)
+- The manifest that lets the overrides-log check exempt logged edits to forge-owned files can be rebuilt in a commit that also makes a cosmetic change to the Copier answers file, which would exempt an edit that was never logged. (#889)
+- A generated project's pull requests may edit files the forge owns (skills, rule files, guard scripts) without adding the matching entry to the overrides log in the same pull request, and the next sync then silently reverts the edit or conflicts on it; the self-review checklist does not yet ask for the entry, and the owner has accepted this. (#792)
+- A new guard test added by a feature, rather than by a fix, is not required to be shown failing with its guard removed, so a test that still passes without its guard can get through review; the owner has accepted this. (#789)
+- The reference file the forge ships for the Main Health thread (the agent that watches the main branch and its CI) lacks one lesson: a search by file path made once when a fix is merged misses hits outside the paths it listed, and re-running a full sweep against the current wording is what closes the class. The owner has accepted that the file does not say so, so a Main Health thread working from it is not told this. (#718)
+- In this repository, the check of a squash-merged commit's message (`scripts/check-merge-text.sh --verify-merged`) runs after the merge, so it can only detect that the landed message differs from the one scanned; it cannot stop the merge, nothing makes the merger run it, and a mismatch can only be fixed forward. The owner has accepted this, and it has recurred in practice. (#539)
+- In this repository, a merged pull request body can still carry the attribution block the agent tooling injects, which names the person who requested the work and links a private project thread, because stripping it before merge is a rule, and nothing makes the merger run the check that would catch it; the owner has accepted this. (#521)
 
 ### For integrators
 
 **Breaking changes:**
 
 - After syncing, `Serves:` is a retired name for a ticket's request-trace field: a ticket recording its request under `Serves:` (as a `Serves:` line, `**Serves:**` or a `## Serves` heading) no longer counts as having a `Request-trace:` line. Rewrite every open ticket to `Request-trace:` (same value, name only) and stop writing the old name; until you do, `queue-sweep` check 4 lists each such ticket, and the coordinator must rewrite one before queuing or handing it out. Closed tickets need no edit. (#895)
-- After syncing, a PR's `Review:` entry whose performer slot names no tier fails the review-gate check: add a tier (design-, review-, build- or mechanical-tier) to each entry in open PRs and in your own PR template. (#803)
+- After syncing, a PR's `Review:` entry whose performer slot names no tier fails the review-gate check: add a tier (design-, review-, build- or mechanical-tier) to each entry in open PRs and in your own PR template; and check that `.forge/model-tiers.md` keeps its `<Model family> for <tier>-tier` phrase, because the tier check reads it and fails closed. (#803)
 - After syncing, `worktree_setup.py` exits 3, not 2, when a worktree's hook could not be installed, and prints no `ready` line; a wrapper that read exit 2 as ready needs updating. (#811)
 - From 2026-12-06 a PR's `Self-review:` entry must carry the six labelled clauses, or the review-gate check fails it. A project that restates the free-prose entry in its own PR template or `CLAUDE.md` should update it before then. (#849)
 
-- After syncing, check that `.forge/model-tiers.md` keeps its `<Model family> for <tier>-tier` phrase, because the tier check reads it and fails closed. (#803)
 - After syncing, the first commit writes `forge-manifest.json`; log every divergence `forge-sync` reports in `docs/forge-overrides.md`, since the `forge-overrides-log` hook now fails a commit that edits a forge-owned file without an entry. (#807)
 - After syncing, `forge-overrides-log` reads the seeded files from `forge-manifest.json`, so a manifest built before this change warns on every commit until the next `forge-sync` rebuilds it; an override entry counts only under a `### ` heading naming the file's repo-relative path in backticks. (#877)
 - After syncing, a project that already follows the setup checklist should run `python3 scripts/bootstrap.py --refresh-manifest` after the `copier recopy` step and commit the recopied files with the rebuilt manifest; the manifest now records the answers file it was rendered from. (#876)
@@ -114,7 +169,7 @@ A guard-hardening and back-port release: the review gate now fails closed on a p
 - After syncing, point your own guard-test hooks and full-suite command at `scripts/run_guard_tests.py` (`python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py'`); a test that makes a real network call now fails fast and should use a local bare fixture. The merge command in `implement-with-merge` step 3 now fetches first and falls back to the local `origin/main` ref with a warning, so a stale ref can grade a merge against older rules. (#951)
 - After syncing, re-paste the text between the markers in `docs/agents/coordinator-core-snippet.md` into the harness's project-instruction field again (`check_coordinator_core.py drift` fails until you do): the coordinator core's codewords are rolled and now short, common words, its sub-agent dispatch rule names the tier's model, it adds the no-state-label check, and its wording drifts are corrected. (#931, #832, #757, #926, #991, #995)
 
-Plus 54 internal changes.
+Plus 52 internal changes.
 
 ## v0.3.0 (2026-11-21)
 

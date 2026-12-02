@@ -212,6 +212,48 @@ class TestCollect(RepoFixture):
         with self.assertRaises(guard.IntegratorStepsError):
             guard.collect(self.repo, base, "v1.0.0")
 
+    def test_released_sidecar_repeating_an_id_keeps_both_items(self) -> None:
+        # A tag is immutable, so a repeated id in a sidecar already released must not block a sync.
+        _write(self.repo / "docs/release-notes.md", RELEASE_NOTES_V1)
+        base = self.commit("base")
+        _write(
+            self.repo / "docs/release-notes/1.0.0.integrator-steps.json",
+            '{"version": "1.0.0", "items": [{"id": "9", "summary": "One."}, {"id": "9", "summary": "Two."}]}',
+        )
+        self.commit("dup sidecar")
+        _git(self.repo, "tag", "v1.0.0")
+        items = guard.collect(self.repo, base, "v1.0.0")
+        self.assertEqual([(item.id, item.summary) for item in items], [("9", "One."), ("9", "Two.")])
+
+    def test_an_id_already_listed_by_an_earlier_release_is_dropped_from_a_later_one(self) -> None:
+        _write(self.repo / "docs/release-notes.md", RELEASE_NOTES_V1)
+        base = self.commit("base")
+        _write(
+            self.repo / "docs/release-notes/1.0.0.integrator-steps.json",
+            '{"version": "1.0.0", "items": [{"id": "9", "summary": "Earlier."}]}',
+        )
+        self.commit("v1 sidecar")
+        _git(self.repo, "tag", "v1.0.0")
+        _write(
+            self.repo / "docs/release-notes/2.0.0.integrator-steps.json",
+            '{"version": "2.0.0", "items": [{"id": "9", "summary": "Later."}, {"id": "3", "summary": "New."}]}',
+        )
+        self.commit("v2 sidecar")
+        _git(self.repo, "tag", "v2.0.0")
+        items = guard.collect(self.repo, base, "v2.0.0")
+        self.assertEqual([(item.id, item.summary) for item in items], [("9", "Earlier."), ("3", "New.")])
+
+    def test_notes_only_release_keeps_two_bullets_citing_one_ticket(self) -> None:
+        _write(self.repo / "README.md", "placeholder\n")
+        base = self.commit("base")
+        notes = RELEASE_NOTES_V3.replace("- Another breaking change. (#5)", "- Another breaking change. (#4)")
+        _write(self.repo / "docs/release-notes.md", notes)
+        self.commit("v3 repeated ticket")
+        _git(self.repo, "tag", "v3.0.0")
+        items = guard.collect(self.repo, base, "v3.0.0")
+        self.assertEqual([item.id for item in items][:2], ["4", "4"])
+        self.assertEqual(len({item.summary for item in items}), len(items))
+
     def test_fallback_handles_multi_ref_bullets_and_breaking_section(self) -> None:
         _write(self.repo / "README.md", "placeholder\n")
         base = self.commit("base")

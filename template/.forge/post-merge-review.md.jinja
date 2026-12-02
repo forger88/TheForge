@@ -35,7 +35,7 @@ The pass is file-only: it opens issues, never fix PRs.
 
 Every pass also reviews every surviving line through STRIDE (spoofing, tampering, repudiation, information disclosure, denial of service, elevation of privilege) against `docs/security/threat-model.md` and the other security docs, asking whether it added attack surface, weakened a control a security doc names, made a security-doc statement untrue, or skipped its design's security part.
 The reviewer finds gaps and does not fill them.
-When the code is the problem, the finding is graded like any other; when only a security doc is out of date, it is a Should whose ticket points at `security-docs`' reconcile mode.
+When the code is the problem, the finding is graded like any other; when only a security doc is out of date, it is a Should whose ticket points at `security-docs`' reconcile mode, except that a finding which is only a stale citation, with the cited thing unchanged, may instead be ticketed as a build-tier citation correction (`security-docs`' "Citation corrections (no mode)" section).
 Each reviewer's brief names the security axis explicitly, because a brief that leaves it implied gets a review that skips security.
 
 Some text reaches `main` without being a line in a file's diff: a PR's title and body, and the commit messages a squash or merge writes.
@@ -46,6 +46,7 @@ Such a finding is graded like any other; fixing text already on `main` (editing 
 
 For every file in its batch that the artefact map (`.forge/agent-skills-and-reference.md`) lists, each reviewer's brief names the governing skill, and the reviewer checks the surviving lines against it and against the file's own Conventions section where it has one (SDLC-119).
 A brief that leaves it implied gets a review that skips it.
+A surviving line in `docs/security/threat-model.md` that its PR claimed as a citation correction is checked against `security-docs`' "Citation corrections (no mode)" section, and a line outside that definition is a Must, since it is a design-tier edit made below tier.
 
 ## Findings
 

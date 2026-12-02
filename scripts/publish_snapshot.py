@@ -3,7 +3,9 @@
 
 Exports a released staging commit, drops the denylist files, applies fixed
 rewrites, scans the tree, commit message and identity with check-denylist.sh,
-then commits one new commit, pushes, and re-scans a fresh clone.
+then commits one new commit on a `publish-<version>` branch cut from the public
+`main`, pushes that branch (never `main`), re-scans a fresh clone of it and opens
+a pull request into `main`.
 
 Contract: exit 0 on success or nothing new to publish, 1 when a scan finds
 something, 2 when a step refuses or could not run. A scan that cannot run is a
@@ -12,6 +14,10 @@ Scan output names files and lines, not the matched text, except that a path
 hit shows the path.
 
     python3 scripts/publish_snapshot.py --version v0.1.0 --remote <public-url>
+
+The public `main` accepts changes only through a pull request, so this script has
+no way to push it. The release tag goes on the commit the squash merge creates,
+which only exists after the merge, so tagging is a later, separate step.
 """
 
 from __future__ import annotations
@@ -167,6 +173,30 @@ def open_public(remote: str, dest: Path) -> bool:
     return False
 
 
+GITHUB_REMOTE_RE = re.compile(r"^(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
+
+
+def open_pull_request(remote: str, branch: str, version: str, files: int) -> str | None:
+    """Open a PR from `branch` into public main through `gh`; None when the remote is not on github.com.
+
+    Runs with the caller's own environment, since `gh` needs the caller's credential. The body names no
+    staging ticket, thread or person: it is public text.
+    """
+    match = GITHUB_REMOTE_RE.match(remote)
+    if not match:
+        return None
+    body = (
+        f"Snapshot of release {version}, exported from the reviewed {version} release commit with the denylist "
+        f"files dropped and the publish rewrites applied; all {files} files, the commit message and the commit "
+        f"identity were scanned clean before push.\n\nRelease notes: `docs/release-notes.md`, section {version}."
+    )
+    out = run(
+        ["gh", "api", f"repos/{match.group(1)}/pulls", "-f", f"title=TheForge {version}", "-f", f"head={branch}",
+         "-f", "base=main", "-f", f"body={body}", "--jq", ".html_url"],
+    )
+    return out.strip()
+
+
 def commit_snapshot(public: Path, tree: Path, message: Path, env: dict[str, str]) -> bool:
     """Make the public work tree equal the scanned tree and commit it; False when nothing changed."""
     for entry in public.iterdir():
@@ -185,10 +215,10 @@ def commit_snapshot(public: Path, tree: Path, message: Path, env: dict[str, str]
     return True
 
 
-def verify_remote(remote: str, tmp: Path) -> None:
-    """Scan a fresh clone: every file, and the author and message of every commit."""
+def verify_remote(remote: str, tmp: Path, branch: str | None = None) -> None:
+    """Scan a fresh clone of `branch` (default branch when None): every file, and the author and message of every commit."""
     clone = tmp / "verify"
-    run(["git", "clone", "-q", remote, str(clone)], env=isolated_env())
+    run(["git", "clone", "-q", *(["--branch", branch] if branch else []), remote, str(clone)], env=isolated_env())
     files = [f for f in run(["git", "-C", str(clone), "ls-files", "-z"], env=isolated_env()).split("\0") if f]
     (tmp / "verify-log.txt").write_text(
         run(["git", "-C", str(clone), "log", "--all", "--format=%an %ae %cn %ce%n%B"], env=isolated_env())
@@ -252,6 +282,8 @@ def publish(args: argparse.Namespace) -> int:
             return 1
         public = tmp / "public"
         open_public(args.remote, public)
+        branch = f"publish-{args.version}"
+        run(["git", "-C", str(public), "checkout", "-q", "-B", branch], env=env)
         if not commit_snapshot(public, tree, message, env):
             print("publish_snapshot: the public repository already matches this release; nothing to publish.")
             return 0
@@ -259,13 +291,23 @@ def publish(args: argparse.Namespace) -> int:
         if args.dry_run:
             print(f"publish_snapshot: dry run, {len(files)} files scanned clean, local commit {head} not pushed.")
             return 0
-        refs = ["main"]
-        if args.tag:
-            run(["git", "-C", str(public), "tag", "-a", "-F", str(message), args.version], env=env)
-            refs.append(args.version)
-        run(["git", "-C", str(public), "push", "--atomic", "origin", *refs], env=isolated_env())
-        verify_remote(args.remote, tmp)
-        print(f"publish_snapshot: pushed {head} ({len(files)} files) and verified a fresh clone.")
+        if run(["git", "ls-remote", args.remote, f"refs/heads/{branch}"], env=isolated_env()).strip():
+            raise PublishError(f"{branch} already exists on the remote; delete it there before publishing again")
+        # Never `main`: the public repository's ruleset requires a pull request.
+        run(["git", "-C", str(public), "push", "origin", f"{branch}:refs/heads/{branch}"], env=isolated_env())
+        verify_remote(args.remote, tmp, branch)
+        print(f"publish_snapshot: pushed {head} ({len(files)} files) to {branch} and verified a fresh clone.")
+        try:
+            url = open_pull_request(args.remote, branch, args.version, len(files))
+        except PublishError as err:
+            raise PublishError(
+                f"{branch} is pushed and verified but its pull request was not opened (open it by hand): {err}"
+            ) from err
+        print(
+            f"publish_snapshot: pull request {url}"
+            if url
+            else "publish_snapshot: no pull request opened: the remote is not on github.com."
+        )
     return 0
 
 
@@ -278,7 +320,6 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--require-ancestor-of", default="origin/main", help="the release must be on this ref")
     p.add_argument("--author-name", default=DEFAULT_AUTHOR_NAME)
     p.add_argument("--author-email", default=DEFAULT_AUTHOR_EMAIL)
-    p.add_argument("--tag", action="store_true", help="also push an annotated release tag; off unless asked")
     p.add_argument("--dry-run", action="store_true", help="scan and commit locally, but push nothing")
     return p.parse_args(argv)
 

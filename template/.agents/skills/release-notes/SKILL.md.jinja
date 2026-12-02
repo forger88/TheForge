@@ -15,7 +15,7 @@ Always call this file and its sections **release notes**, never "changelog": a p
 
 Two readers, in this order:
 
-- **Users** read the plain-language section. They know the product's own words (the terms in `CONTEXT.md`), not module names, PR numbers or config keys.
+- **Users** read the plain-language section. They know the product's own words (the terms in `CONTEXT.md`), not module names, PR numbers or config keys, and they have not followed this release's tickets: write for someone who lacks context on the changes being described.
 - **Integrators** (whoever deploys, operates, embeds or depends on this project) read "For integrators": contract, config and operational changes, and above all whether anything breaks.
 
 The release procedure around this skill, including tagging, is the project's release-process document (SDLC section 9; by convention `docs/development/release-process.md`).
@@ -187,7 +187,16 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
 7. **Write the section and show it.**
    First check every Known issues bullet against step 6's citation rule: for each `(#N)`, confirm `gh api "$R/issues/<N>" --jq .state` reads `open` (the ADR/decisions-log form needs no lookup).
    Fix any failure (a closed issue, a missing citation) before writing, and list it in chat if the person must decide it.
-   Write the section into `docs/release-notes.md` above the previous release, in the shape below, then show the person, in chat:
+   Write the section into `docs/release-notes.md` above the previous release, in the shape below.
+   Before showing it, re-read the written section once against this self-check, and fix every miss:
+   - the summary paragraph tells a reader with no context what changes for them, and names each check, process or stage it mentions in full, saying which earlier step feeds a step where that matters;
+   - every Enhancement bullet leads with its effect on the user, and no bullet relies on a name or number the section does not explain;
+   - no bullet contains bold;
+   - Enhancements put what users need to know first and changes they benefit from without needing to know later, each under its own heading;
+   - no Enhancement bullet describes behaviour that was wrong before (it belongs under Bug fixes, past tense);
+   - no bullet says "anyone" for behaviour that binds only one role or only a scheduled job;
+   - every ledger count and folded reference still matches the ledger.
+   Then show the person, in chat:
    - the section as written;
    - **considered and left out**, one line each with the reason (in chat only, never in the file): for legacy rows, every netted row and every internal row a reader might have expected to see; for labelled rows, only the exceptions "Labelled PRs and legacy PRs" names;
    - the proposed breaking changes and version bump from step 5;
@@ -197,6 +206,7 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
 
    **If this project is itself a template source other projects sync from with `forge-sync`** (its release notes document changes *to* that template, as this repository's own `docs/release-notes.md` does), also write `docs/release-notes/<version>.integrator-steps.json` beside the section, one object per "For integrators" bullet (breaking and non-breaking), in order:
    `{"version": "<version>", "items": [{"id": "<issue number cited at the bullet's end>", "breaking": <true|false>, "summary": "<the bullet's text, with the trailing "(#N)" removed>", "refs": [<any other issue numbers the same bullet cites>]}, ...]}`; `refs` is optional and informational (the downstream check reads only `id` and `summary`).
+   Each item's `id` is unique within the release: two bullets citing one ticket need distinct ids (a sidecar that repeats one is refused).
    A downstream project's `forge-sync` ("Walk the integrator steps") turns each bullet into a checklist item rather than leaving the integrator to notice it in prose; a project that is not a template source skips this file, since nothing reads it.
    Omit it (never write an empty `items: []`) for a release whose "For integrators" section is "None."
 
@@ -225,15 +235,19 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
 ```markdown
 ## vX.Y.Z (YYYY-MM-DD)
 
-<One or two sentences: what this release is about, in users' words.>
+<A short paragraph: the release's overall impact on users, in their words, naming in full each thing it mentions.>
 
 ### Enhancements
 
-#### <Area>
+#### <Changes users need to know about first>
 
-- <The new capability, key words in **bold**, near the start.> (#N)
+##### <Area>
 
-#### <Another area>
+- <The effect on the user, near the start, then only as much mechanism as the reader needs.> (#N)
+
+#### <Changes that only improve how the product does its work>
+
+##### <Area>
 
 - ...
 
@@ -257,18 +271,22 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
 Plus N internal changes.
 ```
 
-- Headings: release, then the three user subsections, then "For integrators".
-  Inside the user subsections, group by product area, from the project's list of user-facing areas (stage 0 writes it into `CLAUDE.md`'s "This project's own rules" section; the `Release note:` field's `<area>` uses the same list), plus another area only when a release's changes fit none of these.
+- Headings: release, then the three user subsections, then "For integrators". Enhancements alone splits into its two ordered headings, each grouped by area (`#####`); the project's `CLAUDE.md` may name the two headings, and an empty one is omitted. Bug fixes group by area directly (`####`); Known issues are one flat list.
+  Order Enhancements by what users need to know first: changes that alter what a user sees, does or has to do come first; changes users benefit from without having to know about them (internal quality, behind-the-scenes accuracy) come after, under their own heading. Inside each, and inside Bug fixes, group by product area, from the project's list of user-facing areas (stage 0 writes it into `CLAUDE.md`'s "This project's own rules" section; the `Release note:` field's `<area>` uses the same list), plus another area only when a release's changes fit none of these.
   Omit an empty area; an empty user subsection says "None."
 - The **breaking-changes line is always present** (SDLC-077): `**Breaking changes: none**`, or `**Breaking changes:**` followed by one bullet per confirmed break saying what changed and what an integrator must do.
 - Every bullet, in every subsection, ends with an issue or epic reference in parentheses: the feature's issue or epic for a folded line, the bug issue for a fix, the ticket for an integrator change. Use the PR number only when there is no issue.
 - Don't hard-wrap the file: each paragraph and each bullet is one line, and the renderer wraps it.
-- Each bullet is one short sentence, readable without opening the reference; the whole section should read in a few minutes.
+- Each bullet is short, one sentence where it can be, readable without opening the reference; the whole section should read in a few minutes.
 - **User entries raise awareness; they are not usage instructions.**
   Say *what* exists, not *how* to use it, unless the change in how was the point. Don't address the reader ("You can...").
-  Keep detail and word count low, bold the key feature, and put the most impactful phrase near the start. Follow the product's own capitalisation for its named features, as `CONTEXT.md` writes them.
-  - Enhancement: "Added **CSV export** of the overdue-invoice report. (#<n>)", not "You can now click Export on the report page and choose CSV to download the rows you can see."
-  - Enhancement: "Reports can now be **scheduled** to arrive by email on a regular cadence. (#<n>)"
+  Keep detail and word count low, and put the most impactful phrase near the start. No bold inside bullets: it does not make a bullet clearer. Follow the product's own capitalisation for its named features, as `CONTEXT.md` writes them.
+  - Enhancement: "Added CSV export of the overdue-invoice report. (#<n>)", not "You can now click Export on the report page and choose CSV to download the rows you can see."
+  - Enhancement: "Reports can now be scheduled to arrive by email on a regular cadence. (#<n>)"
+- **Each bullet states its effect on the user, not the mechanism.** "Overdue invoices now reach the account owner the day they fall due, not a week later. (#<n>)", not "The reminder job now runs daily."
+- **Name things in full; no unexplained shorthand.** A reader who meets "the job", "the sync" or "phase 3" must be told which job, which sync, and phase 3 of which process; where a step's input comes from an earlier step, say so ("the shipping label, which uses the address confirmed at checkout"). This applies to the summary paragraph as much as to the bullets.
+- **Say who a behaviour applies to.** When a change binds only one kind of actor (an automated process, one role), name it; never write "anyone" for something that applies only to part of the readership.
+- **A change that corrected wrong behaviour is a bug fix**, wherever its ticket filed it: move it to Bug fixes and state the bug in the past tense.
 - **A bug fix states the bug in the past tense, not the fix.** "Large exports silently stopped at the first thousand rows. (#<n>)", not "Large exports now include every row." "The search box ignored a trailing space, so an otherwise exact match silently found nothing. (#<n>)", not "Search now trims trailing spaces."
 - Known issues and the integrator section keep their fuller wording: integrators need the key, message type or endpoint and what to do.
 - The date is the day the tag is set (for a backfilled release, the tag's own date).

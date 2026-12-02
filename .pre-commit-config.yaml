@@ -235,7 +235,7 @@ repos:
         entry: python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py'
         language: system
         pass_filenames: false
-        files: ^scripts/.*\.(py|sh|json|md)$|^\.pre-commit-config\.yaml$|^\.copier-answers\.yml$|^copier\.yml$|^template/scripts/(check_review_gate|check_sdlc_wording_hold|check_sdlc_wording_changes|check_forge_sync_trust_diff|check_forge_sync_trust_record|check_integrator_steps|_git_subprocess|check_workflow_yaml|run_guard_tests)\.py$|^template/scripts/check_review_gate_premerge\.sh$|^\.forge/code-shape-rules\.md$|^\.forge/ci-and-checks\.md$|^\.forge/feature-pipeline\.md$|^template/\.agents/skills/(watch-main-ci|queue-sweep|doc-build-setup)/SKILL\.md(\.jinja)?$|^template/\.forge/(ci-and-checks|feature-pipeline)\.md\.jinja$|^template/scripts/bootstrap\.py$
+        files: ^scripts/.*\.(py|sh|json|md)$|^docs/release-notes\.md$|^docs/release-notes/[^/]*\.integrator-steps\.json$|^\.pre-commit-config\.yaml$|^\.copier-answers\.yml$|^copier\.yml$|^template/scripts/(check_review_gate|check_sdlc_wording_hold|check_sdlc_wording_changes|check_forge_sync_trust_diff|check_forge_sync_trust_record|check_integrator_steps|_git_subprocess|check_workflow_yaml|run_guard_tests)\.py$|^template/scripts/check_review_gate_premerge\.sh$|^\.forge/code-shape-rules\.md$|^\.forge/ci-and-checks\.md$|^\.forge/feature-pipeline\.md$|^template/\.agents/skills/(watch-main-ci|queue-sweep|doc-build-setup)/SKILL\.md(\.jinja)?$|^template/\.forge/(ci-and-checks|feature-pipeline)\.md\.jinja$|^template/scripts/bootstrap\.py$
 
       # The template/ counterpart: template/scripts/test_*.py ships to no
       # project any more, so this is the only place most of them run

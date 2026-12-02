@@ -49,7 +49,7 @@ A document's own Conventions section restates its governing skill and may add th
 | `CONTEXT.md`, `CONTEXT-MAP.md` (any context document) | `domain-modeling` | `CONTEXT-FORMAT.md` |
 | `docs/principles.md` | `domain-modeling` | `PRINCIPLES-FORMAT.md` |
 | `docs/adr/*.md` | `domain-modeling` | `ADR-FORMAT.md` |
-| `docs/security/**` | `security-docs` | the mode the change runs in (bootstrap, delta, reconcile) |
+| `docs/security/**` | `security-docs` | the mode the change runs in (bootstrap, delta, reconcile), or "Citation corrections (no mode)" for a citation-only edit to `docs/security/threat-model.md` |
 | `docs/release-notes.md` | `release-notes` | "Section shape" |
 | A skill's files under `.agents/skills/`, `CLAUDE.md`, `AGENTS.md`, `.forge/*.md` | `writing-for-agents` | the whole skill; `SKILL-MECHANICS.md` for a skill's frontmatter |
 

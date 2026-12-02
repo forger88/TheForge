@@ -154,6 +154,11 @@ def _fallback_items(template: Path, tag: str, version: str) -> list[Item]:
     notes = _show(template, tag, RELEASE_NOTES)
     if notes is None:
         return []
+    return items_from_notes(notes, version)
+
+
+def items_from_notes(notes: str, version: str) -> list[Item]:
+    """Every "For integrators" bullet ending `(#N)` in `version`'s section of `notes`."""
     lines = notes.splitlines()
     in_version = False
     in_integrators = False
@@ -212,7 +217,8 @@ def _fallback_items(template: Path, tag: str, version: str) -> list[Item]:
 
 def collect(template: Path, old: str, new: str) -> list[Item]:
     """Every "For integrators" item from every release in `(old, new]`,
-    oldest release first, deduped by id (first occurrence wins)."""
+    oldest release first. An id already seen in an earlier release is dropped
+    (first release wins); two items of one release are both kept."""
     _require_commit(template, old)
     _require_commit(template, new)
     items: list[Item] = []
@@ -222,10 +228,10 @@ def collect(template: Path, old: str, new: str) -> list[Item]:
         release_items = _sidecar_items(template, tag, version)
         if release_items is None:
             release_items = _fallback_items(template, tag, version)
-        for item in release_items:
-            if item.id not in seen:
-                seen.add(item.id)
-                items.append(item)
+        # Dedupe only against earlier releases: a notes-only release with two
+        # bullets citing one ticket must keep both steps.
+        items.extend(item for item in release_items if item.id not in seen)
+        seen.update(item.id for item in release_items)
     return items
 
 

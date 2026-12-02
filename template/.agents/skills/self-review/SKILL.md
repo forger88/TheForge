@@ -140,6 +140,7 @@ On the full gate the Standards axis already checks it: confirm its `Review:` ent
 
 1. **Read the governing skill's form rules on this branch**, the sections the map row names, not from memory.
 2. **Check every changed line of each mapped file against them**, and against the file's own Conventions section if it has one; a Conventions line that contradicts the skill is itself a finding.
+   For a hunk in `docs/security/threat-model.md` claimed as a citation correction, check it against `security-docs`' "Citation corrections (no mode)" section; a hunk outside that definition is a Must.
 3. **Fix any break in this PR** before it merges.
 4. **Record it**: the self-review entry on the `Review:` line names each mapped file and its governing skill.
 

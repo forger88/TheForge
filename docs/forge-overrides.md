@@ -172,7 +172,7 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 ### `.forge/coordinator-core.md`, `.forge/orchestration.md`, `docs/agents/triage-labels.md`, `.agents/skills/queue-sweep/SKILL.md` — the no-state-label check on the coordinator's timer tick
 
-**Changed:** the four root copies were edited by hand to match their `template/` sources: the coordinator core runs the no-state-label check on every timer tick and acts on hits by triage, `triage-labels.md` carries the one canonical state-label list and the rule to read a ticket's body and every comment before choosing a label, and `queue-sweep` check 4 points to that list and says the same.
+**Changed:** the four root copies were edited by hand to match their `template/` sources: the coordinator core runs the no-state-label check on every timer tick and acts on hits by triage, `triage-labels.md` carries the one canonical state-label list and the rule to read a ticket's body and every comment before choosing a label, and `queue-sweep` check 4 points to that list and says the same. `triage-labels.md` also carries the release-note field's no-bold wording, matching `template/`.
 
 **Why:** the rule applies to this repository's own coordinator now rather than at the next self-sync; the core's codewords are rolled and its lock refreshed in the same change.
 
@@ -185,3 +185,27 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 **Why:** `scripts/check-merge-text.sh` refuses a harness session link in a PR's title, body or merge message, so a builder following the imported form word for word is refused at merge.
 
 **Upstream candidate:** no, project-specific: the refusal is a root-only guard.
+
+### `scripts/check_integrator_steps.py`
+
+**Changed:** the release-notes parsing moved into a public `items_from_notes`, the same edit as in `template/scripts/check_integrator_steps.py`; the root copy is ahead of upstream's render until the next self-sync. `scripts/test_check_integrator_steps.py` carries the matching test and is ahead of its render the same way; `scripts/test_release_notes_sidecar.py` is root-only (this repository's own release sidecar).
+
+**Why:** the notes parsing is shared by the root-only sidecar test, which checks the newest sidecar against its notes.
+
+**Upstream candidate:** yes, rewritten generically; the same edit is in `template/scripts/`.
+
+### `.agents/skills/release-notes/SKILL.md`, `docs/software-development-lifecycle.md` — ahead of the pinned render
+
+**Changed:** both root copies match the current `template/` sources: the `release-notes` skill's self-check, two Enhancements headings and no-bold rules, and the lifecycle document's reworded SDLC-078 (two grades of accepted risk).
+
+**Why:** this repository's own v0.4.0 notes are written and checked against those rules before the tag, rather than at the next self-sync.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/check_integrator_steps.py`, `.agents/skills/release-notes/SKILL.md`, `.pre-commit-config.yaml` — repeated-id notes release and sidecar-test trigger
+
+**Changed:** `collect` dedupes ids only against earlier releases and accepts a repeated id in a sidecar read from a release tag (a tag is immutable), so a notes-only release with two bullets citing one ticket keeps both steps; `release-notes` step 7 says each item's id is unique within a release; root `guard-script-tests` also triggers on `docs/release-notes.md` and the sidecars. The first two are the same edit as in `template/`, so root is ahead of upstream's render until the next self-sync; the trigger is root-only because `scripts/test_release_notes_sidecar.py` is.
+
+**Why:** a notes-or-sidecar-only commit never ran the sidecar test, and a notes-only release silently dropped the second of two bullets citing one ticket.
+
+**Upstream candidate:** yes for the `collect` and skill edits, rewritten generically; no for the trigger.
