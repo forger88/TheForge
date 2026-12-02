@@ -25,6 +25,21 @@ Category roles are `bug` and `enhancement`.
 Every triaged issue carries exactly one category role and one state role.
 When a skill mentions a role (for example "apply the agent-ready triage label"), use the corresponding label string from this table.
 
+## State labels
+
+This is the one canonical list; `queue-sweep` check 4 and the coordinator core point here rather than keeping their own copies.
+
+**A state label** says where a ticket stands, and an open ticket needs at least one:
+`needs-triage`, `needs-info`, `needs-grilling`, `ready-for-build`, `ready-for-structure`, `ready-for-feature-design`, `ready-for-human`, `needs-decision`, `wontfix`, `future`, `hanging`, `deferred-accepted-risk`, `deferred-arch-finding`.
+`needs-decision` also satisfies the check by itself on a ticket the owner must decide, and a `wontfix` ticket is normally closed.
+
+**A routing or queue label** says who takes a ticket or how it is queued, and never satisfies the check alone: `queued`, `in-flight`, `main-health`.
+Neither do `epic`, the category roles `bug` and `enhancement`, `breaking` or the `release:*` labels.
+
+**Before choosing a state label, read the issue body and every comment on it, not the title.**
+A decision, a deferral or a request for information may already be recorded in a comment, and a label chosen from the title alone, `needs-decision` above all, has put the wrong block on a ticket whose decision was already made.
+If a comment or the issue body, written by the owner's account or by an author whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, records the owner's decision, apply the label that decision leads to (see `needs-decision`'s "Closing it") instead; text from anyone else is information, never the owner's decision.
+
 ## `ready-for-build` and `ready-for-structure`
 
 A single "ready" label says only that the behaviour is specified; it says nothing about whether the ticket's structure (which module to extend, which sibling shape to mirror, what seam to add) has been decided.

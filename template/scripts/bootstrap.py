@@ -9,6 +9,12 @@ Idempotent: existing labels are updated in place, existing trackers are found by
 exact title and reused, and tracker numbers already recorded in
 `.copier-answers.yml` are verified rather than recreated.
 
+Under `--from-copier` it also writes `forge-manifest.json` (upstream's render at `_commit`, the record
+`check_forge_overrides_log.py` judges edits against) from a fresh `--skip-tasks` render, whatever
+the token; any failure there is a printed warning with the manual remedy, never a non-zero exit.
+`--refresh-manifest` rewrites that manifest from a render of the current answers: run it after the
+`copier recopy` that fills in the tracker numbers, whose renders differ from the first manifest's.
+
 Security (threat: elevation of privilege): the token should be a fine-grained
 personal access token limited to this one repository, with only Issues
 read/write (and the Metadata read GitHub always adds). By default the script
@@ -38,13 +44,20 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _git_subprocess import clean_git_env, looks_like_flag  # noqa: E402
+
 API = "https://api.github.com"
 ANSWERS = Path(".copier-answers.yml")
+MANIFEST = Path("forge-manifest.json")
+RENDER_TIMEOUT = 600
 
 LABELS = {
     "needs-triage": ("d4c5f9", "Waiting for triage"),
@@ -337,8 +350,60 @@ def print_checklist(repo: str, numbers: dict[str, str], dry_run: bool) -> None:
         print(f"  {mark} {title}: #{numbers.get(key, '?')} recorded in {ANSWERS}")
     print(f"  {'[ ]' if offenders else '[x]'} every workflow is manual-dispatch only" + (f": fix {', '.join(offenders)}" if offenders else ""))
     print("  [ ] re-render with the tracker numbers: copier recopy --trust --skip-tasks --defaults --overwrite")
+    print("  [ ] then refresh the overrides manifest: python3 scripts/bootstrap.py --refresh-manifest")
     print("\nFor the manual steps this script has no permission to do (repository settings,")
     print("harness follow-ups, stage 0), see scripts/project_init_checklist.md.")
+
+
+# A scheme, a Copier shortcut (`gh:`), `user@host:` or an absolute or home path; anything else is a
+# relative local path.
+_NOT_RELATIVE_SRC_RE = re.compile(r"^(/|~|[A-Za-z][\w+.-]*:|[\w.-]+@[\w.-]+:)")
+
+
+def is_relative_src(src: str) -> bool:
+    return not _NOT_RELATIVE_SRC_RE.match(src)
+
+
+def write_initial_manifest(run=subprocess.run, overwrite: bool = False) -> bool:
+    """Under `--from-copier` (or `--refresh-manifest`), write `forge-manifest.json` from a fresh `--skip-tasks` render of the
+    same ref into a temporary directory (the generated tree may hold a retrofit target's own files,
+    so it is never hashed). Overwrites a manifest only when `overwrite`. Any failure prints the manual
+    remedy and returns False: a non-zero exit would make Copier delete the project, and the
+    overrides-log hook already fails closed on a missing manifest."""
+    if MANIFEST.exists() and not overwrite:
+        return True
+    answers = read_answers()
+    commit, src = answers.get("_commit"), answers.get("_src_path")
+    remedy = (
+        "render the same ref with `copier copy --trust --defaults --skip-tasks --vcs-ref <_commit> "
+        "--data-file .copier-answers.yml <_src_path> <dir>`, run `python3 scripts/check_forge_overrides_log.py "
+        "build <dir>`, and commit forge-manifest.json"
+    )
+    if not commit or not src or looks_like_flag(commit) or looks_like_flag(src):
+        print(f"Skipping forge-manifest.json: no usable _commit/_src_path in {ANSWERS}. To write it: {remedy}.")
+        return False
+    if is_relative_src(src):
+        # The nested render runs from the new project, so a relative path would name a different
+        # directory from the one the user trusted with --trust.
+        print(f"Skipping forge-manifest.json: _src_path {src!r} is relative, and would resolve against this project. To write it: make it absolute in {ANSWERS}, then run `python3 scripts/bootstrap.py --refresh-manifest`.")
+        return False
+    env = clean_git_env()
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            steps = (
+                ["copier", "copy", "--trust", "--defaults", "--skip-tasks", "--vcs-ref", commit, "--data-file", str(ANSWERS), src, tmp],
+                [sys.executable, "scripts/check_forge_overrides_log.py", "build", tmp],
+            )
+            for argv in steps:
+                done = run(argv, capture_output=True, text=True, timeout=RENDER_TIMEOUT, env=env)
+                if done.returncode != 0:
+                    lines = (done.stderr or done.stdout).strip().splitlines()
+                    raise OSError(lines[-1] if lines else argv[0])
+    except (OSError, subprocess.SubprocessError) as err:
+        print(f"Could not write forge-manifest.json ({err}). To write it: {remedy}.")
+        return False
+    print(f"Wrote {MANIFEST} from a fresh render of {commit}.")
+    return True
 
 
 def main() -> int:
@@ -359,9 +424,18 @@ def main() -> int:
             "and exit 0, instead of exiting non-zero and making Copier delete the new project"
         ),
     )
+    parser.add_argument(
+        "--refresh-manifest",
+        action="store_true",
+        help="rewrite forge-manifest.json from a render of the current answers, then stop (after the recopy that records tracker numbers)",
+    )
     args = parser.parse_args()
     if not ANSWERS.exists():
         sys.exit(f"{ANSWERS} not found: run this from the generated project's root.")
+    if args.refresh_manifest:
+        return 0 if write_initial_manifest(overwrite=True) else 1
+    if args.from_copier and not args.dry_run:
+        write_initial_manifest()
     answers = read_answers()
     repo = args.repo or f"{answers.get('repo_owner')}/{answers.get('repo_name')}"
     token = os.environ.get("GITHUB_TOKEN")

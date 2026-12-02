@@ -33,12 +33,12 @@ reason -- this form is the positive check: every statement upstream
 actually changed is accounted for as either held or already current, never
 simply absent from the report. Prints one line, `SDLC upstream changes:
 <old>..<new> held: <ids or "none">; current: <ids or "none">`, then one
-line per statement in `unheld` or `local_only` (see `account()`). Exits 1
-while `unheld` or `local_only` is non-empty -- an upstream change that
-still differs from the project's pre-sync text was not reverted, or the
-sync PR carries some other SDLC wording change neither the project's
-pre-sync copy nor upstream's new text explains, and only the owner
-approves either (`.forge/process-and-evidence.md`, above) -- 2 on a bad
+line per statement in `unheld`, `current_rewritten` or `local_only` (see
+`account()`). Exits 1 while any of them is non-empty -- an upstream change
+that still differs from the project's pre-sync text was not reverted, a
+statement already current was rewritten anyway, or the sync PR carries
+some other SDLC wording change neither the project's pre-sync copy nor
+upstream's new text explains, and only the owner approves any of them (`.forge/process-and-evidence.md`, above) -- 2 on a bad
 or unresolvable `--old`/`--new` revision or a conflict marker in any of
 the four texts."""
 
@@ -128,16 +128,20 @@ class Accounting:
     still differs from pre-sync -- an upstream change that was not reverted
     before merge; `local_only` is every statement that changed between
     pre-sync and synced without a matching upstream change -- a sync PR
-    carrying its own SDLC wording edit, coincidentally or not. Both
-    `unheld` and `local_only` are failures of this check: only the owner
-    approves any SDLC statement's wording changing at all
-    (`.forge/process-and-evidence.md`, "Process changes follow the
-    lifecycle doc"), whatever caused the change."""
+    carrying its own SDLC wording edit, coincidentally or not;
+    `current_rewritten` is the subset of `current` whose synced text still
+    differs from pre-sync -- a statement the project had already brought to
+    upstream's new wording, which the sync changed anyway (to a third
+    wording, or by deleting or re-adding it). `unheld`, `current_rewritten`
+    and `local_only` are failures of this check: only the owner approves
+    any SDLC statement's wording changing at all (`.forge/process-and-evidence.md`,
+    "Process changes follow the lifecycle doc"), whatever caused the change."""
 
     to_hold: list[str]
     current: list[str]
     unheld: list[str]
     local_only: list[str]
+    current_rewritten: list[str]
 
 
 def account(upstream_old: str, upstream_new: str, pre_sync: str, synced: str) -> Accounting:
@@ -162,24 +166,25 @@ def account(upstream_old: str, upstream_new: str, pre_sync: str, synced: str) ->
     pre_sync_statements, synced_statements = statements(pre_sync), statements(synced)
     all_ids = set(pre_sync_statements) | set(synced_statements) | upstream_changed
 
+    def differs(sid: str) -> bool:
+        return synced_statements.get(sid, "") != pre_sync_statements.get(sid, "")
+
     current = sorted(
         (sid for sid in upstream_changed if pre_sync_statements.get(sid, "") == upstream_new_statements.get(sid, "")),
         key=_sort_key,
     )
     to_hold = sorted(upstream_changed - set(current), key=_sort_key)
-    unheld = sorted(
-        (sid for sid in to_hold if synced_statements.get(sid, "") != pre_sync_statements.get(sid, "")),
-        key=_sort_key,
+    unheld = sorted((sid for sid in to_hold if differs(sid)), key=_sort_key)
+    current_rewritten = [sid for sid in current if differs(sid)]
+    local_only = sorted((sid for sid in all_ids - upstream_changed if differs(sid)), key=_sort_key)
+    # Invariant: unheld, current_rewritten and local_only together are every id whose text the sync changed.
+    return Accounting(
+        to_hold=to_hold,
+        current=current,
+        unheld=unheld,
+        local_only=local_only,
+        current_rewritten=current_rewritten,
     )
-    local_only = sorted(
-        (
-            sid
-            for sid in all_ids - upstream_changed
-            if pre_sync_statements.get(sid, "") != synced_statements.get(sid, "")
-        ),
-        key=_sort_key,
-    )
-    return Accounting(to_hold=to_hold, current=current, unheld=unheld, local_only=local_only)
 
 
 def _read(path: Path) -> str:
@@ -230,9 +235,17 @@ def _run_account_mode(args: argparse.Namespace) -> int:
     print(f"SDLC upstream changes: {args.old}..{args.new} held: {held}; current: {current}")
     for statement_id in accounting.unheld:
         print(f"{statement_id}: upstream changed this and it was not reverted to pre-sync text before merge")
+    for statement_id in accounting.current_rewritten:
+        print(
+            f"{statement_id}: already matched upstream's new wording before this sync, "
+            "but the synced text differs; revert it to pre-sync text before merge"
+        )
     for statement_id in accounting.local_only:
-        print(f"{statement_id}: changed locally with no matching upstream change (not held by this check)")
-    return 1 if accounting.unheld else 0
+        print(
+            f"{statement_id}: changed between pre-sync and synced with no matching upstream change; "
+            "revert it to pre-sync text before merge"
+        )
+    return 1 if accounting.unheld or accounting.current_rewritten or accounting.local_only else 0
 
 
 def _run_plain_diff_mode(args: argparse.Namespace) -> int:

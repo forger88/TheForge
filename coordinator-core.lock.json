@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "codeword": "BRACKENHOLMDALE",
+  "codeword": "QUIET MEADOW",
   "sections": {
     "Start-of-session self-check": [],
     "Your role": [
@@ -14,7 +14,7 @@
       {
         "path": ".forge/orchestration.md",
         "heading": "Scheduling defaults",
-        "sha256": "f9abf8c3cf14992e9d525bf6dc3769d12ac1b30b2eeda8dd616a047ef2f2cc8b"
+        "sha256": "46319fcfe1255a35815d5b924db5d9435b3ff8b7c870f0d3da1307e8a2fe7d98"
       },
       {
         "path": "docs/agents/triage-labels.md",
@@ -83,7 +83,12 @@
       {
         "path": ".forge/model-tiers.md",
         "heading": "Default mapping",
-        "sha256": "d80ce9fe56e81b32c26d8e05268cfde2f4071922adbd2c18d4537f6f348c43e4"
+        "sha256": "f8ac04dd7ca2368401998a2f2210e87676c12a1abaa15bb408d174b96c66f11c"
+      },
+      {
+        "path": ".forge/model-tiers.md",
+        "heading": "Dispatching a sub-agent",
+        "sha256": "e68391aa92d5ed645651c11884f3313ee81f9bc0c1c64f64b8a7ba1c597cd9c9"
       },
       {
         "path": ".forge/feature-pipeline.md",
@@ -100,6 +105,13 @@
     "Naming": [],
     "Reuse, rotation and resolution": [],
     "The 30-minute timer is essential": [],
+    "Tickets with no state label": [
+      {
+        "path": "docs/agents/triage-labels.md",
+        "heading": "State labels",
+        "sha256": "3405c3b4ecfc08f18936417f4e44ded42e41746e7694134f427ff00ac04a3425"
+      }
+    ],
     "Owner approvals": [
       {
         "path": ".forge/process-and-evidence.md",
@@ -109,7 +121,7 @@
       {
         "path": ".forge/process-and-evidence.md",
         "heading": "Evidence: where each record lives (Default)",
-        "sha256": "41c09128cf7b51aa01a3ff92feee17e93f5b5ccc655cdbe460e1d4e2342b4020"
+        "sha256": "a31d1f717615f34ae6e3f70a1e8f5f60ed67a57168e464b58a3ceacc2e5d5200"
       },
       {
         "path": ".forge/process-and-evidence.md",

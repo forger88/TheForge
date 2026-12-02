@@ -176,6 +176,36 @@ class UnrevertedWording(unittest.TestCase):
         )
 
 
+class CurrentStatementRewrittenBySync(unittest.TestCase):
+    THIRD_WORDING = "- **SDLC-001**: Wording nobody approved.\n"
+
+    def test_a_current_statement_the_sync_rewrote_fails(self) -> None:
+        # The project already adopted upstream's new wording (so the statement is
+        # listed as current), then the sync PR rewrote it to a third wording.
+        body = sync_body("v1.0.0..v1.1.0 held: none; current: SDLC-001", "none")
+        failures = _check(
+            body,
+            pre_sync=NEW_STATEMENT,
+            synced=self.THIRD_WORDING,
+            upstream_old=OLD_STATEMENT,
+            upstream_new=NEW_STATEMENT,
+        )
+        self.assertTrue(any("SDLC-001" in f and "already matched upstream's new wording" in f for f in failures), failures)
+
+    def test_an_untouched_current_statement_passes(self) -> None:
+        body = sync_body("v1.0.0..v1.1.0 held: none; current: SDLC-001", "none")
+        self.assertEqual(
+            _check(
+                body,
+                pre_sync=NEW_STATEMENT,
+                synced=NEW_STATEMENT,
+                upstream_old=OLD_STATEMENT,
+                upstream_new=NEW_STATEMENT,
+            ),
+            [],
+        )
+
+
 class MissingHeldLine(unittest.TestCase):
     def test_no_held_line_at_all_fails_even_with_nothing_to_hold(self) -> None:
         body = sync_body("v1.0.0..v1.1.0 held: none; current: none", None)

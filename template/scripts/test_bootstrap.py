@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -343,6 +344,228 @@ class FromCopierSkipsCleanlyInsteadOfDeletingTheProject(unittest.TestCase):
                 with self.assertRaises(SystemExit) as cm:
                     self.run_main([], self._raising(exc))
                 self.assertNotIn(cm.exception.code, (0, None))
+
+
+class WritesTheFirstForgeManifestOnlyFromCopier(unittest.TestCase):
+    """The guard tests for `write_initial_manifest`: each goes red with its rule removed. The
+    runner is injected, as `_git_subprocess`'s own tests do, so no Copier or network is needed."""
+
+    ANSWERS = "_commit: v1\n_src_path: gh:owner/forge\nrepo_owner: owner\nrepo_name: repo\n"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.answers = self.dir / ".copier-answers.yml"
+        self.answers.write_text(self.ANSWERS)
+        self.manifest = self.dir / "forge-manifest.json"
+        self.calls: list[list[str]] = []
+        self.kwargs: list[dict] = []
+
+    def patched(self):
+        return mock.patch.multiple(bootstrap, ANSWERS=self.answers, MANIFEST=self.manifest)
+
+    def runner(self, returncode: int = 0):
+        def run(argv, **kwargs):
+            self.calls.append(argv)
+            self.kwargs.append(kwargs)
+            if returncode == 0 and "build" in argv:
+                self.manifest.write_text("{}")
+            return mock.Mock(returncode=returncode, stdout="", stderr="render exploded")
+
+        return run
+
+    def test_from_copier_writes_manifest_from_a_fresh_render(self):
+        with self.patched():
+            bootstrap.write_initial_manifest(self.runner())
+        render, build = self.calls
+        self.assertIn("--skip-tasks", render)
+        self.assertEqual(render[render.index("--vcs-ref") + 1], "v1")
+        self.assertIn("gh:owner/forge", render)
+        self.assertIn("build", build)
+        self.assertEqual(build[-1], render[-1], "build must read the render the first step wrote")
+
+    def test_the_render_reads_the_projects_own_answers(self):
+        """Without `--data-file` the render uses default answers and every answer-dependent file
+        would diverge from the manifest."""
+        with self.patched():
+            bootstrap.write_initial_manifest(self.runner())
+        render = self.calls[0]
+        self.assertEqual(render[render.index("--data-file") + 1], str(self.answers))
+
+    def test_every_step_runs_with_a_clean_git_environment_and_a_timeout(self):
+        with self.patched(), mock.patch.object(bootstrap, "clean_git_env", return_value={"MARK": "clean"}):
+            bootstrap.write_initial_manifest(self.runner())
+        self.assertEqual(len(self.kwargs), 2)
+        for kwargs in self.kwargs:
+            self.assertEqual(kwargs["env"], {"MARK": "clean"})
+            self.assertEqual(kwargs["timeout"], bootstrap.RENDER_TIMEOUT)
+
+    def test_a_render_timeout_warns_instead_of_raising(self):
+        """A raised error would make Copier's task fail and delete the new project."""
+
+        def run(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+        out = io.StringIO()
+        with self.patched(), mock.patch("sys.stdout", out):
+            bootstrap.write_initial_manifest(run)
+        self.assertIn("Could not write forge-manifest.json", out.getvalue())
+
+    def test_a_flag_shaped_source_is_refused_before_anything_runs(self):
+        self.answers.write_text("_commit: v1\n_src_path: --upload-pack=x\n")
+        out = io.StringIO()
+        with self.patched(), mock.patch("sys.stdout", out):
+            bootstrap.write_initial_manifest(self.runner())
+        self.assertEqual(self.calls, [])
+        self.assertIn("no usable _commit/_src_path", out.getvalue(), "the flag check, not the relative-path check, must refuse it")
+
+    def test_every_skip_path_reports_failure_so_a_refresh_exits_non_zero(self):
+        for answers in (
+            "_commit: v1\n_src_path: --upload-pack=x\n",
+            "_commit: --upload-pack=x\n_src_path: gh:owner/forge\n",
+            "repo_owner: owner\n",
+            "_commit: v1\n_src_path: ../forge\n",
+        ):
+            with self.subTest(answers=answers):
+                self.answers.write_text(answers)
+                with self.patched(), mock.patch("sys.stdout", io.StringIO()):
+                    self.assertFalse(bootstrap.write_initial_manifest(self.runner(), overwrite=True))
+                    with mock.patch.object(sys, "argv", ["bootstrap.py", "--refresh-manifest"]):
+                        self.assertEqual(bootstrap.main(), 1)
+                self.assertEqual(self.calls, [])
+
+    def test_a_relative_source_is_refused_before_anything_runs(self):
+        """The nested render runs from the new project, so a relative path names another directory."""
+        for src in (".", "../forge", "forge", "./forge"):
+            with self.subTest(src=src):
+                self.answers.write_text(f"_commit: v1\n_src_path: {src}\n")
+                out = io.StringIO()
+                with self.patched(), mock.patch("sys.stdout", out):
+                    bootstrap.write_initial_manifest(self.runner())
+                self.assertEqual(self.calls, [])
+                self.assertIn("is relative", out.getvalue())
+
+    def test_the_relative_source_remedy_is_one_the_user_can_follow(self):
+        """From the directory a relative `_src_path` is relative to, neither the answers file nor
+        `scripts/` exists, so the remedy has to make the path absolute and rerun the refresh."""
+        self.answers.write_text("_commit: v1\n_src_path: ../forge\n")
+        out = io.StringIO()
+        with self.patched(), mock.patch("sys.stdout", out):
+            bootstrap.write_initial_manifest(self.runner())
+        printed = out.getvalue()
+        self.assertIn("make it absolute", printed)
+        self.assertIn("scripts/bootstrap.py --refresh-manifest", printed)
+        self.assertNotIn("directory it is relative to", printed)
+
+    def test_absolute_and_remote_sources_are_not_relative(self):
+        for src in ("/srv/forge", "~/forge", "gh:owner/forge", "https://example.com/forge.git", "git@example.com:owner/forge.git", "file:///srv/forge"):
+            with self.subTest(src=src):
+                self.assertFalse(bootstrap.is_relative_src(src))
+
+    def test_existing_manifest_is_never_overwritten(self):
+        self.manifest.write_text("kept")
+        with self.patched():
+            bootstrap.write_initial_manifest(self.runner())
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.manifest.read_text(), "kept")
+
+    def test_render_failure_warns_and_returns(self):
+        out = io.StringIO()
+        with self.patched(), mock.patch("sys.stdout", out):
+            bootstrap.write_initial_manifest(self.runner(returncode=1))
+        self.assertIn("Could not write forge-manifest.json", out.getvalue())
+        self.assertIn("check_forge_overrides_log.py build", out.getvalue())
+        self.assertEqual(len(self.calls), 1, "a failed render must not go on to build")
+
+    def test_a_missing_copier_binary_warns_and_returns(self):
+        def run(argv, **kwargs):
+            raise FileNotFoundError("copier")
+
+        out = io.StringIO()
+        with self.patched(), mock.patch("sys.stdout", out):
+            bootstrap.write_initial_manifest(run)
+        self.assertIn("Could not write forge-manifest.json", out.getvalue())
+
+    def test_a_flag_shaped_ref_is_refused_before_anything_runs(self):
+        self.answers.write_text("_commit: --upload-pack=x\n_src_path: gh:owner/forge\n")
+        with self.patched():
+            bootstrap.write_initial_manifest(self.runner())
+        self.assertEqual(self.calls, [])
+
+    def test_no_commit_in_the_answers_warns_and_returns(self):
+        self.answers.write_text("repo_owner: owner\n")
+        out = io.StringIO()
+        with self.patched(), mock.patch("sys.stdout", out):
+            bootstrap.write_initial_manifest(self.runner())
+        self.assertEqual(self.calls, [])
+        self.assertIn("Skipping forge-manifest.json", out.getvalue())
+
+    def run_main(self, argv: list[str]) -> tuple[int, mock.Mock]:
+        step = mock.Mock()
+        with (
+            self.patched(),
+            mock.patch.object(sys, "argv", ["bootstrap.py", *argv]),
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(bootstrap, "write_initial_manifest", step),
+        ):
+            return bootstrap.main(), step
+
+    def test_manifest_step_runs_from_copier_even_without_a_token(self):
+        code, step = self.run_main(["--from-copier"])
+        self.assertEqual(code, 0)
+        step.assert_called_once_with()
+
+    def test_overwrite_rebuilds_an_existing_manifest(self):
+        self.manifest.write_text("stale")
+        with self.patched():
+            self.assertTrue(bootstrap.write_initial_manifest(self.runner(), overwrite=True))
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(self.manifest.read_text(), "{}")
+
+    def test_a_failed_overwrite_reports_failure(self):
+        with self.patched(), mock.patch("sys.stdout", io.StringIO()):
+            self.assertFalse(bootstrap.write_initial_manifest(self.runner(returncode=1), overwrite=True))
+
+    def test_refresh_manifest_overwrites_and_stops_before_any_github_step(self):
+        step = mock.Mock(return_value=True)
+        with (
+            self.patched(),
+            mock.patch.object(sys, "argv", ["bootstrap.py", "--refresh-manifest"]),
+            mock.patch.dict(os.environ, {"GITHUB_TOKEN": "t"}, clear=True),
+            mock.patch.object(bootstrap, "write_initial_manifest", step),
+            mock.patch.object(bootstrap, "GitHub", side_effect=AssertionError("must not reach GitHub")),
+        ):
+            self.assertEqual(bootstrap.main(), 0)
+        step.assert_called_once_with(overwrite=True)
+
+    def test_refresh_manifest_exits_non_zero_when_the_render_fails(self):
+        with (
+            self.patched(),
+            mock.patch.object(sys, "argv", ["bootstrap.py", "--refresh-manifest"]),
+            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.object(bootstrap, "write_initial_manifest", mock.Mock(return_value=False)),
+        ):
+            self.assertEqual(bootstrap.main(), 1)
+
+    def test_the_printed_checklist_ends_with_the_refresh_step_after_the_recopy(self):
+        out = io.StringIO()
+        with mock.patch.object(bootstrap, "manual_dispatch_only", return_value=[]), mock.patch("sys.stdout", out):
+            bootstrap.print_checklist("owner/repo", {}, True)
+        printed = out.getvalue()
+        recopy, refresh = printed.find("copier recopy"), printed.find("scripts/bootstrap.py --refresh-manifest")
+        self.assertNotEqual(refresh, -1, "the checklist must name the refresh step")
+        self.assertGreater(refresh, recopy, "the refresh follows the recopy whose renders it records")
+        self.assertNotEqual(recopy, -1)
+
+    def test_hand_run_never_writes_manifest(self):
+        code, step = self.run_main([])
+        self.assertEqual(code, 0)
+        step.assert_not_called()
+
+    def test_dry_run_from_copier_writes_nothing(self):
+        _, step = self.run_main(["--from-copier", "--dry-run"])
+        step.assert_not_called()
 
 
 class CheckTokenAllowBroadOptsOut(unittest.TestCase):

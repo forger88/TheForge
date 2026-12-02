@@ -63,6 +63,70 @@ class ShapeTests(unittest.TestCase):
         text = GOOD_CORE.replace("Rules.", "The codeword is OSPREYWING.")
         self.assertTrue(any("more than once" in p for p in ccc.shape_problems(text)))
 
+    def test_long_codeword_fails(self) -> None:
+        text = GOOD_CORE.replace("OSPREYWING", "OSPREYWINGSPAN")
+        self.assertTrue(any("codeword" in p for p in ccc.shape_problems(text)))
+
+    def test_long_mid_file_word_fails(self) -> None:
+        text = GOOD_CORE.replace("HERONQUILL", "HERONQUILLFEATHER")
+        self.assertTrue(any("mid-file check word" in p for p in ccc.shape_problems(text)))
+
+    def test_short_codeword_fails(self) -> None:
+        text = GOOD_CORE.replace("OSPREYWING", "OSPREY")
+        self.assertTrue(any("8 to 13" in p for p in ccc.shape_problems(text)))
+
+    def test_two_word_codeword_within_bounds_passes(self) -> None:
+        text = GOOD_CORE.replace("OSPREYWING", "OSPREY WING")
+        self.assertEqual([], ccc.shape_problems(text))
+
+    def test_three_word_codeword_fails(self) -> None:
+        text = GOOD_CORE.replace("OSPREYWING", "AB CD EF GH")
+        self.assertTrue(ccc.shape_problems(text))
+
+    def test_three_word_mid_file_word_fails(self) -> None:
+        text = GOOD_CORE.replace("HERONQUILL", "AB CD EF GH")
+        self.assertTrue(ccc.shape_problems(text))
+
+    def test_malformed_words_fail_for_both_words(self) -> None:
+        # Each is 8 to 13 characters once its rule is ignored, and distinct from the other
+        # word, so only the regex shape rules (capitals only, no hyphen or digit, one space
+        # between words, `$` anchor) can reject it.
+        bad_forms = {
+            "lowercase": "{}",
+            "lowercase second word": "{} wing",
+            "hyphen": "{}-WING",
+            "digit": "{}2WING",
+            "double space": "{}  WING",
+            "tab": "{}\tWING",
+            "trailing period": "{}WING.",
+            "trailing word": "{}WING 2",
+        }
+        for name, form in bad_forms.items():
+            for label, old, base in (("codeword", "OSPREYWING", "OSPREY"), ("mid-file", "HERONQUILL", "HERON")):
+                word = form.format(base.lower() if name == "lowercase" else base)
+                if name == "lowercase":
+                    word += "wing"
+                with self.subTest(word=label, form=name):
+                    self.assertTrue(ccc.shape_problems(GOOD_CORE.replace(old, word)))
+
+    def test_extra_space_before_either_word_fails(self) -> None:
+        # With `[A-Z]*` for `[A-Z]+` the leading space would count as a character of the word.
+        for old, new in (
+            ("codeword: OSPREYWING", "codeword:  OSPREYWING"),
+            ("check word: HERONQUILL", "check word:  HERONQUILL"),
+        ):
+            with self.subTest(line=old):
+                self.assertTrue(ccc.shape_problems(GOOD_CORE.replace(old, new)))
+
+    def test_word_length_bounds_are_exact(self) -> None:
+        for word, ok in (("ABCDEFG", False), ("ABCDEFGH", True), ("ABCDEF GHIJKL", True), ("ABCDEF GHIJKLM", False)):
+            with self.subTest(word=word):
+                text = GOOD_CORE.replace("OSPREYWING", word)
+                self.assertEqual(ok, not ccc.shape_problems(text))
+            with self.subTest(mid=word):
+                text = GOOD_CORE.replace("HERONQUILL", word)
+                self.assertEqual(ok, not ccc.shape_problems(text))
+
     def test_missing_mid_file_word_fails(self) -> None:
         text = GOOD_CORE.replace("Mid-file check word: HERONQUILL\n\n", "")
         self.assertTrue(any("Mid-file check word" in p for p in ccc.shape_problems(text)))

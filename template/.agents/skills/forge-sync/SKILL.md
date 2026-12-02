@@ -103,10 +103,11 @@ Run `pre-commit run --all-files` so every guard sees the synced files.
 Only the owner approves that (`.forge/process-and-evidence.md`, "Process changes follow the lifecycle doc"), so it never rides this sync PR, even on a clean merge.
 
 `review-gate-check.yml` runs `scripts/check_sdlc_wording_hold.py` on every PR whose `.copier-answers.yml` `_commit` changes, whatever its body or changed-file list says, because a conflict resolved to the project's side can leave the file unchanged although upstream changed statements.
-It recomputes what upstream changed (`check_sdlc_wording_changes.py`'s `account()`) and fails the PR when a statement upstream changed between the two `_commit`s still differs from its pre-sync text, when the body's "SDLC upstream changes" line (step 1) is missing or doesn't match, or when the "SDLC wording held" line ("Review and merge") is missing or blank.
+It recomputes what upstream changed (`check_sdlc_wording_changes.py`'s `account()`) and fails the PR when a statement upstream changed between the two `_commit`s still differs from its pre-sync text, when the body's "SDLC upstream changes" line (step 1) is missing or doesn't match, or when any other SDLC statement changed with no matching upstream change, or when the "SDLC wording held" line ("Review and merge") is missing or blank.
 
 1. Run `python3 scripts/check_sdlc_wording_changes.py --template <clone> --old <old _commit> --new <new _commit> <pre-sync copy> docs/software-development-lifecycle.md`, where `<clone>` is the full `git clone` of `.copier-answers.yml`'s `_src_path` step 2 also uses, and `<pre-sync copy>` is the copy from "Before you start" step 7, **never** a render of the old upstream template, which would report every owner-approved local amendment as "changed" and have step 3 silently revert it.
    Its first line, `SDLC upstream changes: <old>..<new> held: <ids or "none">; current: <ids or "none">`, is the account to hold: `held` statements carry into steps 2–4, and `current` ones already match upstream's new wording, so need no revert.
+   If the check also prints a `current` statement as changed by this sync, revert it to its pre-sync text in step 3 like a held one; it needs no lifecycle-doc PR, since upstream's wording already matched.
    Paste that line into the sync PR body verbatim (see "Review and merge").
 2. Before editing anything, copy each reported statement's exact lines verbatim from the synced file as `copier update` wrote them; the script's printed text joins continuation lines and normalizes whitespace, so it is for comparison only, not a safe source for the second PR below.
    Then find the other synced text that depends on them: run `python3 scripts/check_held_sdlc_prose.py --template <clone> --old <old _commit> --new <new _commit> --base <pre-sync commit> <each reported SDLC-NNN>`, where `<clone>` is a full (not shallow) `git clone` of `.copier-answers.yml`'s `_src_path` into a temporary directory.
@@ -140,7 +141,7 @@ A TheForge release can ask the integrator for more than conflict resolution (cre
    An item needing its own ticket (a non-mechanical rewrite, an owner-only decision) gets one, tracked there and linked from the sync PR.
 3. Paste `check_integrator_steps.py`'s own first line into the sync PR body under "Integrator steps" (see "Review and merge"), then one line per item underneath it: `#<id>: <what was done, why it doesn't apply, or the ticket it's tracked under>`.
 
-`review-gate-check.yml` re-runs `check_integrator_steps.py --pr-body` on every PR whose `.copier-answers.yml` `_commit` changes, failing it when an item in the range has no `#<id>` after the body's "Integrator steps" marker; "none" passes with nothing further.
+`review-gate-check.yml` re-runs `check_integrator_steps.py --pr-body` on every PR whose `.copier-answers.yml` `_commit` changes, failing it when an item in the range has no `#<id>` token inside the body's "Integrator steps" section (from a line that starts with the marker to the next heading); "none" passes with nothing further.
 
 ## Check the result
 
@@ -148,9 +149,12 @@ A TheForge release can ask the integrator for more than conflict resolution (cre
    Run `diff -rq <render> . --exclude=.git`.
    Every "differ" or "Only in" line must trace to a `docs/forge-overrides.md` entry, a seeded file, a `_skip_if_exists` file, a project-owned file the template never ships, or a statement or dependent line held out above (confirm each such line is in fact one of the held statements or dependent lines from "Hold SDLC wording changes for the owner", not a silent reversion of the hold).
    List any that do not, and resolve them before the PR opens.
+   Then run `python3 scripts/check_forge_overrides_log.py build <render dir>` from the project root, which rewrites `forge-manifest.json` from that same render, so the manifest moves with `_commit` (or with a recopy's changed answers, via `scripts/bootstrap.py --refresh-manifest`).
+   Log every divergence its `check` then reports in `docs/forge-overrides.md` before the PR opens, each under a `### ` heading naming the file's repo-relative path in backticks: the check ignores an entry heading without backticks, a directory, or a label in place of a path.
+   The rebuilt manifest also records the seeded files from that render, so a project's own edit to the "Seeded files" list changes nothing for the check.
 2. Run `python3 scripts/check_sync_duplicates.py --base <pre-sync commit> --render <render dir>`.
    Fix every reported line, or explain it in the PR body if it is a deliberate duplicate.
-3. Run `pre-commit run --all-files`, which includes `forge-entrypoint`.
+3. Run `pre-commit run --all-files`, which includes `forge-entrypoint` and `forge-overrides-log`.
 
 ## Review and merge
 

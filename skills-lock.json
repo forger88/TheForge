@@ -19,7 +19,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/code-review/SKILL.md",
-      "computedHash": "2c09db96213da0db9538a0bbaf56fe9dac59fab4a416173cf5d4eba1386efd87",
+      "computedHash": "ca392ae62c63f4cd461367d43cf314e5fb77afa171f8d788c618551ad314b11f",
       "ref": "13ea86f0b0"
     },
     "codebase-design": {
@@ -90,7 +90,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/implement/SKILL.md",
-      "computedHash": "a32bbb2de79dccbe1c524bac03518e03155a3e6db62b6495a1384ee632a91445",
+      "computedHash": "aa4812d70431e84179b3190df6ff3260b9ebc61373bc902bd9c422ca6025f97a",
       "ref": "386d4ff719"
     },
     "implement-spec": {
@@ -104,7 +104,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
-      "computedHash": "8107afd988fafe67c2eb25a3cef39a5ad1621426748d3525a1e1948c7c0542d3",
+      "computedHash": "b11bed013c42b3cba9fda351882b8705b27c2c00e14577ac9a96dba9c0cb831d",
       "ref": "321658273c"
     },
     "loop-me": {
@@ -188,7 +188,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/tdd/SKILL.md",
-      "computedHash": "dae763f53913b43535f858aae1bbe347bbdc727a4338d39db7d9950aa889b92d",
+      "computedHash": "4fc7abd3eaed181a1838d629ff0a7fbccfe2258a36b9ebe479c6edf661a4c2bb",
       "ref": "321658273c"
     },
     "teach": {
@@ -216,17 +216,17 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/to-tickets/SKILL.md",
-      "computedHash": "9aef0589e6c433532f2c2a562040940393ee86160835f8f1f3f74e3f91669106",
+      "computedHash": "c70009883a63e65c8ef538b7ab95f1318e89e4fa21e075cb3135030526d7bc75",
       "ref": "321658273c"
     },
     "triage": {
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/triage/SKILL.md",
-      "computedHash": "3e68e859ef0f371ea0f4c0843922d28133b038209a7b56e9b1c44cdee1a450ee",
+      "computedHash": "00c8ac82758e60c9de9489d87fee18e712719ede234451b72d925f4e1ac80e77",
       "ref": "321658273c",
       "templated": true,
-      "templateHash": "9188fb8bf749ba022fd9cf038886fb6b29dae36c3f4e7a669fe49b0f0e6b9af0"
+      "templateHash": "b2a4884c7a0c99a12ca588f092b77909377c297c37771a3cb700b8202694588e"
     },
     "wait-what": {
       "source": "mattpocock/skills",

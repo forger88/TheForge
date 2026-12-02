@@ -1,6 +1,6 @@
 # Changes here will be overwritten by Copier; do not edit by hand.
 # scripts/bootstrap.py fills the five standing tracker numbers after creation.
-_commit: v0.2.0
+_commit: v0.3.0-75-gc9bdfa0
 _src_path: https://github.com/forger88/TheForgeStaging.git
 arch_findings_epic: '343'
 coverage_floor: 92
@@ -20,6 +20,6 @@ project_slug: theforge
 repo_name: TheForgeStaging
 repo_owner: forger88
 setup_command: pip install pre-commit==4.3.0 && pre-commit install --install-hooks
-test_command: python3 -m unittest discover -s scripts -p 'test_*.py' && python3 -m
-    unittest discover -s template/scripts -p 'test_*.py'
+test_command: python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py' && python3
+    scripts/run_guard_tests.py -s template/scripts -p 'test_*.py'
 working_folder: the harness's shared project folder

@@ -19,6 +19,7 @@ This sweep catches that class of gap; it never fixes anything itself.
 ## Cadence
 
 Run it as the first step of cutting a release, before the release notes are drafted for real (`.forge/process-and-evidence.md`, "Releases").
+The coordinator runs check 4 alone on its own timer tick (`.forge/coordinator-core.md`, "Tickets with no state label"), and acts on a hit by triage; the sweep itself stays report-only.
 The Main Health thread also runs it on a standing schedule: see `.agents/skills/watch-main-ci/SKILL.md`'s Routine 1 for the cadence (the first daily firing of the existing trigger) and its "Per-repo values" table for where reports land.
 
 ## Report format
@@ -147,17 +148,20 @@ Exclude the standing trackers `.forge/tickets-and-branches.md` names (`$PMR`, `$
 
 ```
 gh api --paginate "$R/issues?state=open&per_page=100" \
-  --jq '.[] | select(.pull_request|not) | {number, title, labels: [.labels[].name]}'
+  --jq '.[] | select(.pull_request|not) | {number, title, labels: [.labels[].name], body}'
 ```
 
-State labels: `needs-triage`, `needs-info`, `needs-grilling`, `ready-for-build`, `ready-for-structure`, `ready-for-feature-design`, `ready-for-human`, `future`, `hanging`, `deferred-accepted-risk`, and `deferred-arch-finding` (`docs/agents/triage-labels.md`).
+State labels are the canonical list in `docs/agents/triage-labels.md` ("State labels"), including `needs-decision` and `wontfix`; the routing and queue labels (`queued`, `in-flight`, `main-health`) do not satisfy this check alone.
+Whether a ticket is unlabelled depends only on its labels, so report it from the list alone.
+Before recommending a label for it (advisory; the coordinator or a triage thread applies it), read its body and every comment (`gh api --paginate "$R/issues/<n>/comments?per_page=100"`), never the title alone: a decision recorded by the owner's account or an `OWNER`, `MEMBER` or `COLLABORATOR` author changes the right label, `needs-decision` above all.
 Exempt from this check: issues labelled `epic` (check 3 already covers those).
 `release:*`, `bug`, `enhancement` and `breaking` are not state labels and don't satisfy this check on their own.
 
 Report these lists:
 
 - open issues with no state label at all;
-- open issues carrying any label `docs/agents/triage-labels.md` lists as retired (expected to be empty; a hit means a migration missed an issue or something re-applied an old label).
+- open issues carrying any label `docs/agents/triage-labels.md` lists as retired (expected to be empty; a hit means a migration missed an issue or something re-applied an old label);
+- open issues whose body records the request under the retired name `Serves` (expected to be empty), matched line-anchored and case-sensitive as `^(#+ *Serves\b|\**Serves:)` (a `Serves:` line, `**Serves:**`, or a `## Serves` heading), never bare prose "serves"; a hit is a ticket a migration missed or an agent wrote with the old name, and the coordinator rewrites it to `Request-trace:` before queuing or handing it out.
 
 ### 5. Ready tickets not handed out and not in the queue
 
@@ -256,11 +260,11 @@ A process change is reviewed against `docs/software-development-lifecycle.md` (`
 
 ```
 git fetch origin main
-git log <last-sweep-sha>..origin/main --format='%H %s' -- CLAUDE.md .forge .agents/skills docs/agents
+git log <last-sweep-sha>..origin/main --format=%H -- CLAUDE.md .forge .agents/skills docs/agents
 ```
 
 `<last-sweep-sha>` is the short SHA in the most recent report's file name under the report path; with no earlier report, use the commit that generated the repo.
-Squash-merge subjects end in `(#<n>)`; fetch each PR's body (`gh api "$R/pulls/<n>" --jq .body`).
+Resolve each commit to its PR with `scripts/detect_pr_for_commit.py {{ repo_owner }}/{{ repo_name }} <sha>`, never by parsing its subject (a custom squash title can carry another number, or none), then fetch each PR's body (`gh api "$R/pulls/<n>" --jq .body`): the PR numbers are in the printed JSON's `pr_numbers`; exit 1 means a direct commit, which has no PR body to carry a `Process:` line and is itself a candidate; exit 3 is unresolved, so look the PR up by hand and never skip the commit; exit 2 is an error, so stop and fix it.
 A PR is a candidate when its `Process:` line is absent, says `none` or `n/a`, or names statements the diff does not trace to.
 Read its diff against the document's numbered statements.
 Report it when the diff touches the subject of an `SDLC-` statement, or introduces or changes a policy with an engineering-management effect that no numbered statement justifies and directs, quoting the statement (or noting that none exists) and the hunk.
@@ -458,7 +462,7 @@ git diff --name-only <sha> origin/main -- .forge/coordinator-core.md .agents/ski
 
 A non-empty result is a gap: the coordinator core or the build-thread-brief skill changed on `origin/main` after the receipt's sha, so the receipt no longer reflects what the coordinator read. Flag it as a **Should**, never a Must: the next boot (the next compaction, or the coordinator's next session) picks up the change on its own, so a stale receipt is a staleness gap, not an unsafe one.
 
-**Worked example.** `boot-log.md`'s last line reads `Booted from lead-repo @ a1b2c3d; design/review=opus, build=sonnet, mechanical=haiku; timer armed: yes`. A later commit edits `.forge/coordinator-core.md`'s "Slots and the queue" section, so the `git diff --name-only` above returns `.forge/coordinator-core.md`: flag "boot receipt stale: coordinator core changed since `a1b2c3d`" as a Should. Had that commit touched only an unrelated file (say `docs/principles.md`), the diff would be empty and the receipt still current.
+**Worked example.** `boot-log.md`'s last line reads `Booted from lead-repo @ a1b2c3d; design/review=<design-model>, build=<build-model>, mechanical=<mechanical-model>; timer armed: yes`. A later commit edits `.forge/coordinator-core.md`'s "Slots and the queue" section, so the `git diff --name-only` above returns `.forge/coordinator-core.md`: flag "boot receipt stale: coordinator core changed since `a1b2c3d`" as a Should. Had that commit touched only an unrelated file (say `docs/principles.md`), the diff would be empty and the receipt still current.
 
 This check does not run, and is reported under "Not checkable this run" rather than as drift, when `.forge/coordinator-core.md`'s "## Start-of-session self-check" section isn't on `origin/main` yet, or when this run's thread can't read the project's shared files at all.
 

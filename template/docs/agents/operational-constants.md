@@ -5,7 +5,7 @@ A PR that adds or changes such a value updates this file in the same PR (`.forge
 
 ## Why this file exists
 
-A limit scattered as a literal across the code is invisible to the operator who has to tune it and to the reviewer who has to check both sides of it (`self-review` part 4).
+A limit scattered as a literal across the code is invisible to the operator who has to tune it and to the reviewer who has to check both sides of it (`self-review` core item 3).
 One inventory makes every value findable, says which ones an operator may change, and records the invariants that tie values together so an override can't silently break them.
 
 ## Configurable

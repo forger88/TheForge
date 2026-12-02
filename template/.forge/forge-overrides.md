@@ -34,7 +34,10 @@ A project may change a forge-owned file when it genuinely needs to (to tighten a
 Every such edit is recorded in `docs/forge-overrides.md` in the same PR, naming the file, what changed, why, and whether it should go upstream to TheForge.
 
 `forge-sync` reads that log before `copier update`, so a conflict on a logged file is expected and resolved in the project's favour unless upstream now covers the same need.
-An unlogged edit to a forge-owned file is a review finding.
+An unlogged edit to a forge-owned file is a review finding, and the `forge-overrides-log` hook fails a commit that makes one, judging each file against `forge-manifest.json`, which records upstream's version of every forge-owned file at `_commit`.
+The hook counts an entry only when its heading is `### ` followed by the file's repo-relative path in backticks, under the `## Overrides` heading of `docs/forge-overrides.md`; a heading naming the path without backticks, or a directory or label in place of a path, is not an entry.
+The manifest also records the seeded files at `_commit`, so adding a file to the list above does not by itself exempt it.
+A commit may rebuild the manifest whenever `.copier-answers.yml` differs from the answers file the previous manifest recorded, in any way, and whoever rebuilds it decides what it records, so the review gate is what catches a rebuilt manifest that exempts a forge-owned file.
 
 ## Keep forge files one sentence per line
 

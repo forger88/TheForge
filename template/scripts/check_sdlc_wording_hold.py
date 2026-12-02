@@ -48,11 +48,12 @@ Exits 1 when:
   the same normalisation `check_forge_sync_trust_record.py` uses);
 - its `held`/`current` lists don't equal `account()`, freshly recomputed
   from the four doc texts;
-- `account()` reports any statement as `unheld` or `local_only` -- an
-  upstream change the sync let through unreverted, or any other SDLC
-  wording edit riding the sync PR with no matching upstream change --
-  whatever the PR body claims (both are failures: see `Accounting`'s own
-  docstring for why `local_only` is one too);
+- `account()` reports any statement as `unheld`, `current_rewritten` or
+  `local_only` -- an upstream change the sync let through unreverted, a
+  statement already current that the sync rewrote anyway, or any other
+  SDLC wording edit riding the sync PR with no matching upstream change --
+  whatever the PR body claims (all are failures: see `Accounting`'s own
+  docstring);
 - the PR body's "SDLC wording held" line is missing or blank (the step
   must say "none" explicitly, even when there was nothing to hold), or is
   "none" while `account()` reports anything to hold at all.
@@ -151,6 +152,14 @@ def check(
             'A forge-sync PR must revert every such statement\'s wording to its pre-sync text '
             '(.agents/skills/forge-sync/SKILL.md, "Hold SDLC wording changes for the owner", step 3) '
             "before it merges, whatever the PR body says."
+        )
+    if accounting.current_rewritten:
+        failures.append(
+            f"{', '.join(accounting.current_rewritten)} already matched upstream's new wording before this sync "
+            "(listed as current), but the synced lifecycle doc changes it anyway. A forge-sync PR must leave "
+            'every such statement at its pre-sync text (.agents/skills/forge-sync/SKILL.md, "Hold SDLC wording '
+            'changes for the owner", step 3); only the owner approves any SDLC statement\'s wording changing at all '
+            '(.forge/process-and-evidence.md, "Process changes follow the lifecycle doc").'
         )
     if accounting.local_only:
         failures.append(

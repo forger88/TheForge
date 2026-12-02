@@ -90,6 +90,14 @@ if ! copier copy --trust --defaults --skip-tasks --vcs-ref HEAD "${answer_args[@
   fail "render failed (copier copy) -- see output above"
 fi
 
+# --skip-tasks leaves no manifest, so build one. --copier-yml because a dirty tree's `_commit`
+# exists only in Copier's own temporary clone, which `build` could not resolve.
+echo "check-render: building the render's forge-manifest.json"
+if ! (cd "$tmpdir" && python3 scripts/check_forge_overrides_log.py build "$tmpdir" --copier-yml "$repo_root/copier.yml") >"$logdir/manifest.log" 2>&1; then
+  cat "$logdir/manifest.log" >&2
+  fail "building the render's forge-manifest.json failed -- see output above"
+fi
+
 # Hooks that read the git index (and `git diff`-based checks a future guard
 # might add) need a real repo and a staged tree, the same as a freshly
 # generated project's own first commit.
@@ -105,7 +113,7 @@ echo "check-render: running the render's own guard-script tests"
 # own GitHub access, unrelated to the render) must never leak in here, or a
 # routine run of this script -- including every pre-commit run once it's
 # wired in -- would make real, unwanted GitHub API calls on each commit.
-if ! (cd "$tmpdir/scripts" && env -u GITHUB_TOKEN -u GH_TOKEN python3 -m unittest discover -s . -p 'test_*.py') >"$logdir/tests.log" 2>&1; then
+if ! (cd "$tmpdir/scripts" && env -u GITHUB_TOKEN -u GH_TOKEN python3 run_guard_tests.py -s . -p 'test_*.py') >"$logdir/tests.log" 2>&1; then
   cat "$logdir/tests.log" >&2
   fail "the render's own guard-script tests failed -- see output above"
 fi

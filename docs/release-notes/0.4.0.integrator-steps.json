@@ -1,0 +1,101 @@
+{
+  "version": "0.4.0",
+  "items": [
+    {
+      "id": "895",
+      "refs": [],
+      "breaking": true,
+      "summary": "After syncing, `Serves:` is a retired name for a ticket's request-trace field: a ticket recording its request under `Serves:` (as a `Serves:` line, `**Serves:**` or a `## Serves` heading) no longer counts as having a `Request-trace:` line. Rewrite every open ticket to `Request-trace:` (same value, name only) and stop writing the old name; until you do, `queue-sweep` check 4 lists each such ticket, and the coordinator must rewrite one before queuing or handing it out. Closed tickets need no edit."
+    },
+    {
+      "id": "803",
+      "refs": [],
+      "breaking": true,
+      "summary": "After syncing, a PR's `Review:` entry whose performer slot names no tier fails the review-gate check: add a tier (design-, review-, build- or mechanical-tier) to each entry in open PRs and in your own PR template."
+    },
+    {
+      "id": "811",
+      "refs": [],
+      "breaking": true,
+      "summary": "After syncing, `worktree_setup.py` exits 3, not 2, when a worktree's hook could not be installed, and prints no `ready` line; a wrapper that read exit 2 as ready needs updating."
+    },
+    {
+      "id": "849",
+      "refs": [],
+      "breaking": true,
+      "summary": "From 2026-12-06 a PR's `Self-review:` entry must carry the six labelled clauses, or the review-gate check fails it. A project that restates the free-prose entry in its own PR template or `CLAUDE.md` should update it before then."
+    },
+    {
+      "id": "803",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, check that `.forge/model-tiers.md` keeps its `<Model family> for <tier>-tier` phrase, because the tier check reads it and fails closed."
+    },
+    {
+      "id": "807",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, the first commit writes `forge-manifest.json`; log every divergence `forge-sync` reports in `docs/forge-overrides.md`, since the `forge-overrides-log` hook now fails a commit that edits a forge-owned file without an entry."
+    },
+    {
+      "id": "877",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, `forge-overrides-log` reads the seeded files from `forge-manifest.json`, so a manifest built before this change warns on every commit until the next `forge-sync` rebuilds it; an override entry counts only under a `### ` heading naming the file's repo-relative path in backticks."
+    },
+    {
+      "id": "876",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, a project that already follows the setup checklist should run `python3 scripts/bootstrap.py --refresh-manifest` after the `copier recopy` step and commit the recopied files with the rebuilt manifest; the manifest now records the answers file it was rendered from."
+    },
+    {
+      "id": "848",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, the self-review checklist is a five-item core plus triggered modules; the numbered \"nine parts\" and the repeat-offender section are gone, and the `Self-review:` entry on a PR's `Review:` line should name each core item and the triggers met. A project's own `CLAUDE.md` that restates \"nine parts\" or cites a numbered part should be updated."
+    },
+    {
+      "id": "935",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, an open PR whose body lacks a field of the PR template, or leaves one as the template's placeholder, fails the review-gate check until the field is filled in."
+    },
+    {
+      "id": "942",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, the worktree command is `python3 -I scripts/worktree_setup.py <branch>`, approved without a prompt only when the script matches `origin/main`; update any allow-list entry or wrapper that runs it another way."
+    },
+    {
+      "id": "922",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, confirm `python3 scripts/check_forge_overrides_log.py check` passes on `main` (the sync's own manifest rebuild normally ensures it); if it does not, run `python3 scripts/bootstrap.py --refresh-manifest`, or the pre-merge script stops every merge."
+    },
+    {
+      "id": "947",
+      "refs": [],
+      "breaking": false,
+      "summary": "A project's own manifest pin check must read every manifest it lists and every `overrides`-style pin map, nested entries included; the shipped guard adds no manifest check."
+    },
+    {
+      "id": "951",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, point your own guard-test hooks and full-suite command at `scripts/run_guard_tests.py` (`python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py'`); a test that makes a real network call now fails fast and should use a local bare fixture. The merge command in `implement-with-merge` step 3 now fetches first and falls back to the local `origin/main` ref with a warning, so a stale ref can grade a merge against older rules."
+    },
+    {
+      "id": "931",
+      "refs": [
+        "832",
+        "757",
+        "926",
+        "991",
+        "995"
+      ],
+      "breaking": false,
+      "summary": "After syncing, re-paste the text between the markers in `docs/agents/coordinator-core-snippet.md` into the harness's project-instruction field again (`check_coordinator_core.py drift` fails until you do): the coordinator core's codewords are rolled and now short, common words, its sub-agent dispatch rule names the tier's model, it adds the no-state-label check, and its wording drifts are corrected."
+    }
+  ]
+}

@@ -6,30 +6,42 @@
 shared, installed dependency directories, done by hand at every ticket.
 This script collapses that into one idempotent call: fetch, create the
 worktree, create the symlinks `worktree_shared_paths.txt` names, and
-report whether the pre-commit hook needs installing.
+install the pre-commit hook if it is missing, or fail.
 
 `worktree_shared_paths.txt` is project-owned (`copier.yml`'s
 `_skip_if_exists`): which directories to share is the project's answer,
 never hardcoded here.
 
 Usage:
-    worktree_setup.py BRANCH [--path DIR] [--no-shared-paths]
+    python3 -I scripts/worktree_setup.py BRANCH [--path DIR] [--no-shared-paths]
 
-Exit codes: 0 ready; 2 ready but the pre-commit hook is missing;
-1 refused or failed, with nothing created.
+Exit codes: 0 ready (the pre-commit hook was already installed, or this run
+installed it); 1 refused or failed, with nothing created; 3 the worktree
+exists but the hook is missing and could not be installed, so it is not
+ready: never commit from it.
 """
 
 from __future__ import annotations
 
 import argparse
+import atexit
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from _git_subprocess import looks_like_flag, run_git  # noqa: E402
+# Hazard: the gate approves this script only when its source matches origin/main, so the import
+# must load that source: no cached .pyc, and `append` so a sibling cannot shadow the stdlib.
+sys.dont_write_bytecode = True
+sys.pycache_prefix = tempfile.mkdtemp(prefix="worktree-setup-pycache-")
+atexit.register(shutil.rmtree, sys.pycache_prefix, ignore_errors=True)
+sys.path.append(str(Path(__file__).resolve().parent))
+from _git_subprocess import clean_git_env, looks_like_flag, run_git  # noqa: E402
 
 GIT_TIMEOUT = 60
+HOOK_INSTALL_TIMEOUT = 60
+PRE_COMMIT = "pre-commit"  # tests repoint this; keep it a module-level name
 SHARED_PATHS_FILE = Path("scripts/worktree_shared_paths.txt")
 
 
@@ -57,6 +69,8 @@ def primary_checkout() -> Path:
 def validate_branch(branch: str) -> None:
     if looks_like_flag(branch):
         raise Refused(f"branch name {branch!r} looks like a flag")
+    if branch.lower().startswith("origin/"):
+        raise Refused(f"branch name {branch!r} would shadow the remote-tracking ref the gate and this script read")
     result = _run(["check-ref-format", "--branch", branch])
     if result.returncode != 0:
         raise Refused(f"{branch!r} is not a valid branch name")
@@ -106,7 +120,7 @@ def ensure_worktree(root: Path, branch: str, path: Path) -> Path:
     if fetch.returncode != 0:
         raise Refused(f"git fetch origin main failed: {fetch.stderr.strip()}")
 
-    add = _run(["worktree", "add", "-b", branch, str(path), "origin/main"], cwd=root)
+    add = _run(["worktree", "add", "-b", branch, str(path), "refs/remotes/origin/main"], cwd=root)
     if add.returncode != 0:
         raise Refused(f"git worktree add failed: {add.stderr.strip()}")
     return path
@@ -180,7 +194,44 @@ def hook_installed(worktree: Path) -> bool:
     return hook_path.exists()
 
 
-HOOK_MISSING = 2
+HOOK_UNAVAILABLE = 3
+
+
+def install_hook(worktree: Path) -> str | None:
+    """Runs `pre-commit install` in `worktree` when `PRE_COMMIT` resolves on
+    PATH. Returns None on success, else why it could not install. The caller
+    re-checks `hook_installed`: a zero exit alone is not trusted. The argv is
+    fixed (no `--install-hooks`, so nothing is fetched) and git's environment
+    is cleaned so a leaked `GIT_DIR` cannot send the install elsewhere."""
+    exe = shutil.which(PRE_COMMIT)
+    if exe is None:
+        return f"{PRE_COMMIT!r} is not on PATH"
+    try:
+        result = subprocess.run(
+            [exe, "install"],
+            cwd=worktree,
+            env={**clean_git_env(), "GIT_TERMINAL_PROMPT": "0"},
+            capture_output=True,
+            text=True,
+            timeout=HOOK_INSTALL_TIMEOUT,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        return f"pre-commit install failed: {exc}"
+    if result.returncode != 0:
+        return f"pre-commit install exited {result.returncode}: {result.stderr.strip()}"
+    return None
+
+
+def ensure_hook(worktree: Path) -> str | None:
+    """None when the hook is present or this run installed it, else why not."""
+    if hook_installed(worktree):
+        return None
+    reason = install_hook(worktree)
+    if reason is None and hook_installed(worktree):
+        print("worktree_setup: installed the pre-commit hook")
+        return None
+    return reason or "pre-commit install reported success but left no hook"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -191,8 +242,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
-        # argparse exits 2 on a usage error; reserve 2 for "ready, hook missing"
-        # so an agent can't mistake a bad invocation for a ready worktree.
+        # argparse exits 2 on a usage error; map it to 1 so every code keeps the
+        # one meaning the docstring gives it.
         return 1 if exc.code == 2 else (exc.code or 0)
 
     try:
@@ -213,14 +264,15 @@ def main(argv: list[str] | None = None) -> int:
         for note in create_symlinks(root, worktree, entries):
             print(f"worktree_setup: {note}")
 
-    if not hook_installed(worktree):
+    reason = ensure_hook(worktree)
+    if reason is not None:
         print(
-            "worktree_setup: pre-commit hook is not installed in this worktree "
-            "(build-thread-setup.md installs it)",
+            f"worktree_setup: {worktree} exists but its pre-commit hook is not installed and could not be "
+            f"({reason}); do not commit from it. Install the project's pinned pre-commit "
+            "(build-thread-setup.md), run `pre-commit install --install-hooks`, then rerun this script.",
             file=sys.stderr,
         )
-        print(f"worktree_setup: ready at {worktree}")
-        return HOOK_MISSING
+        return HOOK_UNAVAILABLE
     print(f"worktree_setup: ready at {worktree}")
     return 0
 

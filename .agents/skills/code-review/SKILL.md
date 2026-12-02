@@ -78,6 +78,8 @@ When the diff touches `CLAUDE.md`, `.forge/`, `.agents/skills/`, `docs/agents/` 
 
 ### 4. Spawn both sub-agents in parallel
 
+Pass each sub-agent its tier's model explicitly when you dispatch it (`.forge/model-tiers.md`, "Dispatching a sub-agent"); a dispatch that names none runs on the session default, not the tier's model.
+
 **Standards sub-agent prompt** should include:
 
 - The full diff command and commit list.
@@ -105,7 +107,7 @@ Each sub-agent's own report names its id and the model it actually ran on. Prese
 
 End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes: that's the reranking the separation exists to prevent.
 
-Carry both axes' performer (`sub-agent <id> of <session link>`), tier (the calling thread's own tier, build-tier for an ordinary implementation PR) and reported model back into the PR's `Review:` line when this runs as part of `implement-with-merge` step 2.
+Carry both axes' performer (`sub-agent <id> of <session link>`), tier (the tier the sub-agent actually ran at, from its reported model and `.forge/model-tiers.md`; build-tier for an ordinary implementation PR) and reported model back into the PR's `Review:` line when this runs as part of `implement-with-merge` step 2.
 
 ## Triaging findings (MoSCoW)
 

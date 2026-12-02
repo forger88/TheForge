@@ -58,7 +58,9 @@ When two or more filed findings share a shape, the run asks the owner "is there 
 
 ## A repeat offender becomes a self-review pattern
 
-When a run finds a kind of defect earlier runs already found, the same follow-up that files the findings adds the pattern to the self-review checklist (`.agents/skills/self-review/SKILL.md`), so the builder's own review catches it next time.
+When a run finds a kind of defect earlier runs already found, the same follow-up that files the findings first checks whether a core item or module of the self-review checklist (`.agents/skills/self-review/SKILL.md`) already covers it.
+If one does, the miss was in execution: the follow-up sharpens that item's wording or record, or proposes a mechanical guard, and adds the new shape as an example under that item.
+Only a pattern no item covers becomes a new module or a sub-bullet of a core item; the core stays at five items.
 
 ## Watermark discipline
 

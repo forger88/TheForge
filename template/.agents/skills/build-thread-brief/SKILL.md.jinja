@@ -45,3 +45,4 @@ This repository's own post-merge review tracker is {{ pmr_ref }}.
   The full suite (`{{ test_command }}`) is Main Health's job; run it on a build thread only when genuinely needed, saying why in the status first.
 - **Cost**: delegate mechanical sub-tasks (renames, stale-assertion sweeps, bulk find-and-fix, simple lookups) to mechanical-tier sub-agents.
   Do the substantive work and the self-review yourself, on build-tier.
+- **Model**: pass the tier's model explicitly on every sub-agent dispatch, review sub-agents included (`.forge/model-tiers.md`, "Dispatching a sub-agent"); a dispatch that names none runs on the session default.

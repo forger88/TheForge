@@ -346,6 +346,61 @@ class TestMain(RepoFixture):
             2,
         )
 
+    def test_a_longer_number_with_the_id_as_prefix_does_not_address_it(self) -> None:
+        item = guard.Item(id="5", version="2.0.0", summary="Do the thing.")
+        failures = guard._check_pr_body(f"Integrator steps: #{item.id}0 handled.\n", [item])
+        self.assertEqual(len(failures), 1)
+
+    def test_a_cross_repo_reference_does_not_address_the_item(self) -> None:
+        item = guard.Item(id="6", version="2.0.0", summary="Do the thing.")
+        failures = guard._check_pr_body("### Integrator steps\n\nSee other-repo#6 for context.\n", [item])
+        self.assertEqual(len(failures), 1)
+
+    def test_a_reference_glued_to_a_path_or_a_dotted_or_dashed_name_does_not_address_the_item(self) -> None:
+        """Each of `/`, `.` and `-` before the `#` marks a different reference (a path, a version
+        or filename fragment, a hyphenated name), not this repository's item."""
+        item = guard.Item(id="6", version="2.0.0", summary="Do the thing.")
+        for glued in ("docs/#6", "v1.#6", "other-#6"):
+            with self.subTest(glued=glued):
+                body = f"### Integrator steps\n\nSee {glued} for context.\n"
+                self.assertEqual(len(guard._check_pr_body(body, [item])), 1)
+
+    def test_a_mid_sentence_mention_does_not_open_the_section(self) -> None:
+        item = guard.Item(id="3", version="2.0.0", summary="Do the thing.")
+        failures = guard._check_pr_body("There were no integrator steps needed, see #3.\n", [item])
+        self.assertEqual(len(failures), 1)
+        self.assertIn("no \"Integrator steps\" section", failures[0])
+
+    def test_an_id_after_the_next_heading_does_not_count(self) -> None:
+        item = guard.Item(id="3", version="2.0.0", summary="Do the thing.")
+        body = "### Integrator steps\n\nNothing to do.\n\n### Other\n\n- #3 is mentioned here.\n"
+        self.assertEqual(len(guard._check_pr_body(body, [item])), 1)
+
+    def test_the_scripts_own_enumeration_pasted_verbatim_does_not_address_it(self) -> None:
+        item = guard.Item(id="3", version="2.0.0", summary="Do the thing.")
+        body = "### Integrator steps\n\n- #3 (2.0.0): Do the thing.\n"
+        self.assertEqual(len(guard._check_pr_body(body, [item])), 1)
+
+    def test_a_section_with_an_answer_per_item_and_a_following_heading_passes(self) -> None:
+        items = [
+            guard.Item(id="3", version="2.0.0", summary="A."),
+            guard.Item(id="4", version="2.0.0", summary="B."),
+        ]
+        body = (
+            "### Integrator steps\n\nIntegrator steps: 1.0.0..2.0.0 2: 3, 4\n"
+            "- #3: done by adding the label.\n- #4: not applicable here.\n\n"
+            "### Entrypoint import changes\n\nnone\n"
+        )
+        self.assertEqual(guard._check_pr_body(body, items), [])
+
+    def test_a_heading_marker_opens_the_section(self) -> None:
+        item = guard.Item(id="3", version="2.0.0", summary="Do the thing.")
+        self.assertEqual(guard._check_pr_body("### Integrator steps\n\n- #3: done by doing it.\n", [item]), [])
+
+    def test_a_bold_marker_opens_the_section(self) -> None:
+        item = guard.Item(id="3", version="2.0.0", summary="Do the thing.")
+        self.assertEqual(guard._check_pr_body("**Integrator steps**\n\n- #3: done by doing it.\n", [item]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

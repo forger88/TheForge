@@ -63,7 +63,7 @@ Before anything else, this thread removes `ready-for-feature-design` from the fe
 
 A design thread (design-tier, which never implements) posts one design comment on the issue, carrying:
 
-- facts verified against `origin/main` with file references, the architecture, the decisions, and the proposed requirement wording (short, one "shall" each);
+- facts verified against `origin/main` with file references, the architecture, the decisions, the proposed requirement wording (short, one "shall" each), and the requirement IDs it was checked against;
 - a security section (new attack surface, trust boundaries crossed, data stored or exposed, and the STRIDE threats raised with their controls), written against `docs/security/threat-model.md` using `security-docs`' delta mode;
 - a check against the `impeccable` skill when the design introduces or changes a user interface;
 - the ADRs the design needs, drafted as text.
@@ -90,11 +90,12 @@ Job (b) also ticks checklist item 6 once it has filed, or deliberately skipped, 
 Only once items 5, 6 and 9 are ticked does that pass start the mechanical-tier label-sync sub-agent (`docs/agents/triage-labels.md`, "Mechanical label sync after design-type work") to apply `ready-for-build` to the feature issue directly; its `ready-for-feature-design` was already removed at the start of stage 3, so there is no ready label to flip, only one to gain.
 The one issue then carries both the pipeline checklist and the ordinary ticket `Requirements:`/`Tests:`/`Review:` fields.
 Stage 4 (requirements approval) still runs as normal before the build starts.
+Where the approved wording differs from the design, the thread posts an amendment comment on the design, naming what changed, before the feature issue is marked `ready-for-build`.
 
 ## Stage 4: requirements approval
 
 The owner approves the requirement wording on the issue, through a request that links to the stage 3 comment (or the spec-only PR's diff, once it exists) and quotes or summarises the wording inline.
-When the design changes no requirement's wording, stage 4 is a no-op: tick checklist item 4 in the same edit that posts the stage 3 comment, with a one-line note that no wording changed, and go straight to stage 5.
+When the design changes no requirement's wording, stage 4 is a no-op: tick checklist item 4 in the same edit that posts the stage 3 comment, with a one-line note naming the requirement IDs the design was checked against (or, when the specification has none in this area, the gap and its trace in `.forge/requirements-driven-changes.md` section 1a's form), and go straight to stage 5.
 Otherwise the stage 3 design thread itself, once the owner's approval comment is recorded, opens the spec-only PR citing it and merges it (`.forge/requirements-driven-changes.md`).
 It is not handed to a separate thread: transcribing already-approved wording is mechanical, not design judgement, and SDLC-011 treats a strict design/build split as desirable rather than required, so a thread doesn't sit idle waiting on a handoff for work this small.
 The design thread may delegate the literal diff edit to a mechanical-tier sub-agent, but keeps the PR, the review gate and the merge, since it can confirm the merged diff matches the linked, approved wording verbatim.
@@ -112,6 +113,9 @@ Tick checklist item 4 in the same action as that PR's merge, or with the no-op n
 
 Stage 5 runs in the same design thread as stage 3 (or 4), with no new brief or re-queue between them, so this is normally a repeat of a check already cleared this session; a thread picking stage 5 up fresh (a retrofit, a rotation) cannot skip it on that assumption.
 
+The requirements the owner approved at stage 4 may differ from the design stage 3 reached.
+Stage 5 works from the approved requirements, not the stage 3 comment: where they differ, revise the stage 3 design (and any ADR drafted in that comment) so the design doc is consistent with them, and say in the doc PR body what changed.
+
 The design thread writes `docs/design/<slug>.md` and the ADR files in one docs PR (`Requirements: none (internal)`), written for the agents that will build it in the `codebase-design` vocabulary and the `writing-for-agents` rules.
 When the feature introduces a new incident type, the doc names the runbook it needs under `docs/security/runbooks/`.
 
@@ -119,7 +123,7 @@ The design doc has these parts:
 
 - the invariants every slice keeps;
 - a module map: new modules, and the one named hook in each touched module;
-- for a design with more than one slice, a shared-idioms table, written before the slices are cut: one row per cross-cutting concern two or more slices will meet (how a key is built, how a write is made, where a shared query is defined, how a "still current" check is made, and similarly), naming the one module and helper every slice uses for it and the slices that meet it;
+- for a design with more than one slice, a shared-idioms table, written before the slices are cut: one row per cross-cutting concern two or more slices will meet (how a key is built, how a write is made, where a shared query is defined, how a "still current" check is made, a classification or predicate an existing module already defines that a slice will apply again, a mapping between two names for one thing, a fact two layers each derive to show or sort by, and similarly), naming the one module and helper every slice uses for it and the slices that meet it;
 - the data model and configuration keys;
 - a build-versus-buy line for every new module: the library considered and why it was rejected, or the library chosen instead of hand-rolling (`.forge/code-shape-rules.md`, "Adopt the abstraction early, then stay on it");
 - when that line depends on facts about an external library or API, the design thread delegates the reading to `research` and cites its findings in the line;
@@ -127,15 +131,19 @@ The design doc has these parts:
 - one section per implementation slice, each with its purpose, module and interface (signatures, error modes), behaviour, the seam it is tested through, and the guard test that must go red when the check is removed;
 - in each slice section, a threat-model delta: the proposed rows for `docs/security/threat-model.md` and any runbook needed, carrying forward stage 3's security section, or "Security: none" with a one-line reason;
 - in each slice section, a UI check against the `impeccable` skill when the slice introduces or changes a user interface, or "UI: none" with a one-line reason;
+- in each slice section, for every effect the slice's output is claimed to have on a downstream consumer (a reader, a parser, a later slice), the check that tests the claim against the real consumer, at the earliest slice able to run it;
+- a claim no slice can check before its consumer exists is marked unverified in the doc, and the first slice able to check it carries the check as a guard test;
 - in each slice section, its file scope, blocking edges and requirement IDs;
 - a test matrix;
 - open items the implementer must re-verify.
 
 File paths and signatures belong here, unlike a ticket body, because this document constrains the implementation.
 Before the doc PR opens, the design thread applies `codebase-design`'s own tests to its module map: the deletion test on every new module, and "one adapter is a hypothetical seam, two adapters make a real one" on every new protocol or adapter, with a one-line justification for each seam it keeps.
-For a multi-slice design, it also checks the shared-idioms table against the slice sections: every concern two or more slices meet has exactly one row, each row names one module and one helper, and no slice section describes its own way of solving a concern a row names.
+For a multi-slice design, it also checks the shared-idioms table against the slice sections: every concern two or more slices meet has exactly one row, including a classification, mapping or derived fact an existing module already owns, each row names one module and one helper, and no slice section describes its own way of solving a concern a row names.
 A row's helper that does not exist yet appears in the module map and is built by one slice, which every other slice in that row blocks on.
 The doc PR does not open while a cross-cutting concern is unsettled; leaving it for each slice to answer is what this check prevents (`docs/principles.md`, "Don't repeat yourself").
+The design thread also lists every claimed downstream effect across the slice sections and confirms that each names its check or is marked unverified, since a claim stated as expected behaviour with no check is believed until a later slice runs the real consumer and finds it wrong.
+The doc PR does not open while a claim has neither.
 Every module-map and build-vs-buy row must be claimed by some slice; `to-tickets` checks this at stage 6, and the design thread can run the same cross-check early to self-check cheaply.
 Tick checklist item 5 in the same action as the design doc PR's merge.
 Stage 5 applies no label of its own to the tracker, which stays an `epic` until stage 6 labels its slice tickets (its `ready-for-feature-design` was removed at the start of stage 3).
@@ -213,6 +221,7 @@ Otherwise, before any other work, the fresh design-tier thread briefed for this 
 
 That thread, briefed with the design doc and the feature issue's design comments, runs `improve-codebase-architecture` scoped to the files the design doc's slices named or touched, never the whole codebase, once per feature.
 For any user interface in that scope it also checks for drift from stage 3 and 5's UI check against the `impeccable` skill.
+It also lists every claimed downstream effect the design doc marked unverified, and confirms the guard test that was to check it exists and passes on `main`; a claim still unchecked is a finding, graded Strong by default.
 For a multi-slice design, it also runs that skill's shared-idiom check against the design doc's shared-idioms table: a named idiom a slice bypassed without a reason stated at the site, or a concern two slices each solved with no row naming it, is graded Strong by default, the first departing from the approved design and the second being the duplicate the table exists to prevent.
 
 The same thread triages every finding into exactly one of four outcomes, with no fifth:

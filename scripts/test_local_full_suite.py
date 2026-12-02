@@ -159,6 +159,9 @@ class PublishControls(unittest.TestCase):
         (self.work / "scripts" / "test_dummy.py").write_text(_DUMMY_TEST)
         (self.work / "template" / "scripts").mkdir(parents=True)
         (self.work / "template" / "scripts" / "test_dummy.py").write_text(_DUMMY_TEST)
+        # The script's two test steps run through the runner, which imports its sibling helper.
+        for name in ("run_guard_tests.py", "_git_subprocess.py"):
+            shutil.copy(Path(__file__).resolve().parent / name, self.work / "scripts" / name)
         review_gate = self.work / "scripts" / "check_review_gate_local.sh"
         review_gate.write_text("#!/usr/bin/env bash\nexit 0\n")
         review_gate.chmod(review_gate.stat().st_mode | stat.S_IEXEC)

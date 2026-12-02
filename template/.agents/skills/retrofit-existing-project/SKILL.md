@@ -51,7 +51,7 @@ copier copy --trust --overwrite <ref> .
 | `coverage_floor`, `max_module_lines`, `max_function_code_lines` | the target's existing coverage and size-cap rules, as they stand today |
 | `working_folder` | wherever the target's agents already keep mutable working state |
 
-`<ref>` is a commit SHA on this repository's `main` until TheForge tags releases; re-pin to a tag later with an ordinary `forge-sync`.
+`<ref>` is the latest release tag of this repository, never a bare commit on `main`, so the pin is a reviewed release; a later `forge-sync` moves it to the next tag.
 
 The same command fires `copier.yml`'s `_tasks`, `bootstrap.py --from-copier`, which creates or reuses labels and trackers per Phase 1; nothing else needs running by hand.
 

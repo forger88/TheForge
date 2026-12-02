@@ -2,17 +2,42 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import sys
+import time
 import unittest
+from datetime import date
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_review_gate  # noqa: E402
+import tempfile  # noqa: E402
 
 REAL_STANDARDS = "clean sub-agent, build-tier -- no findings"
 REAL_SPEC = "clean sub-agent, build-tier -- matches issue #1, no findings"
 REAL_SELF_REVIEW = "build-tier (builder's own) -- covered all parts; no findings"
 LIGHT_NA = "n/a (light gate: prose-only doc edit)"
+
+# Tests that predate the Self-review shape rule use free-prose entries, so they run on a date
+# before its switch-on; the shape tests below pass `today` explicitly.
+BEFORE_SHAPE_SWITCH_ON = date(2026, 11, 1)
+
+
+def setUpModule() -> None:
+    patcher = mock.patch.object(check_review_gate, "_today", return_value=BEFORE_SHAPE_SWITCH_ON)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+    # These tests drive `main()` for the Review: field; the template-field check has its own file,
+    # so here the default PR template holds only the Review: line.
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    review_only = Path(tmp.name) / "pull_request_template.md"
+    review_only.write_text("Review: Standards: <a> Spec: <b> Self-review: <c>\n", encoding="utf-8")
+    template_patcher = mock.patch.object(check_review_gate, "DEFAULT_PR_TEMPLATE", review_only)
+    template_patcher.start()
+    unittest.addModuleCleanup(template_patcher.stop)
 
 
 def body(standards: str, spec: str, selfreview: str) -> str:
@@ -88,7 +113,7 @@ class BuildersOwnAxisFails(unittest.TestCase):
 
     def test_builders_own_self_review_still_passes(self) -> None:
         failures = check_review_gate.check(
-            body(REAL_STANDARDS, REAL_SPEC, "builder's own, build-tier — nine parts, nothing found"),
+            body(REAL_STANDARDS, REAL_SPEC, "builder's own, build-tier — five-item core, nothing found"),
             ["scripts/thing.py"],
         )
         self.assertEqual(failures, [])
@@ -112,7 +137,7 @@ class AxisMustRecordACleanContextReview(unittest.TestCase):
         """AWAITING_RE has to do its own work: this entry already contains `clean-context`,
         so only the `awaiting` clause, not CLEAN_CONTEXT_RE, is what catches it."""
         failures = check_review_gate.check(
-            body("awaiting clean-context review from the parent build thread", REAL_SPEC, REAL_SELF_REVIEW),
+            body("awaiting clean-context sign-off from whoever starts the reviewers", REAL_SPEC, REAL_SELF_REVIEW),
             ["scripts/thing.py"],
         )
         self.assertEqual(len(failures), 1)
@@ -151,6 +176,136 @@ class AxisMustRecordACleanContextReview(unittest.TestCase):
             body(LIGHT_NA, LIGHT_NA, REAL_SELF_REVIEW), ["docs/design/a.md"]
         )
         self.assertEqual(failures, [])
+
+
+class NegatedCleanContextClaimFails(unittest.TestCase):
+    """An entry that admits no clean-context review ran must not clear the full gate because it
+    spells the phrase: the negation within four words, in the same clause, denies it."""
+
+    PERFORMER = "sub-agent a1 of https://example.invalid/session, build-tier"
+
+    def _standards(self, entry: str) -> list[str]:
+        return check_review_gate.check(body(entry, REAL_SPEC, REAL_SELF_REVIEW), ["scripts/thing.py"])
+
+    def test_a_negation_before_the_phrase_fails(self) -> None:
+        for entry in (
+            "no clean-context reviewer could be started, done in the main thread",
+            "reviewed without a clean-context sub-agent",
+            "never ran a clean context pass",
+            "couldn't get a clean-context review",
+            "unable to start a clean sub-agent",
+        ):
+            with self.subTest(entry=entry):
+                failures = self._standards(entry)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("denies a clean-context review", failures[0])
+
+    def test_each_negation_word_denies_the_phrase_on_its_own(self) -> None:
+        for word in ("no", "not", "without", "never", "non", "nor", "neither", "cannot", "unable", "lacking"):
+            with self.subTest(word=word):
+                self.assertTrue(check_review_gate.denies_clean_context(f"{word} clean-context reviewer"))
+                failures = self._standards(f"reviewed in the main thread, build-tier, {word} clean-context reviewer")
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("denies a clean-context review", failures[0])
+
+    def test_the_negation_word_set_is_the_one_the_per_word_test_covers(self) -> None:
+        """Pins the set so a member cannot be dropped and leave the per-word loop above green."""
+        self.assertEqual(
+            check_review_gate.NEGATION_WORDS,
+            {"no", "not", "without", "never", "non", "nor", "neither", "cannot", "unable", "lacking"},
+        )
+
+    def test_an_upper_case_negation_denies_the_phrase(self) -> None:
+        for text in ("NO clean-context reviewer", "Cannot start a clean sub-agent", "Never ran clean context"):
+            with self.subTest(text=text):
+                self.assertTrue(check_review_gate.denies_clean_context(text))
+
+    def test_a_curly_apostrophe_contraction_denies_the_phrase(self) -> None:
+        self.assertTrue(check_review_gate.denies_clean_context("couldn\u2019t get a clean-context review"))
+        self.assertTrue(check_review_gate.denies_clean_context("couldn't get a clean-context review"))
+        failures = self._standards("done in the main thread, build-tier, wasn\u2019t a clean-context review")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("denies a clean-context review", failures[0])
+
+    def test_every_phrase_match_is_checked_not_only_the_first(self) -> None:
+        text = "clean-context review ran and then was not clean-context"
+        self.assertTrue(check_review_gate.denies_clean_context(text))
+        self.assertFalse(check_review_gate.denies_clean_context("clean-context review ran and then was clean-context"))
+
+    def test_a_negated_findings_count_earlier_in_the_entry_does_not_deny_the_claim(self) -> None:
+        self.assertEqual(self._standards(f"{self.PERFORMER}, clean-context -- no blockers left; clean-context rerun agreed"), [])
+
+    def test_a_negation_more_than_four_words_before_the_phrase_does_not_deny_it(self) -> None:
+        self.assertEqual(self._standards(f"{self.PERFORMER}, clean-context -- no issue was raised in the clean-context rerun"), [])
+
+    def test_each_clause_break_ends_the_clause(self) -> None:
+        """Every member of CLAUSE_BREAK_RE separates a negated findings count from a later
+        clean-context claim; without the break the negation is within the four-word window."""
+        self.assertTrue(check_review_gate.denies_clean_context("no blockers clean-context rerun agreed"))
+        for name, mark in (
+            ("full stop", "."), ("comma", ","), ("exclamation", "!"), ("question", "?"),
+            ("open paren", "("), ("close paren", ")"), ("open bracket", "["), ("close bracket", "]"),
+            ("semicolon", ";"), ("colon", ":"), ("newline", "\n"), ("en dash", "\u2013"), ("em dash", "\u2014"), ("double hyphen", "--"),
+        ):
+            with self.subTest(mark=name):
+                self.assertFalse(check_review_gate.denies_clean_context(f"no{mark}clean-context rerun agreed"))
+
+    def test_a_spaced_hyphen_ends_the_clause(self) -> None:
+        self.assertFalse(check_review_gate.denies_clean_context("no blockers left - clean-context rerun agreed"))
+
+    def test_the_window_is_exactly_four_words(self) -> None:
+        self.assertTrue(check_review_gate.denies_clean_context("no one raised issues clean-context"))
+        self.assertFalse(check_review_gate.denies_clean_context("no one raised any issues clean-context"))
+
+    def test_findings_prose_after_a_recorded_sub_agent_id_is_not_a_denial(self) -> None:
+        self.assertEqual(self._standards(f"{self.PERFORMER}, clean-context -- nothing found, no clean-context concerns"), [])
+
+
+class AwaitingWordsAnywhereInTheEntryFail(unittest.TestCase):
+    """AWAITING_RE finds the words anywhere in an entry, not only as its first word, unless the
+    entry's performer slot names a sub-agent by id."""
+
+    def _standards(self, entry: str) -> list[str]:
+        return check_review_gate.check(body(entry, REAL_SPEC, REAL_SELF_REVIEW), ["scripts/thing.py"])
+
+    def test_each_form_of_the_waiting_words_fails_in_any_position(self) -> None:
+        for entry in (
+            "awaiting the reviewer pass that the coordinator starts",
+            "not yet run; clean-context review queued",
+            "reviewer yet to run; clean-context sub-agent requested",
+            "the clean-context pass is yet to be run",
+            "NOT YET RUN: clean-context review is queued",
+        ):
+            with self.subTest(entry=entry):
+                failures = self._standards(entry)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("doesn't record a clean-context review that has run", failures[0])
+
+    def test_awaiting_alone_fails_when_the_entry_otherwise_looks_complete(self) -> None:
+        """A tier and the clean-context phrase are both present, so only the `awaiting` alternative
+        of AWAITING_RE can produce the waiting-words failure."""
+        failures = self._standards("awaiting clean-context sign-off from the parent thread, build-tier")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("doesn't record a clean-context review that has run", failures[0])
+
+    def test_each_waiting_alternative_fails_with_a_tier_and_the_phrase_present(self) -> None:
+        for entry in (
+            "build-tier, clean-context review awaiting",
+            "build-tier, clean-context review not yet run",
+            "build-tier, clean-context review yet to run",
+            "build-tier, clean-context review yet to be run",
+        ):
+            with self.subTest(entry=entry):
+                failures = self._standards(entry)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("doesn't record a clean-context review that has run", failures[0])
+
+    def test_the_words_in_the_findings_of_a_recorded_sub_agent_do_not_trip_it(self) -> None:
+        entry = (
+            "sub-agent a1 of https://example.invalid/session, build-tier, clean-context -- "
+            "the earlier note said awaiting review; it has since run, no findings"
+        )
+        self.assertEqual(self._standards(entry), [])
 
 
 class LightGateOnNonDocFails(unittest.TestCase):
@@ -473,9 +628,723 @@ class MainCli(unittest.TestCase):
             files_path.write_text("scripts/thing.py\n", encoding="utf-8")
             self.assertEqual(check_review_gate.main([str(body_path), str(files_path)]), 1)
 
-    def test_main_requires_exactly_two_arguments(self) -> None:
+    def test_main_requires_two_or_three_arguments(self) -> None:
         self.assertEqual(check_review_gate.main([]), 2)
         self.assertEqual(check_review_gate.main(["one"]), 2)
+
+SHAPED_SELF = (
+    "builder's own, build-tier -- 1 guards: neutered each rule in `check_limits`, all red; "
+    "2 dependents: grepped `max_rows`, three sites checked; 3 old behaviour: n/a, no default changed; "
+    "4 class: n/a, not a fix; 5 reuse: the existing formatter reused; "
+    "triggers met: none; not triggered: the rest."
+)
+SWITCH_ON = check_review_gate.SELF_REVIEW_SHAPE_REQUIRED_FROM
+DAY_BEFORE = date.fromordinal(SWITCH_ON.toordinal() - 1)
+
+
+def shape_failures(selfreview: str, today: date = SWITCH_ON, standards: str = REAL_STANDARDS, spec: str = REAL_SPEC) -> list[str]:
+    return check_review_gate.check(body(standards, spec, selfreview), ["scripts/thing.py"], today=today)
+
+
+def without_clause(text: str, label: str, following: str) -> str:
+    start = text.index(label)
+    return text[:start] + text[text.index(following) :]
+
+
+class SelfReviewShapeSwitchOn(unittest.TestCase):
+    """From the switch-on date a real Self-review entry carries one labelled clause per core item
+    and a `triggers met:` clause; before it, free prose still passes."""
+
+    def test_a_complete_entry_passes_on_either_side_of_the_date(self) -> None:
+        for today in (DAY_BEFORE, SWITCH_ON):
+            with self.subTest(today=today):
+                self.assertEqual(shape_failures(SHAPED_SELF, today), [])
+
+    def test_free_prose_passes_the_day_before_and_fails_on_the_day(self) -> None:
+        self.assertEqual(shape_failures(REAL_SELF_REVIEW, DAY_BEFORE), [])
+        failures = shape_failures(REAL_SELF_REVIEW, SWITCH_ON)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("isn't one clause per core item", failures[0])
+        self.assertIn(SWITCH_ON.isoformat(), failures[0])
+
+    def test_the_default_date_is_the_real_current_date(self) -> None:
+        with mock.patch.object(check_review_gate, "_today", return_value=SWITCH_ON):
+            failures = check_review_gate.check(body(REAL_STANDARDS, REAL_SPEC, REAL_SELF_REVIEW), ["scripts/thing.py"])
+        self.assertEqual(len(failures), 1, failures)
+
+    def test_each_missing_label_fails_and_is_named(self) -> None:
+        labels = ("1 guards", "2 dependents", "3 old behaviour", "4 class", "5 reuse", "triggers met")
+        following = ("2 dependents", "3 old behaviour", "4 class", "5 reuse", "triggers met", "triggers met")
+        for label, after in zip(labels, following):
+            with self.subTest(label=label):
+                text = without_clause(SHAPED_SELF, label, after) if label != "triggers met" else SHAPED_SELF[: SHAPED_SELF.index("triggers met")]
+                failures = shape_failures(text)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(f"`{label}:` is missing", failures[0])
+
+    def test_an_empty_clause_fails_for_each_label(self) -> None:
+        for label in ("1 guards", "2 dependents", "3 old behaviour", "4 class", "5 reuse", "triggers met"):
+            with self.subTest(label=label):
+                text = SHAPED_SELF.replace(f"{label}:", f"{label}: ;", 1)
+                text = text.replace(f"{label}: ; ", f"{label}: ;")
+                start = text.index(f"{label}: ;")
+                nxt = [i for i in (text.find(f"{other}:", start + 1) for other in ("1 guards", "2 dependents", "3 old behaviour", "4 class", "5 reuse", "triggers met")) if i != -1]
+                text = text[: start + len(label) + 1] + (" " + text[min(nxt) :] if nxt else "")
+                failures = shape_failures(text)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(f"`{label}:` is empty", failures[0])
+
+    def test_a_clause_of_one_trim_character_is_empty(self) -> None:
+        """Each character the clause trim strips is one that alone leaves a clause empty; dropping
+        any one from the trim set lets that clause through as if it said something."""
+        for char in (" ", "\t", "\n", ".", "-", "\u2013", "\u2014"):
+            for tail in (";", " ;", ""):
+                with self.subTest(char=repr(char), tail=tail):
+                    clause = f"{char}{tail}" if tail else char
+                    text = SHAPED_SELF.replace(
+                        "1 guards: neutered each rule in `check_limits`, all red;", f"1 guards:{clause}"
+                    ).replace("2 dependents:", " 2 dependents:", 1)
+                    failures = shape_failures(text)
+                    self.assertEqual(len(failures), 1, failures)
+                    self.assertIn("`1 guards:` is empty", failures[0])
+
+    def test_a_bare_n_a_fails_and_an_n_a_with_a_reason_passes(self) -> None:
+        for bare in ("n/a;", "N/A;", "na;", "n/a.;", "n/a!;", "n/a ?!;"):
+            with self.subTest(bare=bare):
+                failures = shape_failures(SHAPED_SELF.replace("n/a, not a fix;", bare))
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("`4 class:` is a bare n/a with no reason", failures[0])
+        self.assertEqual(shape_failures(SHAPED_SELF.replace("n/a, not a fix;", "n/a (not a fix);")), [])
+
+    def test_a_bare_n_a_in_the_last_clause_fails(self) -> None:
+        failures = shape_failures(SHAPED_SELF.replace("triggers met: none; not triggered: the rest.", "triggers met: n/a."))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("`triggers met:` is a bare n/a with no reason", failures[0])
+
+    def test_every_problem_is_listed_in_the_one_failure(self) -> None:
+        failures = shape_failures("builder's own, build-tier -- 1 guards: ; 2 dependents: n/a")
+        self.assertEqual(len(failures), 1, failures)
+        for fragment in ("`1 guards:` is empty", "`2 dependents:` is a bare n/a", "`3 old behaviour:` is missing", "`5 reuse:` is missing", "`triggers met:` is missing"):
+            self.assertIn(fragment, failures[0])
+
+    def test_the_american_spelling_and_any_case_or_spacing_of_a_label_count(self) -> None:
+        text = SHAPED_SELF.replace("3 old behaviour:", "3  OLD behavior :").replace("2 dependents:", "2 Dependents:")
+        self.assertEqual(shape_failures(text), [])
+
+    def test_a_double_space_inside_every_label_counts(self) -> None:
+        """Each label's whitespace is `\\s+`, not a single space: a valid entry written with two
+        spaces still counts, for every label."""
+        text = (
+            SHAPED_SELF.replace("1 guards:", "1  guards:")
+            .replace("2 dependents:", "2  dependents:")
+            .replace("3 old behaviour:", "3  old  behaviour:")
+            .replace("4 class:", "4  class:")
+            .replace("5 reuse:", "5  reuse:")
+            .replace("triggers met:", "triggers  met:")
+        )
+        self.assertEqual(shape_failures(text), [])
+
+    def test_the_shape_switches_on_the_documented_date(self) -> None:
+        """The other tests read the date from the constant, so moving the constant would leave them
+        green; the threat model states this date literally."""
+        self.assertEqual(SWITCH_ON, date(2026, 12, 6))
+
+    def test_a_label_glued_to_another_word_does_not_count(self) -> None:
+        failures = shape_failures(SHAPED_SELF.replace("5 reuse:", "x5 reuse:"))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("`5 reuse:` is missing", failures[0])
+
+    def test_a_label_glued_to_a_hyphenated_word_does_not_count(self) -> None:
+        failures = shape_failures(SHAPED_SELF.replace("5 reuse:", "x-5 reuse:"))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("`5 reuse:` is missing", failures[0])
+
+    def test_the_first_occurrence_of_a_label_is_the_one_that_counts(self) -> None:
+        text = SHAPED_SELF + " (earlier note, 4 class: covered the sibling case)"
+        self.assertEqual(shape_failures(text), [])
+        failures = shape_failures(SHAPED_SELF.replace("4 class: n/a, not a fix;", "4 class: n/a;") + " 4 class: covered")
+        self.assertEqual(len(failures), 1, failures)
+
+    def test_the_light_gate_still_needs_the_shape(self) -> None:
+        failures = check_review_gate.check(
+            body(LIGHT_NA, LIGHT_NA, REAL_SELF_REVIEW), ["docs/design/widget.md"], today=SWITCH_ON
+        )
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("isn't one clause per core item", failures[0])
+        self.assertEqual(
+            check_review_gate.check(body(LIGHT_NA, LIGHT_NA, SHAPED_SELF), ["docs/design/widget.md"], today=SWITCH_ON), []
+        )
+
+    def test_a_placeholder_self_review_gets_only_the_placeholder_failure(self) -> None:
+        failures = shape_failures("<parts covered; found/addressed>")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("missing or a placeholder", failures[0])
+
+    def test_the_labels_name_the_skills_core_items(self) -> None:
+        self.assertEqual(
+            [label for label, _ in check_review_gate.SELF_REVIEW_LABELS],
+            ["1 guards", "2 dependents", "3 old behaviour", "4 class", "5 reuse", "triggers met"],
+        )
+
+
+class SelfReviewShapeCli(unittest.TestCase):
+    def _run(self, selfreview: str, *extra: str) -> int:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            body_path = Path(tmp) / "body.txt"
+            files_path = Path(tmp) / "files.txt"
+            body_path.write_text(body(REAL_STANDARDS, REAL_SPEC, selfreview), encoding="utf-8")
+            files_path.write_text("scripts/thing.py\n", encoding="utf-8")
+            with contextlib.redirect_stderr(io.StringIO()):
+                return check_review_gate.main([str(body_path), str(files_path), *extra])
+
+    def test_a_third_argument_sets_the_date(self) -> None:
+        self.assertEqual(self._run(REAL_SELF_REVIEW, DAY_BEFORE.isoformat()), 0)
+        self.assertEqual(self._run(REAL_SELF_REVIEW, SWITCH_ON.isoformat()), 1)
+        self.assertEqual(self._run(SHAPED_SELF, SWITCH_ON.isoformat()), 0)
+
+    def test_a_malformed_date_is_a_usage_error(self) -> None:
+        self.assertEqual(self._run(SHAPED_SELF, "next-week"), 2)
+
+    def test_more_than_three_positional_arguments_is_a_usage_error(self) -> None:
+        self.assertEqual(self._run(SHAPED_SELF, "2026-12-06", "extra"), 2)
+
+
+TIERS_TEXT = (
+    "That is the newest Alpha for design-tier and review-tier, "
+    "Beta for build-tier, and Gamma for mechanical-tier, referred to by alias.\n"
+)
+MODELS = check_review_gate.parse_tier_models(TIERS_TEXT)
+CODE = ["scripts/thing.py"]
+SESSION = "https://example.invalid/session"
+
+
+def entry(agent_id: str, tier: str | None, model: str | None, tail: str = "no findings") -> str:
+    """A clean-context performer slot, then ` -- ` and the findings."""
+    parts = [f"sub-agent {agent_id} of {SESSION}"]
+    if tier:
+        parts.append(tier)
+    if model:
+        parts.append(model)
+    parts.append("clean-context")
+    return f"{', '.join(parts)} -- {tail}"
+
+
+GOOD_STANDARDS = entry("a1b2", "review-tier", "Alpha 5.5")
+GOOD_SPEC = entry("c3d4", "review-tier", "Alpha 5.5")
+GOOD_SELF = "builder's own, build-tier, Beta 5.5 -- covered all parts; no findings"
+
+
+def run(standards: str = GOOD_STANDARDS, spec: str = GOOD_SPEC, selfreview: str = GOOD_SELF, models=MODELS) -> list[str]:
+    return check_review_gate.check(body(standards, spec, selfreview), CODE, models)
+
+
+class CorrectlyFilledEntriesPass(unittest.TestCase):
+    def test_a_filled_entry_set_passes(self) -> None:
+        self.assertEqual(run(), [])
+
+    def test_build_tier_beside_any_model_is_never_model_checked(self) -> None:
+        for model in ("Alpha 5.5", "Beta 5.5", "Gamma 5.5", "SomeOtherModel 3"):
+            with self.subTest(model=model):
+                self.assertEqual(run(standards=entry("a1b2", "build-tier", model)), [])
+
+    def test_an_unknown_model_beside_a_strong_tier_passes(self) -> None:
+        self.assertEqual(run(standards=entry("a1b2", "design-tier", "SomeOtherModel 3")), [])
+
+    def test_a_model_named_only_in_the_findings_is_not_read(self) -> None:
+        self.assertEqual(run(standards=entry("a1b2", "review-tier", "Alpha 5.5", tail="Beta 5.5 was the old default")), [])
+
+    def test_the_pr_template_example_entry_parses(self) -> None:
+        template = Path(__file__).resolve().parent.parent / ".github" / "pull_request_template.md"
+        if not template.is_file():
+            self.skipTest("no PR template alongside the scripts")
+        self.assertRegex(template.read_text(encoding="utf-8"), check_review_gate.REVIEW_FIELD_RE)
+
+
+class TierIsRequiredOnEveryAxis(unittest.TestCase):
+    def test_missing_tier_on_standards(self) -> None:
+        failures = run(standards=entry("a1b2", None, "Alpha 5.5"))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("Standards names no tier", failures[0])
+
+    def test_missing_tier_on_spec(self) -> None:
+        failures = run(spec=entry("c3d4", None, "Alpha 5.5"))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("Spec names no tier", failures[0])
+
+    def test_missing_tier_on_self_review(self) -> None:
+        failures = run(selfreview="builder's own, Beta 5.5 -- covered all parts; no findings")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("Self-review names no tier", failures[0])
+
+    def test_a_tier_named_only_in_the_findings_is_not_in_the_performer_slot(self) -> None:
+        failures = run(standards=entry("a1b2", None, "Alpha 5.5", tail="was review-tier"))
+        self.assertEqual(len(failures), 1, failures)
+
+    def test_a_tier_word_that_is_not_a_whole_token_does_not_count(self) -> None:
+        for slot in ("review-tier-equivalent", "tier build"):
+            with self.subTest(slot=slot):
+                failures = run(standards=entry("a1b2", slot, None))
+                self.assertEqual(len(failures), 1, failures)
+
+    def test_each_separator_ends_the_performer_slot_on_its_own(self) -> None:
+        """Guard: red if any one separator stops ending the slot, which would read a tier named
+        after it (the findings) as the performer's."""
+        cases = [(" -- ", "review-tier"), (" - ", "review-tier"), (" \u2013 ", "review-tier"),
+                 (" \u2014 ", "review-tier"), ("; ", "review-tier"), (": ", "review-tier"),
+                 (". ", "review-tier")]
+        for separator, tail in cases:
+            with self.subTest(separator=separator):
+                text = f"sub-agent a1b2 of {SESSION}, clean-context{separator}{tail}"
+                failure = check_review_gate.tier_failure("Standards", text, MODELS)
+                self.assertIsNotNone(failure)
+                self.assertIn("names no tier", failure)
+
+    def test_the_documented_dash_separated_record_shape_passes(self) -> None:
+        """Guard: the shape `.forge/process-and-evidence.md` documents puts the tier after the
+        performer's own dash; red if the slot ends at the first dash again (a false red on it)."""
+        for separator in (" -- ", " - ", " \u2013 ", " \u2014 "):
+            with self.subTest(separator=separator):
+                text = separator.join([f"sub-agent a1b2 of {SESSION}", "review-tier", "Alpha 5.5", "clean-context", "no findings"])
+                self.assertIsNone(check_review_gate.tier_failure("Standards", text, MODELS))
+
+    def test_a_model_label_with_a_bracketed_or_parenthesised_suffix_stays_in_the_slot(self) -> None:
+        """Guard: red if such a model field ends the slot, which skips the tier/model comparison
+        (a build-tier model after a review-tier claim would pass) or hides the tier after it."""
+        for model in ("Beta 5.5 [long]", "Beta 5.5 (1M)"):
+            with self.subTest(model=model):
+                text = f"sub-agent a1b2 of {SESSION} \u2014 review-tier \u2014 {model} \u2014 clean-context \u2014 no findings"
+                failure = check_review_gate.tier_failure("Standards", text, MODELS)
+                self.assertIsNotNone(failure)
+                self.assertIn("beside a beta model", failure)
+        text = f"sub-agent a1b2 of {SESSION} \u2014 Alpha 5.5 (1M) \u2014 review-tier \u2014 clean-context \u2014 no findings"
+        self.assertIsNone(check_review_gate.tier_failure("Standards", text, MODELS))
+
+    def test_a_dash_model_field_with_no_version_is_still_model_checked(self) -> None:
+        """Guard: red if a mapped family named without a version ends the slot, which skips the
+        tier/model comparison that the comma form makes."""
+        text = f"sub-agent a1b2 of {SESSION} \u2014 review-tier \u2014 Beta \u2014 clean-context \u2014 no findings"
+        failure = check_review_gate.tier_failure("Standards", text, MODELS)
+        self.assertIsNotNone(failure)
+        self.assertIn("beside a beta model", failure)
+
+    def test_findings_after_the_context_tag_never_join_the_slot(self) -> None:
+        """Guard: red if the slot keeps absorbing tag-shaped fields after the context tag, which
+        would let a tier named in the findings count as the performer's."""
+        text = f"sub-agent a1b2 of {SESSION} \u2014 clean-context \u2014 Round 2 \u2014 review-tier \u2014 ok"
+        failure = check_review_gate.tier_failure("Standards", text, MODELS)
+        self.assertIsNotNone(failure)
+        self.assertIn("names no tier", failure)
+
+    def test_a_pathological_dash_field_is_answered_in_linear_time(self) -> None:
+        """Guard: red if a field pattern backtracks super-linearly; the slot patterns are linear on the
+        bounded slot (threat model, B10)."""
+        for filler in ("a" + "-1" * 20000 + "!x", "a " + "a1-" * 20000 + " x", "a" * 30 + "!", "a" * 50000 + "!"):
+            text = f"sub-agent a1b2 of {SESSION}, clean-context \u2014 {filler}"
+            started = time.monotonic()
+            check_review_gate.tier_failure("Standards", text, MODELS)
+            self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_the_comma_shape_ends_the_slot_at_its_own_context_tag(self) -> None:
+        """Guard: red if findings after the comma-form context tag can join the slot, which would
+        let a tier or a stronger model named there stand for the performer's."""
+        for tail in ("review-tier", "Alpha 5.5", "Round 2 \u2014 Alpha"):
+            with self.subTest(tail=tail):
+                text = f"sub-agent a1b2 of {SESSION}, clean-context \u2014 {tail} \u2014 ok"
+                failure = check_review_gate.tier_failure("Standards", text, MODELS)
+                self.assertIsNotNone(failure)
+                self.assertIn("names no tier", failure)
+        text = f"sub-agent a1b2 of {SESSION}, review-tier, Beta 5.5, clean-context \u2014 Alpha 5.5 \u2014 ok"
+        self.assertIn("beside a beta model", check_review_gate.tier_failure("Standards", text, MODELS))
+
+    def test_a_hyphenated_model_id_in_the_dash_shape_is_model_checked(self) -> None:
+        """Guard: red if the dash shape matches a family more strictly than the comma shape, which
+        lets a model reported by its ID skip the tier/model comparison."""
+        for model in ("beta-5-5", "Beta-5.5"):
+            with self.subTest(model=model):
+                text = f"sub-agent a1b2 of {SESSION} \u2014 review-tier \u2014 {model} \u2014 clean-context \u2014 ok"
+                self.assertIn("beside a beta model", check_review_gate.tier_failure("Standards", text, MODELS))
+
+    def test_only_one_model_field_is_read_so_a_findings_model_cannot_dilute_it(self) -> None:
+        """Guard: red if a second model field joins the slot, since one matching family clears the claim."""
+        text = f"sub-agent a1b2 of {SESSION} \u2014 review-tier \u2014 Beta 5.5 \u2014 Alpha 5.5 \u2014 ok"
+        self.assertIn("beside a beta model", check_review_gate.tier_failure("Standards", text, MODELS))
+
+    def test_a_model_in_the_first_field_is_not_diluted_by_a_model_named_in_the_findings(self) -> None:
+        """Guard: red if a first-field model no longer counts as the slot's one model field."""
+        for tail in (
+            "Alpha 5.5 \u2014 clean-context",
+            "Alpha output agreed \u2014 clean-context run",
+            "Alpha re-checked: clean-context, no findings",
+        ):
+            with self.subTest(tail=tail):
+                text = f"sub-agent a1b2 of {SESSION}, review-tier, Beta 5.5 \u2014 {tail}"
+                self.assertIn("beside a beta model", check_review_gate.tier_failure("Standards", text, MODELS))
+        text = "builder thread, review-tier, Beta 5.5 \u2014 Alpha's note fixed; no findings"
+        self.assertIn("beside a beta model", check_review_gate.tier_failure("Self-review", text, MODELS))
+
+    def test_an_unmapped_model_with_a_suffix_stays_in_the_slot_before_the_tier(self) -> None:
+        """Guard: red if the model shape drops its bracketed suffix, which would end the slot
+        before a tier that follows it."""
+        for model in ("Delta 5.5 (1M)", "Delta 5.5 [long]"):
+            with self.subTest(model=model):
+                text = f"sub-agent a1b2 of {SESSION} \u2014 {model} \u2014 review-tier \u2014 clean-context \u2014 ok"
+                self.assertIsNone(check_review_gate.tier_failure("Standards", text, MODELS))
+
+    def test_the_documented_shape_is_still_model_checked(self) -> None:
+        """Guard: red if the slot stops at the tier, so a model named after it is never compared."""
+        text = f"sub-agent a1b2 of {SESSION} \u2014 review-tier \u2014 Beta 5.5 \u2014 clean-context \u2014 no findings"
+        failure = check_review_gate.tier_failure("Standards", text, MODELS)
+        self.assertIsNotNone(failure)
+        self.assertIn("claims review-tier beside a beta model", failure)
+
+    def test_a_tier_word_glued_to_a_preceding_word_or_hyphen_does_not_count(self) -> None:
+        """Guard: red if the `TIER_RE` lookbehind is dropped."""
+        for slot in ("prereview-tier", "non-review-tier", "sub_build-tier"):
+            with self.subTest(slot=slot):
+                failures = run(standards=entry("a1b2", slot, None))
+                self.assertEqual(len(failures), 1, failures)
+
+    def test_every_tier_word_with_a_space_or_hyphen_counts(self) -> None:
+        for tier in ("design-tier", "review tier", "build-tier", "Mechanical-Tier"):
+            with self.subTest(tier=tier):
+                self.assertEqual(run(standards=entry("a1b2", tier, None)), [])
+
+    def test_light_gate_entries_are_never_tier_checked(self) -> None:
+        failures = check_review_gate.check(
+            body(LIGHT_NA, LIGHT_NA, GOOD_SELF), ["docs/guide.md"], MODELS
+        )
+        self.assertEqual(failures, [])
+
+
+class StrongTierNeedsAMatchingModel(unittest.TestCase):
+    def test_every_strong_tier_beside_a_build_or_mechanical_family_fails(self) -> None:
+        for tier in ("review-tier", "design-tier"):
+            for model in ("Beta 5.5", "Gamma 5.5"):
+                with self.subTest(tier=tier, model=model):
+                    failures = run(standards=entry("a1b2", tier, model))
+                    self.assertEqual(len(failures), 1, failures)
+                    self.assertIn("Standards claims", failures[0])
+                    self.assertIn(tier.split("-")[0], failures[0])
+
+    def test_the_same_mismatch_on_spec_and_self_review_fails(self) -> None:
+        self.assertIn("Spec claims", run(spec=entry("c3d4", "design-tier", "Beta 5.5"))[0])
+        failures = run(selfreview="builder's own, review-tier, Gamma 5.5 -- covered all parts; no findings")
+        self.assertIn("Self-review claims", failures[0])
+
+    def test_model_id_formats_are_all_recognised(self) -> None:
+        for model in ("vendor-beta-4-5", "Beta5.5", "BETA", "`vendor-gamma-5-5`", "vendor.beta-4"):
+            with self.subTest(model=model):
+                failures = run(standards=entry("a1b2", "review-tier", model))
+                self.assertEqual(len(failures), 1, failures)
+
+    def test_the_mapping_is_read_from_the_tiers_text_not_hard_coded(self) -> None:
+        remapped = check_review_gate.parse_tier_models("Alpha for design-tier, Beta for build-tier and review-tier.")
+        self.assertEqual(
+            run(standards=entry("a1b2", "review-tier", "Beta 5.5"), spec=entry("c3d4", "build-tier", None), models=remapped), []
+        )
+        self.assertEqual(len(run(standards=entry("a1b2", "design-tier", "Beta 5.5"), spec=entry("c3d4", "build-tier", None), models=remapped)), 1)
+
+
+class FamilyNamesAreLiteral(unittest.TestCase):
+    def test_a_family_name_with_regex_metacharacters_is_matched_literally(self) -> None:
+        models = check_review_gate.parse_tier_models("Acme-2.0 for build-tier.")
+        self.assertEqual(len(run(standards=entry("a1b2", "review-tier", "acme-2.0"), models=models)), 1)
+        self.assertEqual(run(standards=entry("a1b2", "review-tier", "acme-2x0"), models=models), [])
+
+
+class OneSubAgentPerAxis(unittest.TestCase):
+    def test_the_same_id_for_each_pair_of_axes_fails(self) -> None:
+        std, spec, own = "a1b2", "c3d4", "e5f6"
+        cases = {
+            ("Standards", "Spec"): (std, std, own),
+            ("Standards", "Self-review"): (std, spec, std),
+            ("Spec", "Self-review"): (std, spec, spec),
+        }
+        for (first, second), (i1, i2, i3) in cases.items():
+            with self.subTest(pair=(first, second)):
+                failures = run(
+                    standards=entry(i1, "review-tier", None),
+                    spec=entry(i2, "review-tier", None),
+                    selfreview=entry(i3, "build-tier", None),
+                )
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(f"{first} and {second} name the same sub-agent", failures[0])
+
+    def test_case_and_backticks_do_not_hide_a_shared_id(self) -> None:
+        failures = run(
+            standards=entry("A1B2", "review-tier", None),
+            spec=f"sub-agent `a1b2` of {SESSION}, review-tier, clean-context -- no findings",
+        )
+        self.assertEqual(len(failures), 1, failures)
+
+    def test_distinct_ids_and_id_less_performers_pass(self) -> None:
+        id_less = "sub-agent of this session, review-tier, clean-context -- no findings"
+        no_digit = "sub-agent instance of the thread, review-tier, clean-context -- no findings"
+        self.assertEqual(run(standards=id_less, spec=id_less), [])
+        self.assertEqual(run(standards=no_digit, spec=no_digit), [])
+
+    def test_an_id_mentioned_only_in_the_findings_is_not_read(self) -> None:
+        self.assertEqual(
+            run(standards=entry("a1b2", "review-tier", None, tail="sub-agent c3d4 of elsewhere agreed")), []
+        )
+
+
+class ModelTiersFileFailsClosed(unittest.TestCase):
+    def test_a_missing_file_gives_one_load_failure_and_keeps_the_other_checks(self) -> None:
+        failures = self._with_tiers_path(Path("/nonexistent/model-tiers.md"))
+        self.assertTrue(any("could not read any model family" in f for f in failures), failures)
+        self.assertTrue(any("Standards names no tier" in f for f in failures), failures)
+
+    def test_a_file_with_no_family_phrase_fails_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "model-tiers.md"
+            path.write_text("# Tiers\n\n| tier | model |\n|---|---|\n| build | Sonnet |\n", encoding="utf-8")
+            failures = self._with_tiers_path(path)
+        self.assertTrue(any("could not read any model family" in f for f in failures), failures)
+
+    def _with_tiers_path(self, path: Path) -> list[str]:
+        original = check_review_gate.DEFAULT_MODEL_TIERS
+        check_review_gate.DEFAULT_MODEL_TIERS = path
+        try:
+            return check_review_gate.check(body(entry("a1b2", None, None), GOOD_SPEC, GOOD_SELF), CODE)
+        finally:
+            check_review_gate.DEFAULT_MODEL_TIERS = original
+
+    def test_the_real_tiers_file_names_every_tier_and_its_strong_families_reject_a_lower_claim(self) -> None:
+        models = check_review_gate.load_tier_models(check_review_gate.DEFAULT_MODEL_TIERS)
+        named = set().union(*models.values())
+        self.assertEqual(named, set(check_review_gate.TIER_NAMES))
+        for family, tiers in models.items():
+            if "review" not in tiers:
+                self.assertEqual(len(run(standards=entry("a1b2", "review-tier", family), models=models)), 1, family)
+
+    def test_main_fails_closed_when_the_model_tiers_file_cannot_be_read(self) -> None:
+        """Guard: red if `main` skips the tier/model check (`models = None`) on an unreadable file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            body_file, files_file = Path(tmp) / "body.txt", Path(tmp) / "files.txt"
+            body_file.write_text(body(GOOD_STANDARDS, GOOD_SPEC, GOOD_SELF), encoding="utf-8")
+            files_file.write_text("scripts/thing.py\n", encoding="utf-8")
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                code = check_review_gate.main(
+                    [str(body_file), str(files_file), "--model-tiers", str(Path(tmp) / "missing.md")]
+                )
+        self.assertEqual(code, 1)
+        self.assertIn("could not read any model family", stderr.getvalue())
+
+    def test_main_accepts_a_model_tiers_option_and_refuses_an_unknown_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tiers = Path(tmp) / "tiers.md"
+            tiers.write_text(TIERS_TEXT, encoding="utf-8")
+            body_file, files_file = Path(tmp) / "body.txt", Path(tmp) / "files.txt"
+            body_file.write_text(body(GOOD_STANDARDS, GOOD_SPEC, GOOD_SELF), encoding="utf-8")
+            files_file.write_text("scripts/thing.py\n", encoding="utf-8")
+            self.assertEqual(check_review_gate.main([str(body_file), str(files_file), "--model-tiers", str(tiers)]), 0)
+            self.assertEqual(check_review_gate.main([str(body_file), str(files_file), "--bogus", str(tiers)]), 2)
+
+
+class SlotWalkRulesEachHaveAGuard(unittest.TestCase):
+    """Each rule of the performer-slot walk goes red here when it is removed."""
+
+    def test_a_field_that_only_starts_with_a_tier_is_prose_not_a_tier_field(self) -> None:
+        """Red if the tier/context pattern loses its end anchor."""
+        self.assertEqual(check_review_gate.performer_slot("worker one -- review-tier wording is fine"), "worker one")
+
+    def test_a_field_that_only_starts_like_a_model_is_prose_not_a_model_field(self) -> None:
+        """Red if the model pattern loses its end anchor."""
+        slot = check_review_gate.performer_slot("worker one -- build-tier -- Widget 2 found nothing")
+        self.assertEqual(slot, "worker one build-tier")
+
+    def test_an_unrecognised_field_ends_the_slot_before_a_later_tier_field(self) -> None:
+        """Red if an unrecognised field is skipped over instead of ending the slot."""
+        self.assertEqual(check_review_gate.performer_slot("worker one -- some notes here -- review-tier"), "worker one")
+
+    def test_a_builders_own_tag_in_the_first_field_ends_the_slot(self) -> None:
+        """Red if `builder's own` stops counting as a context tag."""
+        slot = check_review_gate.performer_slot("builder's own, build-tier -- review-tier")
+        self.assertEqual(slot, "builder's own, build-tier")
+
+    def test_a_clean_sub_agent_tag_in_the_first_field_ends_the_slot(self) -> None:
+        """Red if `clean sub-agent` stops counting as a context tag."""
+        slot = check_review_gate.performer_slot("clean sub-agent, build-tier -- review-tier")
+        self.assertEqual(slot, "clean sub-agent, build-tier")
+
+
+class SlotShapesThatCarryAMismatch(unittest.TestCase):
+    """Record shapes the performer slot must still read, so a tier/model mismatch in them fails."""
+
+    ID = f"sub-agent a1b2 of {SESSION}"
+
+    def _standards(self, text: str) -> list[str]:
+        return run(standards=text)
+
+    def test_an_unrecognised_field_before_the_model_does_not_hide_it(self) -> None:
+        failures = self._standards(f"{self.ID} -- review-tier -- Some Tool -- Beta 5.5 -- clean-context -- no findings")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("Standards claims", failures[0])
+
+    def test_a_second_tier_field_is_read_too(self) -> None:
+        failures = self._standards(f"{self.ID} -- build-tier -- review-tier -- Beta 5.5 -- clean-context -- no findings")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("Standards claims", failures[0])
+
+    def test_a_bare_model_field_right_after_the_context_tag_is_read(self) -> None:
+        failures = self._standards(f"{self.ID} -- review-tier -- clean-context -- Beta 5.5 -- no findings")
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("Standards claims", failures[0])
+
+    def test_a_bare_model_field_after_a_comma_form_context_tag_is_read(self) -> None:
+        failures = self._standards(f"{self.ID}, review-tier, clean-context -- Beta 5.5 -- no findings")
+        self.assertEqual(len(failures), 1, failures)
+
+    def test_findings_after_the_context_tag_that_only_start_like_a_model_are_not_read(self) -> None:
+        self.assertEqual(run(standards=f"{self.ID}, review-tier, Alpha 5.5, clean-context -- Beta 5.5 was the old default"), [])
+
+    def test_a_field_that_only_mentions_a_family_in_passing_is_not_the_model(self) -> None:
+        self.assertEqual(run(standards=f"{self.ID} -- review-tier -- see Beta notes -- clean-context -- no findings"), [])
+
+    def test_a_context_tag_beyond_the_fifth_field_does_not_close_the_slot(self) -> None:
+        """Red if the window in `_context_index` grows past five fields."""
+        slot = check_review_gate.performer_slot("worker one -- review-tier -- aa bb -- cc dd -- ee ff -- clean-context")
+        self.assertEqual(slot, "worker one review-tier")
+
+    def test_a_context_tag_in_the_fifth_field_closes_the_slot(self) -> None:
+        """Red if the window in `_context_index` shrinks below five fields."""
+        slot = check_review_gate.performer_slot("worker one -- review-tier -- aa bb -- cc dd -- clean-context -- findings")
+        self.assertEqual(slot, "worker one review-tier aa bb cc dd clean-context")
+
+    def test_the_prose_between_slot_fields_does_not_hide_a_later_tier_when_no_context_follows(self) -> None:
+        self.assertEqual(check_review_gate.performer_slot("worker one -- some notes here -- review-tier"), "worker one")
+
+
+class MultiWordModelNames(unittest.TestCase):
+    """A model name of several words is the model, so a tier it cannot serve fails beside it."""
+
+    ID = f"sub-agent a1b2 of {SESSION}"
+
+    def _fails(self, text: str) -> None:
+        failures = run(standards=text)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("Standards claims", failures[0])
+
+    def test_a_vendor_prefixed_name_in_the_dash_form_is_the_model(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- Vendor Gamma 4.6 -- clean-context -- no findings")
+
+    def test_a_bracketed_suffix_after_a_vendor_prefixed_name_is_still_the_model(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- Vendor Gamma 4.6 (1M) -- clean-context -- no findings")
+
+    def test_a_labelled_vendor_prefixed_name_is_the_model(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- model: Vendor Gamma 4.6 -- clean-context -- no findings")
+
+    def test_a_vendor_prefixed_name_after_a_tool_field_is_the_model(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- Some Tool -- Vendor Gamma 4.6 -- clean-context -- no findings")
+
+    def test_a_vendor_prefixed_name_in_the_comma_form_is_the_model(self) -> None:
+        self._fails(f"{self.ID}, review-tier, Vendor Gamma 4.6, clean-context -- no findings")
+
+    def test_a_name_of_four_words_before_the_version_is_the_model(self) -> None:
+        """Red if the word cap in `SLOT_MODEL_NAME_RE` shrinks below four."""
+        self._fails(f"{self.ID} -- review-tier -- Big Vendor Gamma Pro 4.6 -- clean-context -- no findings")
+
+    def test_a_field_of_five_words_before_a_version_is_prose_not_a_name(self) -> None:
+        """Red if the word cap in `SLOT_MODEL_NAME_RE` is removed."""
+        self.assertEqual(run(standards=f"{self.ID} -- review-tier -- Big Vendor Gamma Pro Max 4.6 -- clean-context -- no findings"), [])
+
+    def test_prose_that_mentions_a_family_and_ends_in_a_number_fails_safe(self) -> None:
+        """Pins the trade-off: such a field is read as the model, so it can fail a record, never pass one."""
+        self._fails(f"{self.ID} -- review-tier -- see Gamma notes round 2 -- clean-context -- no findings")
+
+    def test_a_family_followed_by_prose_and_a_number_is_not_the_model(self) -> None:
+        """Red if the version no longer has to end the field."""
+        self.assertEqual(run(standards=f"{self.ID} -- review-tier -- Gamma reviewed 3 files -- clean-context -- no findings"), [])
+
+
+class EverySlotRuleGoesRedWhenRemoved(unittest.TestCase):
+    """One guard per rule the performer-slot walk and the tier check carry.
+
+    Each test fails with its rule removed, checked by mutating the rule, not by reading it.
+    """
+
+    ID = f"sub-agent a1b2 of {SESSION}"
+
+    def _fails(self, text: str, expected: str = "Standards claims") -> None:
+        failures = run(standards=text)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn(expected, failures[0])
+
+    def test_tier_and_context_fields_ignore_letter_case(self) -> None:
+        self._fails(f"{self.ID} -- Review-Tier -- Gamma 5.5 -- Clean-Context -- no findings")
+
+    def test_a_capitalised_model_label_before_a_multi_word_name_is_stripped(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- Model: Vendor Gamma 4.6 -- clean-context -- no findings")
+
+    def test_a_capitalised_model_label_is_not_counted_as_a_word_of_the_name(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- Model: Beta notes -- clean-context -- no findings")
+
+    def test_a_model_after_a_comma_in_the_performer_field_counts_as_the_model_already_read(self) -> None:
+        self.assertEqual(run(standards=f"{self.ID}, Widget 2 -- review-tier -- Gamma 5.5 -- clean-context -- no findings"), [])
+
+    def test_an_i_e_abbreviation_before_the_tier_is_not_a_full_stop(self) -> None:
+        self.assertEqual(run(standards=f"{self.ID} (i.e. the lead), review-tier, Alpha 5.5, clean-context -- no findings"), [])
+
+    def test_the_separator_rules_ignore_letter_case(self) -> None:
+        for text in (
+            f"{self.ID} -- Model: Alpha 5.5 -- review-tier -- clean-context -- no findings",
+            f"{self.ID} (E.g. the lead), review-tier, Alpha 5.5, clean-context -- no findings",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(run(standards=text), [])
+
+    def _tier_claim_fails(self, text: str) -> None:
+        """Asks the tier check alone, since these records carry no `clean-context` word for `run`."""
+        failure = check_review_gate.tier_failure("Standards", text, MODELS)
+        self.assertIsNotNone(failure)
+        self.assertIn("Standards claims", failure)
+
+    def test_a_builders_own_field_in_the_dash_form_is_a_context_tag(self) -> None:
+        self._tier_claim_fails("builder thread -- review-tier -- builder's own -- Gamma 5.5 -- no findings")
+
+    def test_a_bare_clean_field_is_a_context_tag(self) -> None:
+        self._tier_claim_fails(f"{self.ID} -- review-tier -- clean -- Gamma 5.5 -- no findings")
+
+    def test_a_bracketed_suffix_on_a_bare_model_field_after_the_tag_is_read(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- clean-context -- Gamma 5.5 (1M) -- no findings")
+
+    def test_a_first_field_that_is_only_clean_is_not_the_context_tag_of_a_closed_slot(self) -> None:
+        self._tier_claim_fails("clean -- review-tier -- Gamma 5.5 -- no findings")
+
+    def test_a_family_named_by_the_performer_field_counts_as_the_model_already_read(self) -> None:
+        self._fails(f"sub-agent a1b2 of {SESSION} running Gamma -- review-tier -- Alpha 5.5 -- clean-context -- no findings")
+
+    def test_a_model_pattern_in_the_performer_field_counts_as_the_model_already_read(self) -> None:
+        self.assertEqual(run(standards=f"Widget 2 -- review-tier -- Gamma 5.5 -- clean-context -- no findings"), [])
+
+    def test_a_second_model_field_before_the_context_tag_is_not_read(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- Gamma 5.5 -- Alpha 5.5 -- clean-context -- no findings")
+
+    def test_a_field_of_two_words_naming_a_family_is_the_model(self) -> None:
+        self._fails(f"{self.ID} -- review-tier -- Gamma notes -- clean-context -- no findings")
+
+    def test_the_closed_slot_includes_the_context_tag(self) -> None:
+        slot = check_review_gate.performer_slot("worker one -- review-tier -- Alpha 5.5 -- clean-context -- findings")
+        self.assertEqual(slot, "worker one review-tier Alpha 5.5 clean-context")
+
+    def test_a_tier_one_family_serves_is_enough_when_the_slot_names_two_families(self) -> None:
+        self.assertEqual(run(standards=f"sub-agent a1b2 of {SESSION} (Gamma and Alpha), review-tier, clean-context -- no findings"), [])
+
+
+class SlotSeparatorsInsideTheRecord(unittest.TestCase):
+    """A label or abbreviation before the tier is not the separator that starts the findings."""
+
+    ID = f"sub-agent a1b2 of {SESSION}"
+
+    def test_a_model_label_before_the_tier_is_part_of_the_slot(self) -> None:
+        self.assertEqual(run(standards=f"{self.ID} -- model: Alpha 5.5 -- review-tier -- clean-context -- no findings"), [])
+
+    def test_an_e_g_abbreviation_before_the_tier_is_not_a_full_stop(self) -> None:
+        self.assertEqual(run(standards=f"{self.ID} (e.g. the lead), review-tier, Alpha 5.5, clean-context -- no findings"), [])
 
 
 if __name__ == "__main__":

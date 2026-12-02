@@ -28,6 +28,7 @@ from _check_merge_text_harness import (
     _FAKE_CURL_TWO_PAGES,
     _FAKE_GREP_NO_DASH_P,
     _UTF8_LOCALE,
+    _template_fields_paragraphs,
     _extract_function,
     _files_select_predicate,
     run_check_merge_text,
@@ -208,6 +209,60 @@ class ChecksMergeTextScan(unittest.TestCase):
         ]
         result = run_check_merge_text(commits=commits)
         self.assertNotEqual(result.returncode, 0)
+
+    def test_a_harness_session_link_in_the_body_fails(self) -> None:
+        result = run_check_merge_text(body=CLEAN_BODY + "\nhttps://claude.ai/code/session_0abcDEF123\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("harness session link", result.stderr)
+
+    def test_a_harness_session_link_in_the_title_fails(self) -> None:
+        result = run_check_merge_text(title="Fix it https://claude.ai/code/session_0abcDEF123")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("harness session link", result.stderr)
+
+    def test_a_harness_session_link_only_in_a_commit_message_passes(self) -> None:
+        commits = [{**DEFAULT_COMMITS[0], "message": "A commit.\n\nClaude-Session: https://claude.ai/code/session_0abcDEF123\n"}]
+        result = run_check_merge_text(commits=commits)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_harness_session_link_in_the_message_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            message_file = Path(tmp_str) / "message.txt"
+            message_file.write_text("Merge.\n\nClaude-Session: https://claude.ai/code/session_0abcDEF123\n")
+            result = run_check_merge_text(message_file=message_file)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("harness session link", result.stderr)
+
+    def test_a_harness_session_link_only_in_the_pr_title_still_fails_with_message_file(self) -> None:
+        """Guard for the session-link loop's `title` piece: --message-file
+        replaces the guessed squash text, so only the title's own pass catches it."""
+        with tempfile.TemporaryDirectory() as tmp_str:
+            message_file = Path(tmp_str) / "message.txt"
+            message_file.write_text("A clean hand-written merge message.\n")
+            result = run_check_merge_text(
+                title="Fix it https://claude.ai/code/session_0abcDEF123",
+                message_file=message_file,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("title carries a harness session link", result.stderr)
+
+    def test_a_harness_session_link_only_in_the_pr_body_still_fails_with_message_file(self) -> None:
+        """Guard for the session-link loop's `body` piece, as for the title."""
+        with tempfile.TemporaryDirectory() as tmp_str:
+            message_file = Path(tmp_str) / "message.txt"
+            message_file.write_text("A clean hand-written merge message.\n")
+            result = run_check_merge_text(
+                body=CLEAN_BODY + "\nhttps://claude.ai/code/session_0abcDEF123\n",
+                message_file=message_file,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("body carries a harness session link", result.stderr)
+
+    def test_a_mixed_case_harness_session_link_fails(self) -> None:
+        """Guard for the session-link match's case-insensitivity (`grep -i`)."""
+        result = run_check_merge_text(body=CLEAN_BODY + "\nHTTPS://Claude.AI/Code/Session_0abcDEF123\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("harness session link", result.stderr)
 
     def test_message_file_scans_that_file_instead_of_the_guessed_squash_text(self) -> None:
         """The PR's own title and body are always scanned independently
@@ -968,16 +1023,16 @@ class RunsTheReviewGuardsAtTheMerge(unittest.TestCase):
     def test_a_light_gate_claim_on_a_code_file_is_refused(self) -> None:
         body = (
             "Review: Standards: n/a (light gate: prose only). Spec: n/a (light gate: prose only). "
-            "Self-review: builder's own, build-tier - checked.\n"
+            "Self-review: builder's own, build-tier - 1 guards: n/a, no guard changed; 2 dependents: n/a, none touched; 3 old behaviour: n/a, unchanged; 4 class: n/a, not a fix; 5 reuse: n/a, nothing new; triggers met: none; not triggered: the rest.\n"
         )
         result = run_check_merge_text(body=body, pr_files={"scripts/x.py": b"x = 1\n"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("review-gate guard failed", result.stderr)
 
     def test_a_light_gate_claim_on_a_plain_doc_passes(self) -> None:
-        body = (
+        body = _template_fields_paragraphs() + (
             "Review: Standards: n/a (light gate: prose only). Spec: n/a (light gate: prose only). "
-            "Self-review: builder's own, build-tier - checked.\n"
+            "Self-review: builder's own, build-tier - 1 guards: n/a, no guard changed; 2 dependents: n/a, none touched; 3 old behaviour: n/a, unchanged; 4 class: n/a, not a fix; 5 reuse: n/a, nothing new; triggers met: none; not triggered: the rest.\n"
         )
         result = run_check_merge_text(body=body, pr_files={"docs/notes.md": b"hello\n"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

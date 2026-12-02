@@ -37,9 +37,11 @@ the integrator through), 0 when the range introduced no release or no
 release in range carries any "For integrators" item.
 
 With `--pr-body FILE`: re-enumerates the same list, then checks that each
-item's `#<id>` appears somewhere after a case-insensitive "Integrator
-steps" marker line in FILE's text -- the same shape "SDLC wording held"
-uses, but for this list. Exits 1 and prints one line per item missing from
+item's `#<id>` token (not a longer number, not a cross-repo reference)
+appears inside an "Integrator steps" section of FILE's text: from a
+case-insensitive marker line (optionally a heading or bold) to the next
+Markdown heading. This script's own enumeration lines don't count as an
+answer. Exits 1 and prints one line per item missing from
 the PR body (or, when the list is non-empty and FILE has no "Integrator
 steps" marker at all, one line saying so); exits 0 when every item is
 addressed, including the trivial case of an empty list.
@@ -74,7 +76,11 @@ SECTION_HEADING_RE = re.compile(r"^#{1,3} ")
 # dropped just because it carries more than one id.
 BULLET_WITH_ID_RE = re.compile(r"^-\s.*\((?P<refs>#\d+(?:,\s*#\d+)*)\)\s*$")
 ISSUE_NUMBER_RE = re.compile(r"#(\d+)")
-INTEGRATOR_STEPS_MARKER_RE = re.compile(r"integrator steps", re.IGNORECASE)
+# Line-anchored so a mid-sentence "integrator steps" never opens the section.
+INTEGRATOR_STEPS_MARKER_RE = re.compile(
+    r"^[ \t]*(?:#{1,6}[ \t]+|\*\*)?Integrator steps\b", re.IGNORECASE | re.MULTILINE
+)
+HEADING_LINE_RE = re.compile(r"^#{1,6}\s")
 
 
 class IntegratorStepsError(ValueError):
@@ -223,16 +229,35 @@ def collect(template: Path, old: str, new: str) -> list[Item]:
     return items
 
 
+def _addressed_lines(body: str) -> list[str] | None:
+    """Lines inside an "Integrator steps" section (marker line to the next
+    non-marker Markdown heading, or end of body); None when no marker."""
+    lines: list[str] = []
+    found = False
+    in_section = False
+    for line in body.splitlines():
+        if INTEGRATOR_STEPS_MARKER_RE.match(line):
+            in_section = found = True
+        elif HEADING_LINE_RE.match(line):
+            in_section = False
+        if in_section:
+            lines.append(line)
+    return lines if found else None
+
+
 def _check_pr_body(body: str, items: list[Item]) -> list[str]:
-    marker = INTEGRATOR_STEPS_MARKER_RE.search(body)
     if not items:
         return []
-    if not marker:
+    section = _addressed_lines(body)
+    if section is None:
         return ['The PR body has no "Integrator steps" section, and this sync range carries integrator steps.']
-    addressed_text = body[marker.start() :]
     failures = []
     for item in items:
-        if f"#{item.id}" not in addressed_text:
+        escaped = re.escape(item.id)
+        token = re.compile(rf"(?<![\w/.\-])#{escaped}(?!\d)")
+        # The script's own enumeration line is not an answer to itself.
+        enumeration = re.compile(rf"^\s*-\s+#{escaped}\s+\(\d+\.\d+\.\d+\)")
+        if not any(token.search(line) and not enumeration.match(line) for line in section):
             failures.append(
                 f'#{item.id} ({item.version}) is not addressed in the PR body\'s "Integrator steps" section: '
                 f"{item.summary}"

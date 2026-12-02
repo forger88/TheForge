@@ -30,6 +30,12 @@ depending on this project's real history; left unstripped, those
 nested git calls inherit the leaked variables and operate on the real
 invoking repository instead of their own temp one -- corrupting its
 index or overwriting its local `user.name`/`user.email`.
+
+`hermetic_git_env` guards a second hazard: a test fixture whose git call
+reaches a real remote (an `https://`, `ssh://` or `git@` URL) hangs on a
+credential prompt, or succeeds only on a networked machine. It returns the
+environment overlay `run_guard_tests.py` applies so every such call fails
+fast, offline, instead.
 """
 
 from __future__ import annotations
@@ -76,6 +82,48 @@ def clean_git_env() -> dict[str, str]:
         for name, value in os.environ.items()
         if name not in _DANGEROUS_GIT_ENV_NAMES
         and not name.startswith(_DANGEROUS_GIT_ENV_PREFIXES)
+    }
+
+
+# Where every rewritten remote URL points: a path that cannot exist, so a
+# stray network call fails at once with this path in git's error message.
+HERMETIC_REMOTE_SINK = "/nonexistent/hermetic-guard-tests/"
+_HERMETIC_URL_PREFIXES = ("https://", "http://", "ssh://", "git://", "git@")
+
+
+def hermetic_git_env(config_dir: Path) -> dict[str, str]:
+    """Write a throwaway git config under `config_dir` and return the
+    environment overlay that makes git use it alone.
+
+    The config rewrites every network URL prefix to HERMETIC_REMOTE_SINK for
+    fetch and push, clears credential helpers, and fixes a commit identity
+    and default branch so a fixture never depends on the machine's own
+    config. The caller owns `config_dir`'s lifetime.
+    """
+    lines = []
+    for prefix in _HERMETIC_URL_PREFIXES:
+        lines.append(f'[url "{HERMETIC_REMOTE_SINK}"]')
+        lines.append(f'\tinsteadOf = {prefix}')
+        lines.append(f'\tpushInsteadOf = {prefix}')
+    lines += [
+        "[credential]",
+        "\thelper =",
+        "[user]",
+        "\tname = hermetic",
+        "\temail = hermetic@example.invalid",
+        "[init]",
+        "\tdefaultBranch = main",
+        "",
+    ]
+    config = Path(config_dir) / "gitconfig"
+    config.write_text("\n".join(lines))
+    return {
+        "GIT_CONFIG_GLOBAL": str(config),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_ASKPASS": "",
+        "SSH_ASKPASS": "",
+        "GH_HOST": "hermetic.invalid",
     }
 
 

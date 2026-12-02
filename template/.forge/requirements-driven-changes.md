@@ -15,13 +15,29 @@ The `requirements-evidence` pre-commit hook (`scripts/check_requirements_evidenc
 ## 1. Every PR names its requirements
 
 The PR body follows `.github/pull_request_template.md`, whose `Requirements:` line lists the IDs the change implements, restores or affects (for example `FR-001, NF-004`), or `none (internal)` for work no requirement describes (refactors, CI, tooling, docs).
-Tickets from `to-tickets` and `triage` carry the IDs too.
+Tickets carry a `Requirements:` line too, written by section 1a's check.
 
 With self-merge as the gate, the template's evidence lines are the only record of these facts, so every PR fills them:
 `Evidence:` is the command that went red then green, and for a guard test the run with the guard removed; for a fix to a finding or bug, it also names the other members of the class checked and the source of that list (`.forge/review-gate.md`, "Fix the class of bug, not just the flagged line").
 `Tests:` is the scoped test commands run and whether coverage of the touched modules held.
 `Door:` is one-way or two-way, with the blast radius.
 `Review:` is who reviewed, at which tier.
+
+## 1a. Every ticket is checked against the specification before it is built
+
+Before a ticket that adds or changes behaviour gets a ready label, and again at `implement-with-merge` step 0, the agent asks "does an existing requirement describe this behaviour?".
+It searches the specification for requirements the change implements or affects, by domain concept and not only by the ticket's words.
+It records the answer on the ticket as a `Requirements:` line, in exactly one of three forms:
+
+- `Requirements: FR-NNN, NF-NNN`, the IDs found;
+- `Requirements: none (internal: <why no requirement would describe this behaviour>)`, a bare `none (internal)` not being enough for a ticket that adds or changes behaviour;
+- `Requirements: gap: <the behaviour>; proposed wording: "<one shall statement>"; trace meanwhile: <the ADR, design document or recorded decision that traces it, or none>`.
+
+A gap whose trace is `none` breaks the rule that every change traces to a requirement, an ADR, a design document or a recorded decision (SDLC-115) if it is built.
+So the build stops and takes section 2's spec-only PR path before any implementation merges.
+A gap with a trace is built against that trace.
+Its proposed wording goes to the owner as its own ticket labelled `needs-decision`, linked from the ticket's `Requirements:` line, and is never queued (SDLC-116, SDLC-008).
+The agent never writes the wording into the specification itself.
 
 ## 2. A requirement change is its own PR, and the owner approves it once
 

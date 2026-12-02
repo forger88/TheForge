@@ -124,6 +124,16 @@ class Leaks(Fixture):
         self.assertNotIn(UNRELATED.strip(), joined)
         self.assertNotIn(DOC, joined)
 
+    def test_synced_lifecycle_doc_carrying_the_held_line_is_not_reported(self) -> None:
+        # The held commit's new statement is synced and absent pre-sync: without the exclusion it reads as an added leak.
+        _write(self.project / DOC, OLD_STATEMENTS + NEW_STATEMENTS.splitlines(keepends=True)[1])
+        self.assertEqual({leak.split(":", 1)[0] for leak in self.leaks()}, {RULE})
+
+    def test_synced_lifecycle_doc_missing_the_held_line_is_not_reported(self) -> None:
+        # The held commit's old statement is pre-sync and gone from the synced doc: without the exclusion it reads as a removed leak.
+        _write(self.project / DOC, OLD_STATEMENTS.splitlines(keepends=True)[0])
+        self.assertEqual({leak.split(":", 1)[0] for leak in self.leaks()}, {RULE})
+
     def test_reverted_prose_reports_nothing(self) -> None:
         _write(self.project / RULE, KEPT + OLD_DEPENDENT + UNRELATED)
         self.assertEqual(self.leaks(), [])

@@ -338,7 +338,7 @@ class FullTreeMode(unittest.TestCase):
 
     def test_tracked_file_filter_matches_the_hook_files_pattern(self) -> None:
         """The full-tree filter's shape mirrors the hook's own `files:` regex
-        (self-review part 6: the enforcement scope must stay inside the trigger
+        (self-review's gate-scope module: the enforcement scope must stay inside the trigger
         scope); this checks the two haven't drifted apart."""
         files = hook_files_pattern("no-snapshot-assertions")
         for path in (

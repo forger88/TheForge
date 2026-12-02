@@ -29,4 +29,4 @@ jobs:
         # The floor (92%, the coverage_floor answer) lives in the suite's
         # own test configuration, so it applies identically here and in the
         # local full-suite stand-in. It only ratchets up.
-        run: "python3 -m unittest discover -s scripts -p \u0027test_*.py\u0027 \u0026\u0026 python3 -m unittest discover -s template/scripts -p \u0027test_*.py\u0027"
+        run: "python3 scripts/run_guard_tests.py -s scripts -p \u0027test_*.py\u0027 \u0026\u0026 python3 scripts/run_guard_tests.py -s template/scripts -p \u0027test_*.py\u0027"

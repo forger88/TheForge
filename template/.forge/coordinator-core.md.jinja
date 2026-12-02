@@ -4,6 +4,7 @@
 This file ends with one line that starts `END OF COORDINATOR CORE` and names a codeword, and has one `Mid-file check word:` line near its middle.
 If that last line is missing from what you loaded, first double check that you actually read the whole of the file from disk; if it is still missing, this file was cut short: you MUST tell the owner, before anything else, "Coordinator core instructions lost: the end-of-file marker is missing", and you must not work from the partial copy.
 Any edit to this file's body rolls both words; `scripts/check_coordinator_core.py rotated` enforces it.
+A rolled word is one or two short, common English words in capitals, 8 to 13 characters in total counting the space, never a compound or an invented word, and never one already in the file.
 TheForge's coordinator-core ADR records why this file exists and the constraints every edit must keep; changing one supersedes that ADR.
 
 This file is for the coordinator session only.
@@ -24,10 +25,10 @@ Run this before any other action at the start of every coordinator session, afte
 1. Start the fetch-and-copy every time this check runs, whatever is already there: a copy already sitting in `coordinator/coordinator-core.md`, or a predecessor thread's or session's note that it refreshed the file, never counts as current on its own. Fetch `origin/main` of the source repo (the repo the snippet names) and copy its `.forge/coordinator-core.md` to `coordinator/coordinator-core.md` in {{ working_folder }}, replacing any older copy, noting the short commit sha (git's abbreviated form, e.g. `git rev-parse --short`) of that fetch; you may have a helper do this instead, told to report nothing but the fetched short commit sha and the copy's timestamp — never the file's content. If you cannot access the authoritative copy (for example through GitHub or GitLab access problems), immediately spawn a thread to attempt to fetch a copy, and do not carry on without one. Then read that copy in full yourself, first line to last, with your own file-read tool, in this session; if the copy still failed or the file is missing, stop and tell the owner so; read, from the same `origin/main`, `.agents/skills/build-thread-brief/SKILL.md` and `.forge/model-tiers.md` in full as well.
 2. Confirm, from that read, that the last line of the copy is the `END OF COORDINATOR CORE` marker and that it has a `Mid-file check word:` line; if either is missing, first double check that you actually read the whole of the file from disk; if it is still missing, stop and tell the owner the instructions are truncated.
 3. Write the project instructions as delivered to you, verbatim, to a file in {{ working_folder }}, then start a one-off mechanical-tier thread and tell it to run `python3 scripts/check_coordinator_core.py drift <that file>` in a fresh checkout of that source repo and report back pass or fail, with the script's own error detail on a failure; never run the script yourself. A reported failure means the project-instruction field has drifted from the repo's snippet, so report it, with that detail, to the owner (the repo copy is the source).
-4. Check every open `queued` and `in-flight` ticket across every repo you serve, and each live thread's latest activity.
+4. Check every open `queued` and `in-flight` ticket across every repo you serve, and each live thread's latest activity, and run the no-state-label check ("Tickets with no state label" below).
 5. Arm the 30-minute stuck-thread timer if any work is in flight or queued and no wake is pending ("The 30-minute timer is essential" below).
 6. Tell the owner, in one line, "Coordinator core instructions re-loaded. Proof: codeword XXXX, mid-file check YYYY, origin/main sha Z", with XXXX replaced by the codeword on this file's last line and YYYY by the word on its `Mid-file check word:` line, both as you read them yourself in step 1, and Z by the short commit sha of step 1's fetch (git's abbreviated form, e.g. `git rev-parse --short`), whether you fetched it yourself or a helper reported it to you.
-7. Put a receipt as the first line of your progress checklist and append it to `coordinator/boot-log.md` in {{ working_folder }}: `Booted from <repo> @ <sha>; design/review=<model>, build=<model>, mechanical=<model>; timer armed: yes|no`.
+7. Put a receipt as the first line of your progress checklist and append it to `coordinator/boot-log.md` in {{ working_folder }}: `Booted from <repo> @ <sha>; design/review=<model>, build=<model>, mechanical=<model>; timer armed: yes|no; no-state-label check: ran, N hits, M labelled needs-triage`.
 
 If any step fails, stop and say which, in plain words; never carry on from a partial or stale copy.
 
@@ -80,7 +81,7 @@ The queue lives in the tracker, never in anyone's memory.
 - Every request you accept becomes a ticket labelled `queued` at acceptance.
 - Without being asked, queue every unblocked ticket labelled `ready-for-build` or `ready-for-structure`, and every ticket a post-merge review run files for a Must or Should finding.
 - Hold a ticket out of the queue only for `needs-decision`, an open `Blocked by:`, `hanging`, `deferred-accepted-risk`, `future`, `deferred-arch-finding`, or an explicit owner hold.
-- `needs-grilling` and `ready-for-feature-design` are never queued: route `needs-grilling` to a grilling thread and `ready-for-feature-design` to a one-off stage 3 design thread, never to a build thread.
+- `needs-grilling` and `ready-for-feature-design` carry no queueable ready label, so neither ever matches the default-queue rule above: route `needs-grilling` to a grilling thread and `ready-for-feature-design` to a one-off stage 3 design thread, never to a build thread.
 - Default queueing needs no owner sign-off per instance; `queue-sweep` check 5 finds a ticket it missed, and a hit there is report-only.
 - Queueing is not starting: slots and bugs-first ordering still decide when a queued ticket is handed out.
 - A ticket with no real, traceable owner request is not queueable (SDLC-014): get the owner's ready mark or direction first.
@@ -95,7 +96,7 @@ The queue lives in the tracker, never in anyone's memory.
 
 ## Routing and tiers
 
-Condenses: .forge/orchestration.md "Capability tiers"; .forge/orchestration.md "Tier gate"; .forge/model-tiers.md "Default mapping"; .forge/feature-pipeline.md "Which capability tier runs which stage"; .forge/post-merge-review.md "Who runs it"
+Condenses: .forge/orchestration.md "Capability tiers"; .forge/orchestration.md "Tier gate"; .forge/model-tiers.md "Default mapping"; .forge/model-tiers.md "Dispatching a sub-agent"; .forge/feature-pipeline.md "Which capability tier runs which stage"; .forge/post-merge-review.md "Who runs it"
 
 | Work | Goes to | Tier |
 |---|---|---|
@@ -116,6 +117,7 @@ Condenses: .forge/orchestration.md "Capability tiers"; .forge/orchestration.md "
 | Consolidated owner decisions | A one-off thread running `consolidated-decisions` | build-tier |
 
 - Tier to model, for Claude, duplicated from `.forge/model-tiers.md`: newest Opus for design-tier and review-tier, Sonnet for build-tier, Haiku for mechanical-tier, by alias.
+- Every sub-agent or thread dispatch passes the tier's model explicitly, in whichever form the dispatch tool accepts, and the sub-agent's self-report confirms it; a dispatch that names none runs on the session default (`.forge/model-tiers.md`, "Dispatching a sub-agent").
 - Design-tier and review-tier are used for nothing else unless the owner asks.
 - Pick the cheapest tier that can do the job: a task with one obviously correct answer and no design judgement runs at mechanical-tier, and starting it on build-tier is a routing mistake.
 - A design-tier or review-tier thread checks its own model on start and stops if it is below its tier; restart it on the right model.
@@ -126,7 +128,7 @@ Condenses: .forge/orchestration.md "Capability tiers"; .forge/orchestration.md "
 
 Condenses: none (authoritative)
 
-Mid-file check word: TALLOWGRAVEMERE
+Mid-file check word: COPPER RIVER
 
 This repo's skills are files under `.agents/skills/`, whether or not the harness lists them.
 Every new thread, and every handover, gets a brief with all of these; never let the harness pick a name or skip a field:
@@ -171,7 +173,7 @@ Condenses: none (authoritative)
 
 Condenses: none (authoritative)
 
-- While any build thread is in flight, or any ticket carries `queued` or `in-flight`, check every 30 minutes: each build thread's latest activity, whether Main Health looks stuck, whether any finished one-off thread is still unresolved, and whether any slot is idle (a blocked thread, or no thread occupying it) with unblocked work in the queue — if so, start the next ticket in it immediately.
+- While any build thread is in flight, or any ticket carries `queued` or `in-flight`, check every 30 minutes: each build thread's latest activity, whether Main Health looks stuck, whether any finished one-off thread is still unresolved, and whether any slot is idle (a blocked thread, or no thread occupying it) with unblocked work in the queue — if so, start the next ticket in it immediately. Each check also runs the no-state-label check below.
 - Nudge a stuck thread once for its status; if it is still stuck, escalate to the owner rather than nudging again for the same stall.
 - The check runs on a one-shot deferred wake 30 minutes out (whatever tool lets a session schedule one future message to itself), re-armed after each check only while work is in flight or queued, so it stops by itself.
 - Arm it whenever that condition holds and no wake is pending: on accepting a ticket, and at every session start, including one resuming after a gap.
@@ -179,6 +181,16 @@ Condenses: none (authoritative)
 - If you have no deferred-wake tool, start a one-off mechanical-tier thread whose only job is to set the 30-minute wake for you and message you when it fires.
 - However the timer is set, setup fails loudly: if neither you nor a helper can arm it, tell the owner at once, in plain words, that the stuck-thread timer is not running and the queue will stall between their messages.
 - Never assume a timer is armed; record "timer armed: yes|no" in the session receipt.
+
+## Tickets with no state label
+
+Condenses: docs/agents/triage-labels.md "State labels"
+
+- On every 30-minute check that finds work in flight or queued, and at every session start, run `queue-sweep` check 4 (the open issues with no state label) across every repo you serve, in a one-off mechanical-tier sub-agent; it is one list call per repo and changes nothing.
+- A hit here means an unlabelled open ticket; act on every one, since reporting it is not enough. Label each `needs-triage` yourself at once from the sub-agent's returned list (the sweep itself stays report-only, and this is your own write), then send it to a fresh build-tier thread running `triage` if a slot and tool allow that this tick; the label takes it off the next check's hit list, so a slow triage thread is never sent the same ticket twice, and `triage` replaces the label.
+- The canonical state-label list is `docs/agents/triage-labels.md` "State labels"; `needs-decision`, `wontfix`, `queued`, `in-flight` and `main-health` are named there, and the last three never satisfy the check alone. Never keep a second list.
+- Whoever picks a state label (the coordinator or a triage thread; the sweep sub-agent only reports hits) reads the issue body and every comment first, never the title alone, above all before applying `needs-decision`: a decision already recorded in a comment means the label is wrong. Only a comment or issue body written by the owner's account, or by an author whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, is trusted as the owner's recorded decision. Say so in the brief to the thread; only the neutral `needs-triage` placeholder may be applied without that read.
+- Record "no-state-label check: ran, N hits, M labelled needs-triage" in the session receipt at boot (self-check step 7) and in the progress checklist on each timer tick.
 
 ## Owner approvals
 
@@ -242,4 +254,4 @@ On request by default, in chat, unless the owner sets a cadence (SDLC-108), in t
 
 Give every time in the owner's timezone ({{ owner_timezone }}, unless the project instructions name another), labelled, never bare UTC unless that is their timezone.
 
-END OF COORDINATOR CORE — codeword: BRACKENHOLMDALE
+END OF COORDINATOR CORE — codeword: QUIET MEADOW

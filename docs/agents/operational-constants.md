@@ -5,7 +5,7 @@ A PR that adds or changes such a value updates this file in the same PR (`.forge
 
 ## Why this file exists
 
-A limit scattered as a literal across the code is invisible to the operator who has to tune it and to the reviewer who has to check both sides of it (`self-review` part 4).
+A limit scattered as a literal across the code is invisible to the operator who has to tune it and to the reviewer who has to check both sides of it (`self-review` core item 3).
 One inventory makes every value findable, says which ones an operator may change, and records the invariants that tie values together so an override can't silently break them.
 
 ## Configurable
@@ -27,6 +27,8 @@ Values that are protocol or domain invariants rather than tuning knobs, with the
 | Constant | Where | Value | Why it is not configurable |
 |---|---|---|---|
 | `<NAME>` (example: `INVOICE_NUMBER_WIDTH`) | `<module>` | `<value>` (example: `10`) | One sentence (example: fixed by the external format partners parse). |
+| `BOUND_SECONDS` | `template/scripts/test_run_guard_tests.py` | `5` | The bound a stray network call in a guard test must fail within; a test-only tuning value, not shipped behaviour. |
+| `http.lowSpeedTime` (with `http.lowSpeedLimit=1000`) | `implement-with-merge` step 3's `git fetch origin main` | `10` | Abandons a stalled fetch after ten seconds so the merge step falls back to the local `origin/main` ref; mirrored in the command text, not read from configuration. |
 
 ## Known gaps
 

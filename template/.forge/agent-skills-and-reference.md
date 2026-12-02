@@ -53,7 +53,8 @@ A document's own Conventions section restates its governing skill and may add th
 | `docs/release-notes.md` | `release-notes` | "Section shape" |
 | A skill's files under `.agents/skills/`, `CLAUDE.md`, `AGENTS.md`, `.forge/*.md` | `writing-for-agents` | the whole skill; `SKILL-MECHANICS.md` for a skill's frontmatter |
 
-No skill governs the PR body: `.github/pull_request_template.md`'s own convention is its standard (owner decision, 2026-11-14); `scripts/check_review_gate.py` mechanically checks only its `Review:` field, and the review gate's judgement enforces the rest, outside this mechanism.
+No skill governs the PR body: `.github/pull_request_template.md`'s own convention is its standard (owner decision, 2026-11-14); `scripts/check_review_gate.py` mechanically checks that every field of the template is present and filled, and grades the `Review:` field against the gate.
+Whether a given `n/a` or a filled value is justified stays with the review gate's judgement, outside this mechanism.
 A project's own test files are a governed artefact too, mapped by glob rather than fixed path, since test paths and conventions vary by project and stack.
 A project adds a row, or maps its test-file glob(s) (for example `**/*.test.ts`, `tests/**/test_*.py`) to `tdd`'s `tests.md` as the form rules, for an artefact of its own, under its own project section in `CLAUDE.md`, never in this file (`.forge/forge-overrides.md`).
 

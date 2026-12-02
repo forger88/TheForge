@@ -96,4 +96,5 @@ Language runtimes and the package manager's own self-upgrade are toolchain, held
 
 A rebuild from a release tag must get exactly what was tested, and a floating tag can change between builds with no record.
 The guard is `scripts/check_pins.py`, which the `pinned-dependencies` pre-commit hook runs on every commit, because a commit that only deletes a lock file passes no file a trigger could match.
-It ships as a stub saying it is not running, and stage 0 fills in checks that fail on any unpinned manifest line, missing lock file, image reference without a digest, or action reference without a full commit SHA.
+It ships with one check, a download piped into an interpreter in a Dockerfile `RUN` or a workflow `run:` step, and stage 0 adds checks that fail on any unpinned manifest line, missing lock file, image reference without a digest, or action reference without a full commit SHA.
+A project's manifest check reads every manifest the project lists and every `overrides`-style pin map, nested entries included, because a range in a second manifest or an override map floats as much as one in the first.

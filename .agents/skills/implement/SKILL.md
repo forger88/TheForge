@@ -12,6 +12,7 @@ Implement the work described by the user in the spec or tickets.
 The "Every merge to main is backed by a ticket" rule (`.forge/tickets-and-branches.md`) means work that will result in a merge to `main` needs a filed issue first: usually the one already handed to you, occasionally several.
 If none exists for the work in hand, file it before writing code, not as an afterthought once the PR is open.
 If it has no `Request-trace:` line and no evident request, that's the coordinator's queueing step to fix, not yours: note it in the PR and carry on.
+A `Serves:` line counts as no `Request-trace:` line: note it in the PR and carry on.
 
 Use `/tdd` (`.agents/skills/tdd/SKILL.md`) where possible, at pre-agreed seams.
 In a long-running session covering multiple tickets, re-read `/tdd` (at least its "Guard-removal verification" section) at the start of **each** ticket rather than relying on it having been read earlier in the thread.
