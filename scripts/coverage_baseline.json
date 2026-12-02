@@ -3,6 +3,7 @@
   "modules": {
     "template/docs/tools/build_errors.py": 100,
     "template/docs/tools/render_diagrams.py": 100,
-    "template/docs/tools/document_build.py": 73
+    "template/docs/tools/document_build.py": 73,
+    "scripts/guard_rules.py": 99
   }
 }

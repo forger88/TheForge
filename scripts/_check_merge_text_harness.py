@@ -501,13 +501,23 @@ def _gh_config_env(
     return env
 
 
-# A body that clears check_review_gate.py (full-gate shape), so tests about
-# other scans stay green; the review-gate tests below override it.
+def _template_fields_paragraphs() -> str:
+    """One filled paragraph per field of this repository's PR template, bar `Review:`, so the
+    template-field check in check_review_gate.py clears on a body built from it."""
+    from check_review_gate import load_pr_template_fields
+
+    labels = [label for label, _ in load_pr_template_fields(ROOT / ".github" / "pull_request_template.md")]
+    return "".join(f"{label}: filled in.\n\n" for label in labels if label != "Review")
+
+
+# A body that clears check_review_gate.py (every template field plus a full-gate `Review:`), so
+# tests about other scans stay green; the review-gate tests below override it.
 CLEAN_BODY = (
     "A clean PR body.\n\n"
-    "Review: Standards: sub-agent, build-tier, clean-context - clean. "
+    + _template_fields_paragraphs()
+    + "Review: Standards: sub-agent, build-tier, clean-context - clean. "
     "Spec: sub-agent, build-tier, clean-context - clean. "
-    "Self-review: builder's own, build-tier - nothing further.\n"
+    "Self-review: builder's own, build-tier - 1 guards: n/a, no guard changed; 2 dependents: n/a, none touched; 3 old behaviour: n/a, unchanged; 4 class: n/a, not a fix; 5 reuse: n/a, nothing new; triggers met: none; not triggered: the rest.\n"
 )
 
 

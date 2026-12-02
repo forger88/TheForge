@@ -10,6 +10,7 @@ Every merge is also traceable to an owner request (SDLC-014): an evidence-based 
 That end is a ticket the owner raised and marked ready, an owner direction to start or un-park work, or a standing owner policy such as fixing Must and Should review findings (SDLC-037).
 A ticket alone is not a request.
 A ticket records the request it serves on a `Request-trace:` line only when both hold: the request isn't already evident from the ticket's structure (a parent or blocking link, a label the owner set directly, a review pass's stated provenance), and a real request exists to record (a parent ticket, a link to the owner's direction, or the standing policy's statement ID).
+The field's only name is `Request-trace:` (a `## Request-trace` heading is the same field); `Serves:` is a retired name for it, and a ticket that still records its request under `Serves` is rewritten to `Request-trace:` before it is queued or handed out.
 Never write a placeholder or best guess: when the request is not evident and no real one exists to record, the ticket has no owner request yet, and under SDLC-014 it doesn't queue or start until one does.
 A ticket filed before this rule predates the field; some had an approved request never written down, so they are checked once, as a backfill audit, not treated as licence for a new ticket to go without one.
 Design docs, ADRs and other docs need no citation of their own; their merge commit, PR and ticket carry the chain.

@@ -183,8 +183,8 @@ for id in $hook_ids; do
   # pre-commit reads SKIP itself; this script has already applied it by step name.
   run_step "$id" env -u SKIP pre-commit run "$id" --all-files
 done
-run_step tests-scripts python3 -m unittest discover -s scripts -p 'test_*.py'
-run_step tests-template-scripts python3 -m unittest discover -s template/scripts -p 'test_*.py'
+run_step tests-scripts python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py'
+run_step tests-template-scripts python3 scripts/run_guard_tests.py -s template/scripts -p 'test_*.py'
 run_step review-gate scripts/check_review_gate_local.sh
 
 # A partial run (SKIP set) speaks only for the steps it ran: no evidence comment, no aggregate

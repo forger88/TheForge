@@ -14,5 +14,5 @@ The entry says what was considered, why it was not done, and the issue number; s
 
 ## Shape of an entry
 
-Each entry is a short dated section, newest first: a heading naming the decision, two to five lines on what was considered and why it was declined, and the issue number.
+Each entry is a short dated section, with the newest at the bottom: a heading naming the decision, two to five lines on what was considered and why it was declined, and the issue number.
 As a record, the log narrates what was decided and why, unlike the project's other docs.

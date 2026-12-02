@@ -17,7 +17,7 @@ The root README already gives a human reader the one-paragraph version of this, 
 - Actually running the retrofit against any specific real project. That is each such project's own conversion ticket, filed and blocked on this design; this ticket delivers the skill those tickets run.
 - A repository with zero prior forge-equivalent process at all is a legitimate class of target this procedure must cover, even though validating it end to end against a real such repository is separate, later work.
 - Turning a retrofitted project's fresh `docs/security/threat-model.md` skeleton into a real document. That's the project's own stage-0 `security-docs` bootstrap work, same as any newly generated project, named explicitly here so it isn't silently absorbed into a build ticket or silently dropped.
-- Release-tag pinning. TheForge has no tags yet; the owner decided that a first retrofit pins `.copier-answers.yml`'s `_commit` to a commit SHA, re-pinned to a tag later via an ordinary `forge-sync`.
+- Release-tag pinning. A first retrofit pins `.copier-answers.yml`'s `_commit` to the latest release tag, so the pin is a reviewed release; a later `forge-sync` moves it to the next tag.
 - `forge-sync`'s own hardening (duplicate-check script, drift check, SDLC-wording hold) — that's `docs/design/forge-sync-hardening.md` (ADR-0006), already built. This design reuses it unchanged at Phase 6's verification step.
 
 ## Invariants every slice keeps
@@ -167,4 +167,4 @@ No new elevation-of-privilege or information-disclosure surface beyond what `cop
 
 - Confirm the target's exact current tracker titles against its live issues at the time a real retrofit actually runs, not against any document snapshot — a project's own tracker titles can drift between when this design was written and when the retrofit happens.
 - Confirm no open PR on the target touches a template-shipped path before that project's own retrofit PR sequence opens (a point-in-time check, re-run at retrofit time, not at design time).
-- A first retrofit pins `.copier-answers.yml`'s `_commit` to a commit SHA, not a tag, per the owner's decision recorded on the needs-decision ticket this design filed. Confirm at build time that `_commit`'s value is in fact a resolvable commit SHA on this repository's `main`, not a floating branch name.
+- A first retrofit pins `.copier-answers.yml`'s `_commit` to the latest release tag, not a bare commit on `main`. Confirm at build time that `_commit`'s value is in fact a release tag of this repository, not a floating branch name.

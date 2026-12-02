@@ -68,15 +68,23 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 ### `.pre-commit-config.yaml` — `template-scripts-tests` hook
 
-**Changed:** added `template-scripts-tests`, running `python3 -m unittest discover -s template/scripts -p 'test_*.py'`. It never comes from a template render (no generated project has a `template/` to test) and is not in `template/.pre-commit-config.yaml.jinja`. Found unlogged during the 2026-11-07 sync to `2861902`, which also widened `guard-script-tests`'s own comment and trigger upstream: upstream's new `guard-script-tests` comment ("Most are tested once in TheForge itself; only the two rendered-state tests ... run here") is written for a consumer that has no `template/scripts/` to run those other tests against; this project does, via this hook, so it keeps its own comment on `guard-script-tests` explaining the split instead of taking upstream's.
+**Changed:** added `template-scripts-tests`, running `python3 scripts/run_guard_tests.py -s template/scripts -p 'test_*.py'` (the hermetic runner; it ran plain `unittest discover` before). It never comes from a template render (no generated project has a `template/` to test) and is not in `template/.pre-commit-config.yaml.jinja`. Found unlogged during the 2026-11-07 sync to `2861902`, which also widened `guard-script-tests`'s own comment and trigger upstream: upstream's new `guard-script-tests` comment ("Most are tested once in TheForge itself; only the two rendered-state tests ... run here") is written for a consumer that has no `template/scripts/` to run those other tests against; this project does, via this hook, so it keeps its own comment on `guard-script-tests` explaining the split instead of taking upstream's.
 
 **Why:** most of `template/scripts/test_*.py` stopped shipping to consumers (a later sync landed `copier.yml`'s `_exclude` list for this); this repository is the one place left that still has to run them, directly against the `template/scripts/` source they're written against, the same shape `template-doc-tools-tests` already uses for `docs/tools/tests/`.
 
 **Upstream candidate:** no, project-specific, same reason as "TheForge meta-guard hooks" above: no other repository runs both a forge-source and a rendered copy of its own template side by side.
 
+### `.pre-commit-config.yaml` — `workflow-yaml-template` hook
+
+**Changed:** the forge-source `workflow-yaml` meta-guard hook, which checks `template/.github/workflows/`, is renamed `workflow-yaml-template` and re-scoped to `^template/` paths only, because the rendered consumer config now ships a `workflow-yaml` hook of the same id for the root workflows.
+
+**Why:** the hook-id collision convention below: the two hooks check different files, and both must stay active.
+
+**Upstream candidate:** no, project-specific, same reason as "TheForge meta-guard hooks" above.
+
 ### `.pre-commit-config.yaml` — forge-source/rendered-consumer hook-id collision convention
 
-**Changed:** stated the convention the entries above each applied by hand, as its own documented rule: whenever a new forge-source meta-guard hook's id would collide with a rendered consumer hook of the same name (the id already present from rendering `template/.pre-commit-config.yaml.jinja` at root), rename the forge-source side `<id>-template` and keep both active. `scripts/test_precommit_hook_coverage.py`'s `NoHookIdCollidesAcrossForgeSourceAndRenderedConsumer` is the mechanical half of this entry: it fails on any `- id:` defined more than once in `.pre-commit-config.yaml`, which is what an un-renamed collision always produces in this one file (the rendered copy always carries every template id unchanged, so a forge-source hook sharing one without the suffix is a literal duplicate, not a second file to diff against).
+**Changed:** stated the convention the entries above each applied by hand, as its own documented rule: whenever a new forge-source meta-guard hook's id would collide with a rendered consumer hook of the same name (the id already present from rendering `template/.pre-commit-config.yaml.jinja` at root), rename the forge-source side `<id>-template` and keep both active. `scripts/test_precommit_hook_coverage.py`'s `NoHookIdCollidesAcrossForgeSourceAndRenderedConsumer` is the mechanical half of this entry: it fails on any `- id:` defined more than once in `.pre-commit-config.yaml`, which is what an un-renamed collision always produces in this one file (the rendered copy always carries every template id unchanged, so a forge-source hook sharing one without the suffix is a literal duplicate, not a second file to diff against). Its fifth application is `workflow-yaml-template` (entry above).
 
 **Why:** four collisions happened by hand before this was written down anywhere (`one-sentence-per-line`, `skills-lock`, `forge-entrypoint-template` pre-existing, `coordinator-core-template`); the fourth shipped unrenamed for a time because nothing caught it before merge.
 
@@ -116,7 +124,7 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 ### `.agents/skills/build-thread-brief/SKILL.md`
 
-**Changed:** added a "Forge-porting tickets" bullet: a ticket whose content ports material from a consuming project runs `CLAUDE.md`'s "Back-porting from a consuming project (upstream first)" steps 1-3 and "TheForge stays project-neutral"'s three checks, recording the result on the PR's `Neutrality:` field.
+**Changed:** added a "Forge-porting tickets" bullet: a ticket whose content ports material from a consuming project runs `CLAUDE.md`'s "Back-porting from a consuming project (upstream first)" steps 1-3 and "TheForge stays project-neutral"'s three checks, recording the result on the PR's `Neutrality:` field. The bullet's worked-example citation names two of this repository's own issue numbers, which `template/` does not carry.
 
 **Why:** the ticket "Decide how a ticket that ports content into TheForge names its decontamination pass" (serving an open owner question an earlier forge-porting ticket carried, since answering it there would have blocked that ticket's own build): nothing made a build thread's brief name the back-porting procedure for a future forge-porting ticket, so a thread picking one up through the ordinary queue would run the standard mechanical scan against the committed denylist only, missing the source project's own terms. The owner chose the standard-brief-line option over a dedicated skill.
 
@@ -124,7 +132,7 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 ### `.forge/main-health-patterns.md`
 
-**Changed:** added a paragraph to "Patterns worth recording" naming this repository's own fourth recurrence of the same post-merge-review finding shape, with its merged-PR history.
+**Changed:** added a paragraph to "Patterns worth recording" naming this repository's own fourth recurrence of the same post-merge-review finding shape, with its merged-PR history. The paragraph cites this repository's own merged-PR history, which `template/` does not carry.
 
 **Why:** `.forge/main-health-patterns.md`'s own header says this file states what the Main Health thread watches "for this project"; the fix ticket that introduced this paragraph named this exact path for recording the recurrence, and most of the paragraph cites this repository's own merged-PR history throughout, so it reads as this project's own experience, not generic guidance any consuming project could use unchanged. Its closing sentence is the exception — found on a second look at this log, prompted by the owner asking what else might have been wrongly kept local-only after the `forge-sync` skill's own candidate (above): the lesson that a category-shaped PR search by file path misses hits outside the paths it happened to list, and that a periodic full-range re-sweep is the fix, carries no real issue number and reads as a general Main Health lesson, the same shape as the three already-generic patterns listed just above it in this file.
 
@@ -132,10 +140,48 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 ### `.agents/skills/post-merge-review/SKILL.md`, `.agents/skills/queue-sweep/SKILL.md`, `.forge/model-tiers.md` — real-issue-number citations
 
-**Changed:** three sentences each carry a parenthetical citation of one of this repository's own issue numbers (post-merge-review's "Pending reviews" paragraph, queue-sweep's finding (e), and model-tiers.md's self-report paragraph), where the `template/` mirror carries the same sentence generically, with no number. Each citation lands at root only, in the same PR that also updated the `template/` mirror generically — the PR that touched post-merge-review's paragraph says so in its own body ("The root file's version also cites the issue; the `template/` mirror omits that citation to stay neutral."). Found unlogged during the 2026-11-15 self-sync to v0.2.0: `copier update` raised the first two (post-merge-review, queue-sweep) as merge conflicts against the newly-released, still-generic `template/` wording, resolved by keeping the project's cited version unchanged (no net diff against the pre-sync file, since the resolution matches what was already there); the third (model-tiers.md) was never part of a conflict at all — upstream hadn't touched that sentence in this sync's range — and only surfaced because "Check the result"'s full render-diff compares root against a clean render regardless of what `copier update` itself touched. This entry retroactively logs all three the same way, so a later sync's conflict resolution keeps the citations instead of taking upstream's uncited version.
+**Changed:** four sentences carry a parenthetical citation of one of this repository's own issue numbers (post-merge-review's "Pending reviews" paragraph and its step 4 tier gate, queue-sweep's finding (e), and model-tiers.md's self-report paragraph), where the `template/` mirror carries the same sentence generically, with no number. Each citation lands at root only, in the same PR that also updated the `template/` mirror generically — the PR that touched post-merge-review's paragraph says so in its own body ("The root file's version also cites the issue; the `template/` mirror omits that citation to stay neutral."). Found unlogged during the 2026-11-15 self-sync to v0.2.0: `copier update` raised the first two (post-merge-review, queue-sweep) as merge conflicts against the newly-released, still-generic `template/` wording, resolved by keeping the project's cited version unchanged (no net diff against the pre-sync file, since the resolution matches what was already there); the third (model-tiers.md) was never part of a conflict at all — upstream hadn't touched that sentence in this sync's range — and only surfaced because "Check the result"'s full render-diff compares root against a clean render regardless of what `copier update` itself touched. This entry retroactively logs all three the same way, so a later sync's conflict resolution keeps the citations instead of taking upstream's uncited version. The 2026-11-29 self-sync to `65f62b5` took upstream's new `queue-sweep` wording (the retired `Serves` check) and kept the cited sentence.
 
-**Why:** these three decision/behaviour citations are, like the rest of this repository's self-governing docs (see ".pre-commit-config.yaml" above and the render-path exclusions it documents), citing this project's own real tracker history; `template/`'s copy stays neutral per "TheForge stays project-neutral" (`CLAUDE.md`), so the two can never converge on their own.
+**Why:** these decision/behaviour citations are, like the rest of this repository's self-governing docs (see ".pre-commit-config.yaml" above and the render-path exclusions it documents), citing this project's own real tracker history; `template/`'s copy stays neutral per "TheForge stays project-neutral" (`CLAUDE.md`), so the two can never converge on their own.
 
 **Upstream candidate:** no, project-specific. Each citation names a real issue number from this repository's own tracker; `template/`'s mirror has no equivalent repository to cite.
 
-**Upstream candidate:** no, project-specific. The paragraph is written entirely in terms of this repository's own issue and PR history; a generated project has none of that history and would gain nothing from carrying this text forward on its next sync.
+### `.pre-commit-config.yaml` — guard-test hooks run through the hermetic runner
+
+**Changed:** the root-only `template-scripts-tests` and `template-doc-tools-tests` hooks, and the `guard-script-tests` hook's trigger, run `scripts/run_guard_tests.py`; that trigger is wider than the rendered one (it also fires on `copier.yml`, the template copies of the runner and the pre-merge script, and several `template/` skill and Jinja paths), and its comment cites the two root parity tests that exist only here.
+
+**Why:** a guard test whose git call reaches a real remote hangs a hook on a credential prompt, so every `unittest discover` entry here goes through the runner, as the rendered `guard-script-tests` hook already does. The two hooks above never come from a template render, and the trigger names `template/` paths a consumer lacks.
+
+**Upstream candidate:** no, project-specific.
+
+### `.claude/settings.json`, `.claude/hooks/worktree_setup_gate.py`, `scripts/worktree_setup.py`, `docs/agents/build-thread-setup.md`, `.agents/skills/implement-with-merge/SKILL.md` — the worktree-setup hash gate
+
+**Changed:** each root copy was edited by hand to match the edited `template/` file in the same change: `.claude/settings.json` drops the `Bash(python3 scripts/worktree_setup.py:*)` allow entry and gains the `PreToolUse` gate hook; `.claude/hooks/worktree_setup_gate.py` is new; `scripts/worktree_setup.py` loads its import from source only (`-I`, `sys.path.append`, `sys.pycache_prefix`); the two docs show the `python3 -I scripts/worktree_setup.py` form. The gate also reads `refs/remotes/origin/main` with `--no-replace-objects`, and `scripts/worktree_setup.py` refuses a branch named under `origin/` and starts the worktree from that fully qualified ref. The gate hook's docstring no longer cites a threat-model row id.
+
+**Why:** the owner's decision on the worktree-setup allow-list ticket was to make the entry hash-checked rather than relative to the working directory, and the root copies must carry the fix now rather than at the next self-sync.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/check_review_gate_premerge.sh`
+
+**Changed:** the root copy was edited by hand to match `template/scripts/check_review_gate_premerge.sh`: it now also runs `main`'s forge-overrides-log check against the PR head and reports both checks in one run, and reads every ref on `main` as `refs/remotes/origin/main` with replace objects off.
+
+**Why:** `scripts/test_root_review_gate_matches_template.py` requires the root gate scripts to match `template/scripts/` byte for byte, so the template edit and its mirror land together rather than at the next self-sync.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.forge/coordinator-core.md`, `.forge/orchestration.md`, `docs/agents/triage-labels.md`, `.agents/skills/queue-sweep/SKILL.md` — the no-state-label check on the coordinator's timer tick
+
+**Changed:** the four root copies were edited by hand to match their `template/` sources: the coordinator core runs the no-state-label check on every timer tick and acts on hits by triage, `triage-labels.md` carries the one canonical state-label list and the rule to read a ticket's body and every comment before choosing a label, and `queue-sweep` check 4 points to that list and says the same.
+
+**Why:** the rule applies to this repository's own coordinator now rather than at the next self-sync; the core's codewords are rolled and its lock refreshed in the same change.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.forge/review-gate.md`, `.agents/skills/implement-with-merge/SKILL.md`, `.agents/skills/code-review/SKILL.md` — the performer form on a `Review:` line
+
+**Changed:** nothing in any of the three files; root `CLAUDE.md`'s "Review gate for this repository's own PRs" says that here the performer is `sub-agent <id> of this thread` (or the thread's name), never a harness session link, where all three files name `sub-agent <id> of <session link>`.
+
+**Why:** `scripts/check-merge-text.sh` refuses a harness session link in a PR's title, body or merge message, so a builder following the imported form word for word is refused at merge.
+
+**Upstream candidate:** no, project-specific: the refusal is a root-only guard.

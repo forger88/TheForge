@@ -39,6 +39,8 @@ Break the work into **tracer bullet** tickets.
 
 </vertical-slice-rules>
 
+Fill each ticket's `Requirements:` line by the check in `.forge/requirements-driven-changes.md`, section 1a; a slice of a stage 5 design doc copies the IDs from its slice section, and the line still records a gap if the slice adds behaviour none of those IDs describe.
+
 Give each ticket its **blocking edges**: the other tickets that must complete before it can start. A ticket with no blockers can start immediately.
 
 Write each ticket's acceptance criteria and "done"/"checks before merge" language as "run the tests near the change; coverage of the touched modules must not drop" — never as a CI/Actions dispatch, a full-suite run, or a review beyond the standing self-review gate (see `.forge/ci-and-checks.md`, "A ticket's own checks": a Default, overridable only by an explicit line on that specific ticket when the work genuinely needs it, e.g. a migration that can only be validated against a real harness).
@@ -122,6 +124,8 @@ That rule protects the parent from being resolved or rewritten out from under it
 
 **Request-trace:** the request this ticket serves, only when it isn't already evident from this ticket's own "Blocked by" or parent and a real request actually exists to record (`.forge/tickets-and-branches.md`): the parent ticket, a link to the owner's direction, or the standing policy's statement ID. Omit this line entirely otherwise — never fill it with a guess.
 
+**Requirements:** one of the three forms in `.forge/requirements-driven-changes.md`, section 1a.
+
 **Status:** ready-for-build (or ready-for-structure — see the routing criteria above)
 
 - [ ] Acceptance criterion 1
@@ -143,6 +147,10 @@ Only when the request isn't already evident from this ticket's "## Parent"/"Bloc
 ## What to build
 
 The end-to-end behaviour this ticket makes work, from the user's perspective, not layer-by-layer implementation.
+
+## Requirements
+
+One of the three forms in `.forge/requirements-driven-changes.md`, section 1a.
 
 ## Acceptance criteria
 

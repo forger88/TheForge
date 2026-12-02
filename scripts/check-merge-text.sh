@@ -593,6 +593,16 @@ if ! (cd "$dir" && "$here/check-commit-identities.sh" identities commits squash-
   exit 1
 fi
 
+# The harness session link is private; CLAUDE.md says to strip it before merging.
+# squash-scanned is the text that lands on the base branch; commits are exempt
+# (their messages are not part of a squash message unless --message-file says so).
+for piece in title body squash-scanned; do
+  if grep -qiE 'claude\.ai/code/session_[A-Za-z0-9_-]+' "$dir/$piece"; then
+    echo "check-merge-text: PR $pr's $piece carries a harness session link; strip it before merging." >&2
+    exit 1
+  fi
+done
+
 # PR-time review guards. Every fetch aborts the scan on trouble (set -e;
 # refuse_if_fetch_truncated), so no guard is skipped for lack of data.
 # Hazard: $here's copies of the guard scripts are what run, so run this from

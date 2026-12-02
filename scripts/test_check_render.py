@@ -84,7 +84,7 @@ class CheckRenderScript(unittest.TestCase):
         # without it actually prefixing the subprocess call (the fresh-review
         # finding this guards against).
         self.assertIn(
-            'env -u GITHUB_TOKEN -u GH_TOKEN python3 -m unittest discover',
+            'env -u GITHUB_TOKEN -u GH_TOKEN python3 run_guard_tests.py',
             self.text,
             "check-render.sh must run the render's guard-script tests with "
             "GITHUB_TOKEN/GH_TOKEN unset, so an ambient token in this "

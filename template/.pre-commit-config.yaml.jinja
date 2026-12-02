@@ -22,7 +22,7 @@ repos:
 
       # Stage 0 replaces this placeholder with the project's real linters and
       # formatters (one hook per tool, each with a `files:` pattern at least as
-      # wide as what the tool's own config enforces; self-review part 6).
+      # wide as what the tool's own config enforces; self-review's gate-scope module).
       # A hardcoded no-op, never `{% raw %}{{ lint_command }}{% endraw %}`:
       # this hook runs as part of `pre-commit run --all-files` itself, so wiring a
       # project's own lint command into its args recurses with no base case
@@ -37,7 +37,7 @@ repos:
         always_run: true
 
       # Pinned-dependency guard (.forge/code-shape-rules.md, "Pinned dependencies");
-      # a stub until stage 0 fills it in. It runs on every commit, because a
+      # it ships one check and stage 0 adds the rest. It runs on every commit, because a
       # commit that only deletes a lock file passes no file a trigger could match.
       - id: pinned-dependencies
         name: every dependency pinned
@@ -53,7 +53,7 @@ repos:
       # project later adds isn't silently missed.
       - id: guard-script-tests
         name: guard script tests
-        entry: python3 -m unittest discover -s scripts -p 'test_*.py'
+        entry: python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py'
         language: system
         pass_filenames: false
         files: ^scripts/.*\.(py|sh|json|md)$|^\.pre-commit-config\.yaml$|^\.copier-answers\.yml$|^\.forge/code-shape-rules\.md$|^\.forge/ci-and-checks\.md$|^\.forge/feature-pipeline\.md$
@@ -102,7 +102,7 @@ repos:
         pass_filenames: false
         always_run: true
 
-      # pass_filenames: false and a full-tree-scanning script (self-review part 6)
+      # pass_filenames: false and a full-tree-scanning script (self-review's gate-scope module)
       # so that editing this checker's own patterns re-checks every tracked
       # file, not just the checker's own source.
       - id: no-snapshot-assertions
@@ -149,6 +149,29 @@ repos:
         language: system
         pass_filenames: false
         files: ^(CLAUDE\.md|AGENTS\.md|\.forge/.*\.md|scripts/check_forge_entrypoint\.py)$
+        always_run: true
+
+      # Not stdlib (PyYAML), so language: python; GitHub silently skips a
+      # workflow file that does not parse, see check_workflow_yaml.py.
+      - id: workflow-yaml
+        name: workflow files parse as YAML
+        entry: python3 scripts/check_workflow_yaml.py
+        language: python
+        additional_dependencies: [pyyaml==6.0.2]
+        files: ^\.github/workflows/[^/]+\.ya?ml$
+
+      # Edits to forge-owned files against forge-manifest.json (upstream's
+      # render at `_commit`) and docs/forge-overrides.md; see
+      # check_forge_overrides_log.py. Offline. `files:` stays as a
+      # documentation hint, but always_run is what fires it, for the same
+      # deletion gap as `skills-lock`: pre-commit's staged-file list omits a
+      # deleted forge-owned file.
+      - id: forge-overrides-log
+        name: edits to forge-owned files are logged in docs/forge-overrides.md
+        entry: python3 scripts/check_forge_overrides_log.py check
+        language: system
+        pass_filenames: false
+        files: ^(forge-manifest\.json|docs/forge-overrides\.md|\.copier-answers\.yml)$
         always_run: true
 
       # Vendored-skill drift against skills-lock.json's recorded content

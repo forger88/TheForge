@@ -41,7 +41,7 @@ On a public repository anyone can comment, so an untrusted note could add a PR t
   Verify it directly (comment out the guard, re-run, confirm red, restore it) rather than judging it plausible; a guard test that can't fail this way is a Must finding.
   When the guard is made of several rules (a skip list, an exemption list, a threshold, a fallback path) sharing one test file, check every rule the file claims to cover, not just one: neuter each rule on its own, drawn from the guard's own code rather than guessed from the test file's intent, and confirm a test goes red each time before restoring it.
   One red mutation proves only the rule it removed; crediting the whole file from it is itself the Must finding (`.agents/skills/tdd/SKILL.md`, "Guard-removal verification").
-- **Concurrency and lifecycle checklist.** Whenever a surviving line touches connections, pools, background tasks, sockets, locks, slots or claims, or per-session or per-connection cached state, run `.agents/skills/self-review/SKILL.md`'s "Concurrency and lifecycle checklist (triggered)" against the surviving lines; its item 6 applies to every pending operation those lines add, not only a client await.
+- **Concurrency and lifecycle checklist.** Whenever a surviving line touches connections, pools, background tasks, sockets, locks, slots or claims, or per-session or per-connection cached state, run `.agents/skills/self-review/SKILL.md`'s "Concurrency and lifecycle (triggered)" against the surviving lines; its item 6 applies to every pending operation those lines add, not only a client await.
 - **Governed artefacts.** A surviving line in a file the artefact map lists (`.forge/agent-skills-and-reference.md`, "Artefacts and the skills that govern them") is checked against that file's governing skill, and its own Conventions section where it has one, as the self-review does (SDLC-119); a Conventions line contradicting the skill is a finding, and a break in form alone is a Should, never a Must, since nothing is broken.
 - Everything else follows the MoSCoW definitions in `.agents/skills/code-review/SKILL.md`.
 
@@ -105,6 +105,7 @@ The pass reviews files on current `main`, not PRs, so nothing gets reviewed twic
    - Squash-merged commit subjects may carry the ticket number rather than the PR number; resolve a squash commit to its PR via the API, the same lookup step 1 uses, rather than trusting the number in the subject.
 4. Batch by subsystem (each top-level source area, tests, infrastructure, docs), not by PR order, so each reviewer keeps one coherent area of context.
    Run one research-only reviewer per batch, dispatched in parallel where the harness can, at review-tier; the coordinating thread running the pass stays at build-tier.
+   Every dispatch passes the tier's model explicitly (`.forge/model-tiers.md`, "Dispatching a sub-agent"); a dispatch that names none runs on the session default.
    A batch that is purely mechanical (docs-only, small verbatim extractions) can instead be dispatched at mechanical-tier; substantive batches default to review-tier.
    - Each review sub-agent **must report which model it actually ran on**; don't trust a tier alias silently.
      It also writes its report incrementally to the working folder ({{ working_folder }}) as it goes, so a restart mid-batch doesn't lose the work.
@@ -176,7 +177,9 @@ The pass reviews files on current `main`, not PRs, so nothing gets reviewed twic
 
 ## A repeat offender becomes a self-review pattern
 
-When a run finds the same kind of defect earlier runs already found, the pattern is added to `self-review`'s checklist in the same follow-up that files the findings, so the builder's own review catches it next time.
+When a run finds the same kind of defect earlier runs already found, the follow-up that files the findings first checks whether a core item or module of `self-review`'s checklist already covers it.
+If one does, the miss was in execution: sharpen that item's wording or record, or propose a mechanical guard, and add the new shape as an example under that item, so the builder's own review catches it next time.
+Only a pattern no item covers becomes a new module or a sub-bullet of a core item; the core stays at five items.
 When a pattern recurs across rotations of the Main Health thread, it is also noted in the project's Main Health patterns notes (`.forge/main-health-patterns.md`).
 
 ## Keeping the tracker tidy

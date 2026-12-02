@@ -2,8 +2,8 @@
 """Check that TheForge's own shipped template/ files keep their dependency pins
 (.forge/code-shape-rules.md, "Pinned dependencies").
 
-template/scripts/check_pins.py is a stub until a consuming project's stage 0
-fills it in, and the render check (scripts/check-render.sh) only runs a
+template/scripts/check_pins.py ships one check until a consuming project's stage 0
+adds the rest, and the render check (scripts/check-render.sh) only runs a
 render's own pre-commit hooks -- so neither one checks that the devcontainer
 image or workflow actions this repository ships to every consumer stay
 pinned. This script is the one guard that does, scanning the template's own

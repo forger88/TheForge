@@ -4,10 +4,12 @@ python3 scripts/test_check_sdlc_wording_changes.py
 
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -16,6 +18,7 @@ from _git_subprocess import clean_git_env  # noqa: E402
 
 OLD_STATEMENT = "- **SDLC-001**: Old wording.\n"
 NEW_STATEMENT = "- **SDLC-001**: New wording.\n"
+THIRD_STATEMENT = "- **SDLC-001**: Wording nobody approved.\n"
 CONFLICT_MARKED = "<<<<<<< HEAD\n- **SDLC-001**: Ours.\n=======\n- **SDLC-001**: Theirs.\n>>>>>>> branch\n"
 
 
@@ -147,8 +150,48 @@ class Accounting(unittest.TestCase):
         acc = guard.account(OLD_STATEMENT, NEW_STATEMENT, NEW_STATEMENT, NEW_STATEMENT)
         self.assertEqual(acc.to_hold, [])
         self.assertEqual(acc.current, ["SDLC-001"])
+        self.assertEqual(acc.current_rewritten, [])
         self.assertEqual(acc.unheld, [])
         self.assertEqual(acc.local_only, [])
+
+    def test_current_statement_the_sync_rewrote_is_current_rewritten(self) -> None:
+        acc = guard.account(OLD_STATEMENT, NEW_STATEMENT, NEW_STATEMENT, THIRD_STATEMENT)
+        self.assertEqual(acc.current, ["SDLC-001"])
+        self.assertEqual(acc.current_rewritten, ["SDLC-001"])
+        self.assertEqual(acc.unheld, [])
+        self.assertEqual(acc.local_only, [])
+
+    def test_current_statement_the_sync_deleted_is_current_rewritten(self) -> None:
+        acc = guard.account(OLD_STATEMENT, NEW_STATEMENT, NEW_STATEMENT, "")
+        self.assertEqual(acc.current_rewritten, ["SDLC-001"])
+
+    def test_upstream_removed_statement_the_sync_re_added_is_current_rewritten(self) -> None:
+        # Upstream dropped SDLC-001; the project's pre-sync doc already lacks it (so it is current); the sync re-adds it.
+        acc = guard.account(OLD_STATEMENT, "", "", OLD_STATEMENT)
+        self.assertEqual(acc.current, ["SDLC-001"])
+        self.assertEqual(acc.current_rewritten, ["SDLC-001"])
+
+    def test_every_statement_the_sync_changed_is_reported_once(self) -> None:
+        other_old = "- **SDLC-002**: Pre-sync local wording.\n"
+        other_new = "- **SDLC-002**: Synced local wording.\n"
+        scenarios = [
+            (OLD_STATEMENT, NEW_STATEMENT, NEW_STATEMENT, NEW_STATEMENT),  # current, untouched
+            (OLD_STATEMENT, NEW_STATEMENT, NEW_STATEMENT, THIRD_STATEMENT),  # current, rewritten
+            (OLD_STATEMENT, NEW_STATEMENT, OLD_STATEMENT, OLD_STATEMENT),  # held, reverted
+            (OLD_STATEMENT, NEW_STATEMENT, OLD_STATEMENT, NEW_STATEMENT),  # held, unreverted
+            (OLD_STATEMENT, OLD_STATEMENT, other_old, other_new),  # local only
+            (OLD_STATEMENT, "", "", OLD_STATEMENT),  # upstream removal, re-added
+            (OLD_STATEMENT, "", OLD_STATEMENT, OLD_STATEMENT),  # upstream removal, held
+            ("", NEW_STATEMENT, "", NEW_STATEMENT),  # upstream add, adopted by the sync
+        ]
+        for upstream_old, upstream_new, pre_sync, synced in scenarios:
+            with self.subTest(pre_sync=pre_sync, synced=synced):
+                acc = guard.account(upstream_old, upstream_new, pre_sync, synced)
+                reported = [*acc.unheld, *acc.current_rewritten, *acc.local_only]
+                before, after = guard.statements(pre_sync), guard.statements(synced)
+                changed_by_sync = {sid for sid in set(before) | set(after) if before.get(sid, "") != after.get(sid, "")}
+                self.assertEqual(len(reported), len(set(reported)), "an id is reported twice")
+                self.assertEqual(set(reported), changed_by_sync)
 
     def test_upstream_change_correctly_reverted_is_held_and_not_unheld(self) -> None:
         acc = guard.account(OLD_STATEMENT, NEW_STATEMENT, OLD_STATEMENT, OLD_STATEMENT)
@@ -253,6 +296,35 @@ class AccountModeCli(unittest.TestCase):
             ),
             1,
         )
+
+    def _run_account_mode(self, pre_sync: str, synced: str) -> tuple[int, str]:
+        self.pre_sync_path.write_text(pre_sync)
+        self.synced_path.write_text(synced)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = guard.main(
+                [
+                    "--template", str(self.template), "--old", self.old, "--new", self.new,
+                    str(self.pre_sync_path), str(self.synced_path),
+                ]
+            )
+        return code, out.getvalue()
+
+    def test_current_statement_rewritten_exits_one_and_names_it(self) -> None:
+        code, out = self._run_account_mode(NEW_STATEMENT, THIRD_STATEMENT)
+        self.assertEqual(code, 1)
+        self.assertIn("SDLC-001: already matched upstream's new wording", out)
+
+    def test_untouched_current_statement_exits_zero(self) -> None:
+        code, _ = self._run_account_mode(NEW_STATEMENT, NEW_STATEMENT)
+        self.assertEqual(code, 0)
+
+    def test_local_only_change_exits_one(self) -> None:
+        other_old = "- **SDLC-002**: Pre-sync local wording.\n"
+        other_new = "- **SDLC-002**: Synced local wording.\n"
+        code, out = self._run_account_mode(OLD_STATEMENT + other_old, OLD_STATEMENT + other_new)
+        self.assertEqual(code, 1)
+        self.assertIn("SDLC-002: changed between pre-sync and synced", out)
 
     def test_unresolvable_revision_exits_two(self) -> None:
         self.pre_sync_path.write_text(OLD_STATEMENT)

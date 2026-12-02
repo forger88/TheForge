@@ -80,7 +80,7 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
    Done when the person has agreed the range.
 
 2. **List every PR in the range.**
-   Walk `git log --first-parent --format='%H %s' <base>..<head>`. A squash merge ends its subject with `(#N)`; a merge commit reads `Merge pull request #N`; a commit with neither gets its own ledger row keyed by SHA.
+   Walk `git log --first-parent --format=%H <base>..<head>` and resolve each commit to its PR with `scripts/detect_pr_for_commit.py {{ repo_owner }}/{{ repo_name }} <sha>`, never by parsing its subject (a custom squash title can carry another number, or none): the PR numbers are in the printed JSON's `pr_numbers`; exit 1 means a direct commit, which gets its own ledger row keyed by SHA; exit 3 is unresolved, so look the PR up by hand and never assume a direct commit; exit 2 is an error, so stop and fix it.
    Read each PR's title and body with `gh api "$R/pulls/<N>"` (REST works everywhere, including sessions where `gh pr` and its GraphQL calls are blocked).
    The body's template fields are the primary source: Before/After, `Ticket:`, `Requirements:`, `Door:` and blast radius. Where a field is missing (older PRs that predate the template), read the ticket and the diff's file list instead.
    Record whether each row is labelled or legacy, and for a labelled PR one row per `Release note:` entry ("Labelled PRs and legacy PRs").

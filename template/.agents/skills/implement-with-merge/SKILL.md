@@ -14,7 +14,11 @@ Re-invoke this skill and `/implement` (which itself re-reads `/tdd`) fully for *
 
 0. **Requirements first, and a ticket behind the merge.**
    Find the `FR-` and `NF-` requirements the work implements or affects in `docs/requirements/requirements-specification.md` (`.forge/requirements-driven-changes.md`).
-   If a requirement must be added or changed, open a spec-only PR and get the owner's explicit approval before merging it; don't merge the implementation PR until that change is on `main`.
+   Then ask the question from that file's section 1a, "does an existing requirement describe this behaviour?", and re-run its check against the current specification.
+   Compare the result with the ticket's `Requirements:` line (a ticket with no line gets one now) and carry it onto the PR's `Requirements:` line.
+   A `none (internal: ...)` claim is checked against the behaviour the diff actually adds, not the ticket's words.
+   A gap with no trace stops here and takes the spec-only PR path before any implementation merges.
+   If a requirement must be added or changed (section 2), open a spec-only PR and get the owner's explicit approval before merging it; don't merge the implementation PR until that change is on `main`.
    Separately, confirm the work is backed by a filed issue (`.forge/tickets-and-branches.md`, "Every merge to main is backed by a ticket"): usually the one ticket already handed to you, occasionally several.
    This skill never merges a PR that has no ticket behind it; if the work in hand has none, file it first.
 
@@ -56,7 +60,7 @@ Re-invoke this skill and `/implement` (which itself re-reads `/tdd`) fully for *
 
 1. **Implement, in a dedicated worktree, not the shared checkout.**
    Before any edit, swap the ticket's `queued` label for `in-flight` (`docs/agents/triage-labels.md`, "Queue labels").
-   Then create this ticket's own worktree off a freshly fetched `origin/main` with plain `git`: `git fetch origin main && git worktree add ../<branch-name> -b <branch-name> origin/main` (or the single call `python3 scripts/worktree_setup.py <branch-name>`, which does the same fetch-and-add idempotently and also symlinks the project's shared dependency directories, per `scripts/worktree_shared_paths.txt`).
+   Then create this ticket's own worktree off a freshly fetched `origin/main` with plain `git`: `git fetch origin main && git worktree add ../<branch-name> -b <branch-name> origin/main` (or the single call `python3 -I scripts/worktree_setup.py <branch-name>`, which does the same fetch-and-add idempotently and also symlinks the project's shared dependency directories, per `scripts/worktree_shared_paths.txt`).
    Don't use a harness's session-level worktree tools, a different mechanism that may stop on a permission prompt.
    Run every remaining step (implementation, tests, review, PR, merge) inside that directory, and remove it with `git worktree remove` (step 3).
    This enforces "one branch per issue, taken fresh off main" (`.forge/tickets-and-branches.md`) and stops a shared checkout's `HEAD` and index cross-contaminating another ticket; inside it, still never branch, stash or check out while a background test run from this ticket is live.
@@ -70,23 +74,27 @@ Re-invoke this skill and `/implement` (which itself re-reads `/tdd`) fully for *
    A deviation from it is recorded in that section in the same PR (`.forge/feature-pipeline.md`, stage 7); `/code-review`'s Spec axis treats an unrecorded deviation as a finding.
 
 1a. **Self-review (mandatory, separate from `/code-review`, runs after it).**
-    Once `/code-review`'s Standards and Spec axes have both reported back, run `.agents/skills/self-review/SKILL.md`'s full nine-part checklist, then its repeat-offender patterns, yourself before opening the PR.
+    Once `/code-review`'s Standards and Spec axes have both reported back, run `.agents/skills/self-review/SKILL.md`'s five-item core on every PR, then each triggered module its trigger table says the diff meets, yourself before opening the PR.
     Neither axis covers it, so a clean result from both is no evidence this step is done (`.forge/self-review.md`).
-    Read that skill itself before the first self-review on a PR, as you read `code-review/SKILL.md` for the MoSCoW table; its part 5 includes, when the fixed class gains a member, a fresh Spec sub-agent run on the updated planned `Evidence:` text before the PR opens, recorded as a second Spec entry on the `Review:` line.
-    Record on the PR's `Review:` line, in its `Self-review:` entry, that this self-review was done, who did it and at which tier, and what it covered (SDLC-098).
-    For example: "Self-review: this thread, build-tier; checked `exports.render_csv`, `exports.render_pdf` and `billing.invoice_total` for the other-caller, data-shape and reuse parts, both sides of the new `max_rows` cap, the two other status values sharing the fixed finding's class, that widening the type-checker include list kept the hook's file pattern a superset, that the reordered permission check still runs before the cache read, that the new comments are invariants or hazard notes, and that no other file still cites the renamed section by its old title; no disagreement, no recreation found."
+    Read that skill itself before the first self-review on a PR, as you read `code-review/SKILL.md` for the MoSCoW table; this step does not restate the checks, so a summary cannot drift or leave the triggered modules out; its item 4 includes, when the fixed class gains a member, a fresh Spec sub-agent run on the updated planned `Evidence:` text before the PR opens, recorded as a second Spec entry on the `Review:` line.
+    Record on the PR's `Review:` line, in its `Self-review:` entry, that this self-review was done, who did it and at which tier, one clause per core item (a `n/a` gives its reason), the triggers the diff met and the modules run, and that the rest were not triggered (SDLC-098).
+    For example: "Self-review: this thread, build-tier; 1 guards: neutered each of the four rules in `check_limits`, all red (see Evidence); 2 dependents: grepped `max_rows` and `render_csv`, three sites checked, one doc sentence fixed; 3 old behaviour: first-attempt success still returns without sleeping; 4 class: the two other status values checked from the enum, covered by the fix; 5 reuse: the existing formatter reused; triggers met: gate scope (the hook's file pattern is still a superset of its include list), run; not triggered: the rest."
     The performer is this thread's own session link (or `sub-agent <id> of <session link>` when a sub-agent ran it).
-    Name every part the diff could touch: an entry listing only some reads as a complete self-review that found nothing in the rest.
+    Name every core item and every trigger the diff meets: an entry listing only some reads as a complete self-review that found nothing in the rest.
+    From the switch-on date set in `scripts/check_review_gate.py`, the review-gate check fails a `Self-review:` entry that lacks any of the six labelled clauses (`1 guards:` to `5 reuse:`, `triggers met:`), leaves one empty, or gives an `n/a` with no reason.
 
 2. **Create the PR.**
    - Before pushing, confirm every item on step 0's closing-steps list is in this commit, **except step 0's two standing exceptions**, left for step 3; a slice PR, terminal included, carries its Threat-model delta only in the design doc's section, never in `docs/security/threat-model.md`.
+   - Before opening the PR, check its own records, which no diff review reaches:
+     each of the Standards and Spec entries on `Review:` names an independent, clean-context sub-agent actually spawned for this review, never `self`, `builder's own` or any performer that is also this PR's author or carries this thread's own history, unless the PR genuinely qualifies for the light gate and says so in those words (`scripts/check_review_gate.py` checks the performer field's shape, not that the independent review happened; that judgement is yours).
+     Run `pre-commit run --from-ref origin/main --to-ref HEAD` from the ticket's worktree and record that command and its result on the `Tests:` line: a commit made where the hook was never installed passes every local step and fails only once it reaches the default branch, so a failure is fixed with a new commit, never with `--no-verify`.
    - Push the branch and open a PR targeting `main`, with a title and description that relate to the change.
      Fill in `.github/pull_request_template.md`: every line in it is a field, not a suggestion.
    - `Ticket:` names the issue numbers this PR is backed by; `Requirements:` names the IDs (or `none (internal)`), and each cited requirement's status and known-gaps row is updated if the change alters it.
    - `Process:` names the `SDLC-` statements a process change traces to (`.forge/process-and-evidence.md`), or `none`.
    - `Evidence:` names the one command that went red before the change and green after, with its result pasted.
      For a guard test (a security guard, permission check or other invariant) the evidence is the run with the guard removed, so the PR cannot claim a guard test without naming the run that proved it can fail.
-     For a fix to a finding or bug, it also lists, by name, the other members of the class drawn up in step 1 and re-checked by step 1a's part 5, and the source that list came from (the code that handles the cases, or the list, schema or specification that defines them), never only the finding's own examples; the Spec axis checks that list.
+     For a fix to a finding or bug, it also lists, by name, the other members of the class drawn up in step 1 and re-checked by step 1a's core item 4, and the source that list came from (the code that handles the cases, or the list, schema or specification that defines them), never only the finding's own examples; the Spec axis checks that list.
    - `Tests:` (SDLC-100) names the scoped test commands actually run, with pass and fail counts, plus per-touched-module coverage.
      Run coverage limited to the touched modules once, on this branch, against each module's figure in the coverage-baseline file (`scripts/check_coverage_baseline.py`'s data file), recording `<module>: baseline <pct> → branch <pct>` and raising the entry in the same PR when the branch is higher.
      A drop is a Must unless the PR records an owner-approved exception (SDLC-054); a module with no entry yet adds one at its current percentage, which is not a drop.
@@ -109,9 +117,10 @@ Re-invoke this skill and `/implement` (which itself re-reads `/tdd`) fully for *
 3. **Merge to main.**
    - Once every Must and Should finding from steps 1a and 2 is fixed and checks pass, record the review on the PR before anyone clicks merge: the `Review:` line (or a PR comment, if you can't edit the body) names every performer, tier and context, as step 2 requires.
      When you merge a PR another thread or sub-agent built, including one you started, first re-read its current `Review:` line and run any gate step it does not record as done (`.forge/review-gate.md`, "A builder with no sub-agent tool asks its parent for the review"); this comes before the pre-merge check below, not instead of it.
-   - **Immediately before merging**, run `scripts/check_review_gate_premerge.sh <PR_NUMBER>`: it fetches the PR's current body and its full changed-file list fresh from the paginated files-changed endpoint (never a truncated or cached list), runs them against `origin/main`'s own copy of `scripts/check_review_gate.py` (never the PR branch's copy, which a weakened check could have edited), and prints the head SHA to pin the merge to.
+   - **Immediately before merging**, run `(set -o pipefail; git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 fetch --quiet origin main || echo "WARNING: could not fetch origin/main; grading against the local origin/main ref, which may be stale" >&2; git show origin/main:scripts/check_review_gate_premerge.sh | bash -s -- <PR_NUMBER>)` (`pipefail` so a failed `git show` is a non-zero exit, not a silent pass; `main`'s copy of the script, never the PR branch's, which the PR could have weakened; a failed fetch warns and grades against the `origin/main` ref already in the clone, and a missing ref stops the merge): it fetches the PR's current body and its full changed-file list fresh from the paginated files-changed endpoint, refusing a list that does not match the PR's own `changed_files` count (the endpoint stops at 3000 files), runs them against `origin/main`'s own copy of `scripts/check_review_gate.py` read with `git show` (never the PR branch's copy, which a weakened check could have edited), prints the `origin/main` commit it graded against, and prints the head SHA to pin the merge to, after also running `origin/main`'s forge-overrides-log check against that head (the script's header says how).
      A non-zero exit is a hard stop: fix the PR, or the gate choice, before merging.
    - Merge via the merge button (no force-push), pinned to the head SHA just checked (the merge tool's equivalent of `--match-head-commit`), so a push landing in between fails the merge instead of landing an ungraded head.
+   - When the project has a merge-text check, merge with exactly the title and message it scanned, passed to the merge tool explicitly: the host's default squash message (a commit list, say) is a message the check never saw.
    - Nothing edits the merged commit (or a squash merge's host-written commit) afterward: it is the historical record, so get the `Review:` line and the gate check right before merging, not after.
    - **If the PR conflicts with `origin/main`:** merge `origin/main` into the branch (never rebase: rebasing needs a force-push, and this step allows none) and resolve by reading `.agents/skills/resolving-merge-conflicts/SKILL.md`.
      Its "automated checks" step means this ticket's scoped tests (`.forge/ci-and-checks.md`, "A ticket's own checks") plus the pre-commit hook (`.forge/ci-and-checks.md`, "Lint is enforced by the pre-commit hook, not CI"), never a full suite; re-run step 1's same scoped tests before merging.
@@ -144,13 +153,14 @@ Re-invoke this skill and `/implement` (which itself re-reads `/tdd`) fully for *
 
 - DO NOT merge a PR that isn't backed by at least one ticket; file one first if none exists.
 - DO NOT stop or hold a merge over a missing `Request-trace:` line; a ticket's traceability is the coordinator's queueing step to get right, not something a build thread re-derives or blocks on.
+  A `Serves:` line counts as no `Request-trace:` line: note it in the PR and carry on, still never a merge block.
 - DO NOT merge until all Must and Should findings from `/code-review` and self-review are fixed.
 - DO NOT merge while the issue's release-note labels and the PR's `Release note:` field disagree with each other or with the diff, or while a bullet in the field has no issue number.
 - DO NOT merge a change to the requirements themselves without the owner's explicit approval, and DO NOT merge a change that makes a Satisfied requirement untrue (`.forge/requirements-driven-changes.md`).
 - DO NOT fix Could or Won't items; leave a one-line reply explaining the call instead.
 - DO NOT point-fix only the flagged line; find and fix every sibling instance of the same pattern.
 - DO NOT skip the self-review step before re-pushing.
-- DO NOT treat a clean `/code-review` result (Standards and Spec both clear) as covering step 1a's full nine-part sweep and repeat-offender patterns; it is a separate mandatory step, run every time.
+- DO NOT treat a clean `/code-review` result (Standards and Spec both clear) as covering step 1a's full core and triggered-module sweep; it is a separate mandatory step, run every time.
 - ONLY merge to main via the PR merge button.
 - DO NOT leave draft PRs or stale worktrees.
 

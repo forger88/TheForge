@@ -37,6 +37,11 @@ The git pre-commit hook (`.pre-commit-config.yaml`) is the real lint gate.
 Install it once per clone with `pre-commit install --install-hooks` (the session-start hook does this where the harness runs it), and check it is installed (`test -f .git/hooks/pre-commit`) before assuming it ran.
 Never commit with `--no-verify` to get past it: fix what it flags.
 
+A hook makes no network call (Default): one that compares against the default branch reads the `origin/main` ref already in the clone (`git show origin/main:<path>`), and skips with a one-line note when that ref is absent.
+A script a hook runs may make network calls only in a subcommand the hook never invokes.
+Guard this with a test that scans every local hook's script for the network shapes (a `git fetch`, `clone`, `ls-remote` or `pull`, a `gh api` call, an HTTP client call) and fails on one.
+Every guard-test entry runs through `scripts/run_guard_tests.py`, which points git at a throwaway config so a test whose git call strays onto a real remote fails within seconds, offline, instead of hanging on a credential prompt.
+
 The project's own commands, set at stage 0:
 
 - setup: `{{ setup_command }}`

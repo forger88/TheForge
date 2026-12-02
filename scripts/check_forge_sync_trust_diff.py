@@ -93,7 +93,10 @@ def _unsafe_keys(copier_yml_text: str | None) -> dict[str, str]:
 
 
 def check(repo: Path, old: str, new: str) -> tuple[list[str], list[str]]:
-    """(changed paths, unsafe-key findings) between `old` and `new` in the clone at `repo`."""
+    """(changed paths, unsafe-key findings) between `old` and `new` in the clone at `repo`.
+
+    Raises ValueError when a `git diff` fails, so an unresolvable revision never reads
+    as "unchanged"."""
     changed: list[str] = []
     findings: list[str] = []
 
@@ -102,11 +105,15 @@ def check(repo: Path, old: str, new: str) -> tuple[list[str], list[str]]:
             ["git", "-C", str(repo), "diff", "--end-of-options", f"{old}..{new}", "--", path],
             DIFF_TIMEOUT,
         )
-        if diff_result.returncode == 0 and diff_result.stdout.strip():
+        if diff_result.returncode != 0:
+            raise ValueError(f"git diff {old}..{new} -- {path} failed: {diff_result.stderr.strip()}")
+        if diff_result.stdout.strip():
             changed.append(path)
             print(f"--- {path} changed between {old} and {new} ---")
             print(diff_result.stdout)
 
+    # `copier_yml_at` reads a failing `git show` as "no copier.yml"; the diff loop above is what
+    # rejects an unresolvable revision.
     old_keys = _unsafe_keys(copier_yml_at(repo, old, DIFF_TIMEOUT, run_git))
     new_keys = _unsafe_keys(copier_yml_at(repo, new, DIFF_TIMEOUT, run_git))
     for key in UNSAFE_COPIER_KEYS:
@@ -216,6 +223,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     except OSError as exc:
         print(f"error: could not run git: {exc}", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
         return 2
 
     for finding in findings:

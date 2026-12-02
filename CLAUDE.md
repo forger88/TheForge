@@ -45,7 +45,11 @@ Every change goes through three checks before it is pushed or merged, including 
    `docs/release-notes.md` is different: its entries cite this repository's own merged PR numbers by design, as a release tag's message always has, so `no-issue-refs` runs on it in `--warn` mode only, while `denylist` still runs in its normal failing mode, since a release line should never need a denylisted term.
 2. **A read-through by a fresh, context-free reviewing agent.** Start a sub-agent with no history of the source project and no briefing beyond this rule, give it the diff, and ask it to list every term or example that looks oddly specific.
    The reviewer raises any oddly specific term, number, path or example as a finding rather than waving it through, and the change does not merge until each finding is resolved or explained.
-   **A reworded, replaced or back-ported example in shipped text (anything under `template/`, or a root file that renders from it) gets this check run on that example by name, not folded into the general pass.** Give the fresh reviewing sub-agent the reworded text together with the source incident or ticket it came from, and ask whether anything from that source still survives in the reworded version. The PR's `Neutrality:` line records this targeted result for each such example, separately from the general read-through's own result: a clean general pass is not evidence this targeted pass ran. This step exists because rewording or back-porting an example has repeatedly passed the general read-through while still carrying detail from its source.
+   **A reworded, replaced or back-ported example in shipped text (anything under `template/`, or a root file that renders from it) gets a second, targeted pass on that example by name, not folded into the general pass.**
+   The targeted pass uses a separate fresh sub-agent, not the context-free reader above: it is given the reworded text together with the source incident or ticket it came from, and asked whether anything from that source still survives in the reworded version.
+   The context-free reader never sees the source, so the first read stays blind to it.
+   The PR's `Neutrality:` line records the targeted result for each such example, separately from the general read-through's own result: a clean general pass is not evidence the targeted pass ran.
+   This step exists because rewording or back-porting an example has repeatedly passed the general read-through while still carrying detail from its source.
 3. **A merge-text scan.** Before merging, run `scripts/check-merge-text.sh <pr-number>` and merge with exactly the message it checked.
    When merging with a hand-written message, or with the hosting platform's own default (its commit-list message, say) rather than this script's title-plus-body guess, write that exact message to a file and re-run the scan with `--message-file <file>` first: a message the script never saw was never checked.
    After merging, run `scripts/check-merge-text.sh <pr-number> --verify-merged` with the same `--message-file` (if any) and the `--head-sha` the scan printed: it fails unless the squash commit on the base branch carries exactly the scanned message and only no-reply identities.
@@ -64,9 +68,10 @@ A PR that touches `template/scripts/bootstrap.py`, `copier.yml`'s `_tasks` or an
 ### Review gate for this repository's own PRs (Default)
 
 `.forge/review-gate.md` (imported above) carries the full/light gate split, the mandatory self-review step, the MoSCoW triage table, the mechanical `review-gate-check`, and "skills are used, never substituted" for this repository's own PRs, the same as for `template/`.
-Two things stay project-owned, since they are specific to this repository:
+Three things stay project-owned, since they are specific to this repository:
 
 - **A neutrality miss is always a Must.** This repository's neutrality checks above have no analog in a generated project, so this grading rule lives here, not in the imported file.
+- **The performer on a `Review:` line is never a session link.** `.forge/review-gate.md`, `implement-with-merge` and `code-review` name `sub-agent <id> of <session link>`; here write `sub-agent <id> of this thread`, or the thread's name, because `scripts/check-merge-text.sh` refuses a harness session link in the PR text (`docs/forge-overrides.md` lists the departure).
 - **Repeat offender, this repository only:** before merging, strip any harness-injected attribution or identity block from the PR body (a comment naming the requester, a link to a private project thread, or similar) and run `scripts/check-merge-text.sh <pr-number>` on the merge message you intend to use, per "TheForge stays project-neutral" check 3 above. This addition doesn't belong in `.agents/skills/self-review/SKILL.md`, which ships verbatim into every generated project, where naming this repository's own script would itself be a neutrality leak.
 
 ### This clone needs a `forger88/TheForge` or `forger88/TheForgeStaging` remote
@@ -77,12 +82,12 @@ Working from a fork, add an `upstream` remote pointing at `https://github.com/fo
 ### This repository's own post-merge review (Default)
 
 `.forge/post-merge-review.md` and the rendered `.agents/skills/post-merge-review/SKILL.md` carry the tracker's body shape, the batching and worktree-per-subsystem procedure, the MoSCoW triage, and the pending-note convention for this repository too, as for a generated project.
-What stays project-owned, because it is specific to running that process on TheForge's own un-generated root:
+What stays project-owned, because it is specific to running that process on TheForge's own root, which holds the template source as well as the render:
 
-- **Render-checking.** Wherever a finding needs checking against rendered output, not just the template source, each reviewing worktree renders with `copier copy --trust --defaults --skip-tasks --vcs-ref HEAD . <worktree>/render-check` (`--vcs-ref HEAD`, not the default, or Copier checks out the latest tag over the working tree once one exists).
+- **Render-checking.** Wherever a finding needs checking against rendered output, not just the template source, each reviewing worktree renders with `copier copy --trust --defaults --skip-tasks --vcs-ref HEAD --data-file .copier-answers.yml . <worktree>/render-check` (`--vcs-ref HEAD`, not the default, or Copier checks out the latest tag over the working tree once one exists).
 - **The neutrality axis.** Every reviewer's brief names it explicitly, alongside the security axis, since a brief that leaves it implied gets a review that skips it; a neutrality miss is graded a Must (as above).
 - **An extra cadence trigger.** A pass also runs before each snapshot of this repository's files into the public TheForge repository, the point where an unreviewed merge costs the most, on top of the imported file's standing ~10-PR/2-3-day cadence. The cadence's owner is the Main Health TheForge thread (ADR-0010).
-- **Interim health routine.** Until this repository consumes its own template (ADR-0009), it has no CI for Main Health TheForge to watch, so each time the post-merge review routine fires, Main Health TheForge runs `pre-commit run --all-files` on `main`'s head (which includes `check-render`) and reports a red result the way a consumer's Main Health reports red CI. In the same firing it posts, as a tracker comment and never an edit to its body, any pending note a merge to `main` is missing (ADR-0010's pending-note backstop).
+- **Health routine until CI exists.** This repository's root is a self-sync render of its own template (ADR-0009), but it has no CI for Main Health TheForge to watch, so each time the post-merge review routine fires, Main Health TheForge runs `pre-commit run --all-files` on `main`'s head (which includes `check-render`) and reports a red result the way a consumer's Main Health reports red CI. In the same firing it posts, as a tracker comment and never an edit to its body, any pending note a merge to `main` is missing (ADR-0010's pending-note backstop).
 - **Where this repository still differs from what it ships.** It has no requirements specification of its own yet, so a review here checks a diff against `CLAUDE.md` and the ADRs instead, until the stage 0 follow-up gives it one. (It has no numbered SDLC document yet either, a separate open gap tracked for that follow-up, not this exception. This retrofit's `ensure_trackers` run created the "Deferred architecture findings" epic (`arch_findings_epic` in `.copier-answers.yml`) that `.forge/post-merge-review.md` names, so a missing architecture-findings epic is no longer an exception either.)
 
 ### Tagging a release of this repository (Default)
@@ -141,8 +146,16 @@ This repository's user-facing areas, for `release-notes`'s "Section shape" group
 - **Project-owned seeds** (`CLAUDE.md`, `CONTEXT.md`, `docs/principles.md`, `docs/decisions-log.md`, `docs/agents/lessons.md`, `docs/agents/operational-constants.md`, `docs/forge-overrides.md`, the threat model and requirements skeletons) are listed under `_skip_if_exists` in `copier.yml`, so `copier update` never overwrites a project's own content; a new project-owned file joins that list in the same change.
 - **Templating.** Only files that need a Copier variable carry the `.jinja` suffix, and inside one, a literal `{{` or `{%` must be wrapped in `{% raw %}`.
   Standing tracker numbers are filled after generation, so text refers to them through the computed `*_ref` variables in `copier.yml`, never a literal number.
+- **Root forge-owned files are self-sync renders.**
+  A root file that renders from `template/` (every file `forge-manifest.json` lists, for example `.forge/`, all of `.agents/skills/`, the rendered `scripts/`, `.pre-commit-config.yaml`, `.github/`, `.claude/`, `docs/agents/` and `docs/tools/`) normally changes only through a deliberate self-sync (ADR-0009), never automatic on merge; an edit to `template/` alone leaves root on the older text until then.
+  A hand edit to such a root file fails `forge-overrides-log` unless `docs/forge-overrides.md` has an entry for it, so log the edit there in the same change or leave root alone.
+  `scripts/test_root_review_gate_matches_template.py` also requires the root gate scripts to match `template/scripts/` byte for byte, so a gate-script edit reaches both copies and gets an overrides entry.
 - **Check a change renders.** Run `scripts/check-render.sh` before every push that touches `template/` or `copier.yml`: it renders the template, stages the render as a project's first commit would, then runs the render's own guard-script tests and pre-commit hooks against it, so a broken guard is caught here instead of shipped to every consumer who runs `copier copy` next.
-  For a quick manual look instead, run `copier copy --trust --defaults --skip-tasks --vcs-ref HEAD . /tmp/forge-render-check` from a clean checkout and read what you changed (`--vcs-ref HEAD`, not the default, or Copier checks out the latest tag over the working tree once one exists).
+  For a quick manual look instead, run `copier copy --trust --defaults --skip-tasks --vcs-ref HEAD --data-file .copier-answers.yml . /tmp/forge-render-check` from a clean checkout and read what you changed (`--vcs-ref HEAD`, not the default, or Copier checks out the latest tag over the working tree once one exists).
+- **Run the guard-rule helper on a guard script change.** A change to a Python guard script under `template/scripts/` or a root-only one under `scripts/` runs `python3 scripts/guard_rules.py` before the PR opens, from a clean tree.
+  Its output is a floor under self-review's guard check, not the guard's whole rule list: it does not enumerate `.strip()` character sets, quantifiers, comparisons, module constants a test imports, or patterns built from tuples, so the builder neuters those by hand and records them.
+  A green line is a Must, each `manual` line is neutered by hand and recorded too, and the one-line summary goes on `Evidence:`.
+  `python3 scripts/guard_rules.py --help` lists the rule kinds.
 - **Credit third-party material** in `THIRD_PARTY.md` and `template/.agents/skills/THIRD_PARTY.md`, with its licence text alongside, in the same change that adds it.
 - **`template/docs/principles.md` needs the owner's approval too.** SDLC-068's owner approval of a principle's exact wording applies to this file exactly as to this repository's own `docs/principles.md`, because it *is* a downstream project's `docs/principles.md` before Copier variable substitution: a wording seeded here lands verbatim in every generated project with no further review gate (owner decision, 2026-11-08). This is in addition to the ordinary review gate and the back-porting steps below.
 
@@ -153,7 +166,7 @@ Before opening the change:
 
 1. rewrite it generically, as if no consuming project existed;
 2. put that project's own terms in your local denylist file and run the hooks (`pre-commit run --all-files`);
-3. run the fresh-reviewer read-through above;
+3. run check 2 above (the fresh-reviewer read-through, plus the targeted pass for any reworded example);
 4. once the upstream change has synced back, remove the matching entry from the consuming project's `docs/forge-overrides.md`.
 
 ### Running the contamination scan

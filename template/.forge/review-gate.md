@@ -26,16 +26,25 @@ The full and light gates are the only two paths, and nothing else shortcuts eith
 
 ## A mechanical check backs up the gate choice, never the other way round
 
-`scripts/check_review_gate.py`, run by the always-on `review-gate-check` PR check, reads a PR's `Review:` field and changed-file list and fails unless the field clears the gate those files require.
+`scripts/check_review_gate.py`, run by the always-on `review-gate-check` PR check, reads a PR's body and changed-file list, fails a body that lacks or leaves unfilled any field of `.github/pull_request_template.md`, and fails unless the `Review:` field clears the gate those files require.
 It recognizes only the full-gate and light-gate shapes above, so a `Review:` line citing any other exemption fails unless it independently satisfies one of them, and an invented exemption fails closed without being anticipated by name.
 It fails any Standards or Spec entry containing `builder's own` or `no sub-agent tool`, the wording below for an axis the builder reviewed itself, so that axis cannot clear the full gate; a real sub-agent's entry never uses either phrase, even to negate it.
-It also fails a Standards or Spec entry, other than the light gate's `n/a`, that starts with `awaiting` or does not record `clean-context` (or `clean sub-agent`), so an axis still waiting for its reviewer, or reviewed only in chat, cannot clear the full gate.
+It also fails a Standards or Spec entry, other than the light gate's `n/a`, that does not record `clean-context` (or `clean sub-agent`), so an axis reviewed only in chat cannot clear the full gate.
+It fails such an entry that has `awaiting`, `not yet run` or `yet to (be) run` anywhere in it, unless its performer slot already names a sub-agent by id, so an axis still waiting for its reviewer cannot clear the full gate.
+From the date set in the script, it also fails a Self-review entry that lacks a `1 guards:`, `2 dependents:`, `3 old behaviour:`, `4 class:`, `5 reuse:` or `triggers met:` clause, or that gives an empty clause or an `n/a` with no reason, so a partial self-review cannot read as a complete one.
+It fails one without such an id that denies a clean-context review through a negation (`no`, `not`, `without`, `never`, an `n't` word and similar) within four words before the phrase and in the same clause.
+Known residuals: an entry that mentions the phrase without negating it still passes, as does a negation placed after the phrase or outside that vocabulary.
+A performer slot that names a sub-agent by id exempts its entry from both the waiting-words check and the denial check, so `not yet run` after an id passes.
+It also fails an accepted Standards, Spec or Self-review entry whose performer slot names no tier, or claims design-tier or review-tier beside a model family that `.forge/model-tiers.md` maps only to other tiers, or records one sub-agent id for two of the three entries; it reads the mapping from `.forge/model-tiers.md` and fails closed when that file names no family.
 It cannot tell whether a recorded review really ran; that is the merger's check below, and the post-merge review's.
 It exists because real self-merges have cited review-gate wording that didn't hold up, from a drafting-time misjudgment about which gate applied or whether an exemption existed, not an ambiguous rule.
 It backs up the builder's gate choice rather than redefining it: this file's rule is what the check implements, and a check *looser* than this rule is the bug.
 Where the check is *stricter* than a builder's reading of this file, the full gate applies until a PR changes the check's own list (`A change that does not clearly meet every light-gate condition ... gets the full gate` above).
 The merger runs `origin/main`'s own copy of this check against the PR's current body and full changed-file list before merging, per `implement-with-merge` step 3 — the authoritative text of that procedure.
-`scripts/check_review_gate_premerge.sh [PR_NUMBER]` does that fetch-and-run once, fresh from GitHub, and prints the head SHA to pin the merge to; a merger who assembles the body and changed-file list by hand instead risks a truncated listing, such as a diff-based name list, silently dropping a disqualifying file.
+`scripts/check_review_gate_premerge.sh [PR_NUMBER]`, run from `origin/main`'s copy (the full command is in `implement-with-merge` step 3), reads the PR from GitHub and the checker and its inputs from the local `origin/main` ref, and prints the commit it graded against and the head SHA to pin the merge to.
+It also runs `origin/main`'s own forge-overrides-log check against the PR head, so an unlogged edit to a forge-owned file stops the merge even where no pre-commit hook ran.
+A failed fetch of `origin/main` warns and grades against the existing ref, and a missing ref stops the merge.
+A merger who assembles the body and changed-file list by hand instead risks a truncated listing, such as a diff-based name list, silently dropping a disqualifying file.
 
 ## Skills are used, never substituted
 
@@ -63,8 +72,15 @@ These parent-started sub-agents stand in for the builder's own: they satisfy the
 Must and Should findings are fixed before merge, by the builder if still reachable, otherwise by the parent or a build-tier sub-agent it starts, and the mandatory self-review then runs on the final diff, after the axes (`.forge/self-review.md`).
 Each review is recorded on the PR's `Review:` line before merge: its performer (`sub-agent <id> of <session link>`, or the review thread's link), its tier, `clean-context`, what it found and how each finding was addressed.
 A review recorded only in chat, a progress post or the merge message does not count.
-Whoever merges a PR another thread or sub-agent built, a parent included, owns its gate: before merging, it re-reads the current `Review:` line, confirms Standards, Spec and self-review each record a review that actually ran, runs any missing step rather than merging past it, and runs `scripts/check_review_gate.py` on the PR's current body and changed-file list.
+Whoever merges a PR another thread or sub-agent built, a parent included, owns its gate: before merging, it re-reads the current `Review:` line, confirms Standards, Spec and self-review each record a review that actually ran, runs any missing step rather than merging past it, and runs `scripts/check_review_gate_premerge.sh` from `origin/main`'s copy, which grades the PR's current body and changed-file list.
 A thread handing builds to sub-agents with no sub-agent tool briefs each to stop after its tests and hand back for review, rather than finding the gap at merge time.
+
+## A review record names its performer's real tier
+
+Each `Review:` entry names its performer's tier in the performer slot, the entry's leading performer, tier, model and context fields, which end at a semicolon, a colon followed by a space (other than after `model`), a full stop followed by a space (other than in `e.g.` or `i.e.`), or a spaced dash (` -- `, ` - `, ` – ` or ` — `, the template's own) whose next field is not a tier, model or context tag, except that a record whose context tag falls within its first five dash fields is read whole up to the tag, including a second tier field, and the slot holds at most one model field.
+That tier is the one the performer actually ran at, by `.forge/model-tiers.md`'s mapping for the model it reports, never the tier of the thread that started it.
+A sub-agent running on a build-tier model records build-tier, whatever tier the thread that launched it runs at.
+Standards, Spec and the self-review each have their own performer, and one sub-agent never records two of them (SDLC-098).
 
 ## Triage findings by MoSCoW
 

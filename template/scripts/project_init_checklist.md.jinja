@@ -15,7 +15,10 @@ This file is the one copy of the checklist. `instructing-agents.md` explains the
   Confirm with `gh label list --repo {{ repo_owner }}/{{ repo_name }}`.
 - [ ] **The five standing trackers exist and their numbers are recorded** in `.copier-answers.yml` as `post_merge_review_tracker`, `deferred_ideas_epic`, `hanging_epic`, `arch_findings_epic` and `local_full_suite_evidence_tracker`.
 - [ ] **The numbers are rendered into the rule files.**
-  Run `copier recopy --trust --skip-tasks --defaults --overwrite` once, straight after bootstrap and before any local edits, then commit the result.
+  Run `copier recopy --trust --skip-tasks --defaults --overwrite` once, straight after bootstrap and before any local edits.
+- [ ] **The overrides manifest matches the recopied files.**
+  Run `python3 scripts/bootstrap.py --refresh-manifest`, which rewrites `forge-manifest.json` from a render of the current answers, then commit the recopied files and the manifest together.
+  Skipping it leaves the overrides-log hook failing every commit, since the recopy changed files the first manifest recorded without the tracker numbers.
 - [ ] **Workflows are manual-dispatch only.**
   Every file under `.github/workflows/` triggers on `workflow_dispatch` alone; the bootstrap script checks the local copies.
   Read them back after the first push and confirm none has a push, pull-request or schedule trigger.

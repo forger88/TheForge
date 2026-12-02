@@ -1,6 +1,7 @@
 """Guard test: the always_run hooks guarding a tracked file's *deletion*
-(`forge-entrypoint`, which guards `.forge/entrypoint.md`/`CLAUDE.md`, and its
-sibling `skills-lock`, which guards `.agents/skills/`/`skills-lock.json`)
+(`forge-entrypoint`, which guards `.forge/entrypoint.md`/`CLAUDE.md`, its
+sibling `skills-lock`, which guards `.agents/skills/`/`skills-lock.json`, and
+`forge-overrides-log`, which guards every file in `forge-manifest.json`)
 still fire when a commit deletes the file instead of editing it.
 
 pre-commit's own staged-file list uses `--diff-filter=ACMRTUXB`, which
@@ -9,7 +10,7 @@ staged file to match and silently skips ("(no files to check) Skipped") on
 exactly the commit each hook exists to catch -- deleting the forge entrypoint
 disables every forge rule including the review gate itself; deleting a
 vendored skill's directory, or `skills-lock.json` itself, defeats the
-tamper check the same way. Both hooks carry `always_run: true` specifically
+tamper check the same way. Each hook carries `always_run: true` specifically
 for this, the same lesson `pinned-dependencies` already applied to its own
 target file.
 
@@ -26,6 +27,7 @@ Standalone: python3 scripts/test_forge_entrypoint_hook_fires_on_deletion.py
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -116,6 +118,27 @@ def _build_skills_lock_fixture(root: Path, hook_block: str) -> None:
     subprocess.run(["git", "commit", "--quiet", "-m", "init"], cwd=root, check=True, env=env)
 
 
+def _build_forge_overrides_log_fixture(root: Path, hook_block: str) -> None:
+    """A project whose manifest names one forge-owned file, committed with
+    no override-log entry, so deleting that file is an unlogged edit."""
+    _init_git_repo(root)
+    _write(root / ".copier-answers.yml", "_commit: v1\n_src_path: x\n")
+    _write(root / ".forge" / "forge-overrides.md", "# Rules\n\n## Seeded files\n\n- `scripts/baseline.json`\n")
+    _write(root / "docs" / "forge-overrides.md", "# Overrides\n\n## Overrides\n")
+    _write(root / ".forge" / "a.md", "upstream\n")
+    (root / "scripts").mkdir(parents=True, exist_ok=True)
+    for name in ("check_forge_overrides_log.py", "_git_subprocess.py", "bootstrap.py"):
+        shutil.copy(SCRIPTS_DIR / name, root / "scripts" / name)
+    env = clean_git_env()
+    blob = subprocess.run(
+        ["git", "hash-object", ".forge/a.md"], cwd=root, check=True, capture_output=True, text=True, env=env
+    ).stdout.strip()
+    _write(root / "forge-manifest.json", json.dumps({"_commit": "v1", "seeded": ["scripts/baseline.json"], "files": {".forge/a.md": blob}}))
+    _write(root / ".pre-commit-config.yaml", f"repos:\n  - repo: local\n    hooks:\n{hook_block}\n")
+    subprocess.run(["git", "add", "."], cwd=root, check=True, env=env)
+    subprocess.run(["git", "commit", "--quiet", "-m", "init"], cwd=root, check=True, env=env)
+
+
 def _run_hook_on_staged_deletion(root: Path, hook_id: str, delete: Path) -> subprocess.CompletedProcess[str]:
     """Delete `delete`, stage the deletion (so nothing is left unstaged for
     pre-commit to stash away before running), and run the named hook the
@@ -136,12 +159,20 @@ def _run_hook_on_staged_deletion(root: Path, hook_id: str, delete: Path) -> subp
     )
 
 
-# (hook id, fixture builder, path under root to delete), one case per
-# always_run hook this test guards.
+# (hook id, fixture builder, path under root to delete, the regex of the exact message the check
+# prints for that deletion), one case per always_run hook this test guards. The message, not the path, is
+# what shows the check caught the deletion: the hook's own name line and unrelated errors also
+# contain `CLAUDE.md` and `.forge/entrypoint.md`.
 CASES = (
-    ("forge-entrypoint", _build_forge_entrypoint_fixture, Path(".forge", "entrypoint.md")),
-    ("forge-entrypoint", _build_forge_entrypoint_fixture, Path("CLAUDE.md")),
-    ("skills-lock", _build_skills_lock_fixture, Path(".agents", "skills", "example-skill")),
+    ("forge-entrypoint", _build_forge_entrypoint_fixture, Path(".forge", "entrypoint.md"), r"\.forge/entrypoint\.md is missing"),
+    ("forge-entrypoint", _build_forge_entrypoint_fixture, Path("CLAUDE.md"), r"CLAUDE\.md is missing"),
+    (
+        "skills-lock",
+        _build_skills_lock_fixture,
+        Path(".agents", "skills", "example-skill"),
+        r"example-skill: skills-lock\.json names this skill, but \S*/\.agents/skills/example-skill does not exist",
+    ),
+    ("forge-overrides-log", _build_forge_overrides_log_fixture, Path(".forge", "a.md"), r"FAIL: \.forge/a\.md"),
 )
 
 
@@ -152,7 +183,7 @@ class HookFiresOnDeletion(unittest.TestCase):
         self.root = Path(self.tmp.name)
 
     def test_every_case_declares_always_run(self) -> None:
-        for hook_id, _builder, delete in CASES:
+        for hook_id, _builder, delete, _message in CASES:
             with self.subTest(hook=hook_id, delete=delete):
                 block = _hook_block(PRE_COMMIT_CONFIG.read_text(encoding="utf-8"), hook_id)
                 # The cheap half of this guard: if a future edit drops
@@ -161,18 +192,26 @@ class HookFiresOnDeletion(unittest.TestCase):
                 self.assertRegex(block, r"always_run:\s*true", f"{hook_id} must declare always_run: true")
 
     def test_each_hook_fails_a_staged_deletion_of_its_own_guarded_path(self) -> None:
-        for hook_id, builder, delete in CASES:
+        for hook_id, builder, delete, message in CASES:
             with self.subTest(hook=hook_id, delete=delete):
                 root = self.root / f"{hook_id}-{delete.name}"
                 root.mkdir()
                 block = _hook_block(PRE_COMMIT_CONFIG.read_text(encoding="utf-8"), hook_id)
                 builder(root, block)
                 result = _run_hook_on_staged_deletion(root, hook_id, root / delete)
+                # pre-commit exits 1 for any failed hook, so the code cannot tell the check catching
+                # the deletion from the check failing on an unreadable fixture; the output naming
+                # the deleted path can.
                 self.assertNotEqual(
                     result.returncode,
                     0,
                     f"{hook_id} must fail on a staged deletion of {delete}; got:\n"
                     f"stdout={result.stdout}\nstderr={result.stderr}",
+                )
+                self.assertRegex(
+                    result.stdout + result.stderr,
+                    message,
+                    f"{hook_id} must print {message!r} for the deleted {delete}, not fail for another reason",
                 )
                 self.assertNotIn(
                     "Skipped", result.stdout, "a Skipped result means the deletion was never passed to the check"
@@ -182,7 +221,7 @@ class HookFiresOnDeletion(unittest.TestCase):
         # Confirms this test can tell the fix from the bug: strip
         # always_run from each extracted block and the exact pre-fix false
         # pass returns.
-        for hook_id, builder, delete in CASES:
+        for hook_id, builder, delete, _message in CASES:
             with self.subTest(hook=hook_id, delete=delete):
                 root = self.root / f"{hook_id}-{delete.name}-guard-removal"
                 root.mkdir()

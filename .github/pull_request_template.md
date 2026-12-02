@@ -32,8 +32,8 @@ Tests: <the scoped test commands run, with pass/fail counts; coverage: `<module>
 
 Guides: <the user guide (user-visible change) and the operator guide (configuration or operational change) updated in this PR, or `none`>
 
-Neutrality: <mechanical scan result (`pre-commit run --all-files`), naming whether the denylist hook scanned real terms or reported skipping (a reviewer can't tell "checked clean" from "checked nothing" otherwise), and the fresh context-free reviewer's read-through result (findings resolved or explained, or "none raised")>
+Neutrality: <mechanical scan result (`pre-commit run --all-files`), naming whether the denylist hook scanned real terms or reported skipping (a reviewer can't tell "checked clean" from "checked nothing" otherwise), and the fresh context-free reviewer's read-through result (findings resolved or explained, or "none raised"), plus, for each reworded, replaced or back-ported example in shipped text, the separate source-briefed targeted pass result>
 
 Door: <one-way or two-way>. Blast radius: <one word, then a line if it needs one>
 
-Review: Standards: <performer, tier[, model], clean-context> — <what the axis found and how it was addressed, or `n/a (light gate: <reason>)`>. Spec: <performer, tier[, model], clean-context> — <same, against the design doc slice or the issue, or `n/a (light gate: <reason>)`>. Self-review: <performer, tier, clean-context or the builder's own> — <parts covered; found/addressed>.
+Review: Standards: <performer, tier[, model], clean-context> — <what the axis found and how it was addressed, or `n/a (light gate: <reason>)`>. Spec: <performer, tier[, model], clean-context> — <same, against the design doc slice or the issue, or `n/a (light gate: <reason>)`>. Self-review: <performer, tier, clean-context or the builder's own> — 1 guards: <evidence, or n/a and why>; 2 dependents: <evidence, or n/a and why>; 3 old behaviour: <evidence, or n/a and why>; 4 class: <evidence, or n/a and why>; 5 reuse: <evidence, or n/a and why>; triggers met: <the modules run>; not triggered: the rest.

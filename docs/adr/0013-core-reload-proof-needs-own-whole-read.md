@@ -41,7 +41,7 @@ ADR-0012's other constraints stand unchanged.
 
 | Constraint | Guard |
 |---|---|
-| 4 | `shape` (exactly one mid-file check word line, in the middle third, its word used nowhere else and differing from the codeword), `rotated` (both words roll when the body changes); `ShapeTests` and `RotatedProblemsTests`; `ConstraintGuards.test_proof_needs_the_coordinators_own_whole_read` for the own-whole-read wording in the snippet and the core |
+| 4 | `shape` (exactly one mid-file check word line, in the middle third, its word used nowhere else and differing from the codeword; each word one or two capitalised words, 8 to 13 characters in total), `rotated` (both words roll when the body changes); `ShapeTests` and `RotatedProblemsTests`; `ConstraintGuards.test_proof_needs_the_coordinators_own_whole_read` for the own-whole-read wording in the snippet and the core |
 
 ## Consequences
 

@@ -288,7 +288,7 @@ def main(argv: list[str]) -> int: ...
 | Fails closed | 2 | `RefusesWithoutMarker`, `RefusesOverLimit`, `RefusesMalformedFact`, `RefusesOnFetchFailure` |
 | Audit detects hand edits | 2 | `CheckDetectsDrift` |
 | Process text renders and fits | 3 | `scripts/check-render.sh` |
-| No stale paste or check 7 instructions | 3 | self-review part 9 grep |
+| No stale paste or check 7 instructions | 3 | self-review core item 2 grep |
 
 ## Open items the implementer must re-verify
 

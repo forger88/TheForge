@@ -71,6 +71,7 @@ A thread already confirmed on the right tier in the current unbroken session (su
 - One ticket at a time per thread, handed out by the coordinator; a thread never picks its own next ticket.
 - After every completed build, the build thread posts its completion with "Tell me or my follow-on thread what's next on the queue", so the coordinator is woken to hand out the next ticket.
 - Bug fixes go ahead of feature work.
+- Open tickets with no state label are found on the coordinator's timer tick and sent to triage, not left to the daily sweep (`docs/agents/triage-labels.md`, "State labels"; `queue-sweep` check 4).
 - The queue is held in the tracker, not anyone's memory: accepted work is labelled `queued`, and a build thread swaps that for `in-flight` when it starts (`docs/agents/triage-labels.md`, "Queue labels").
 - Low-risk mechanical work may run at mechanical-tier in one extra concurrent slot.
 - Progress reports give times in the owner's timezone ({{ owner_timezone }}), labelled as such.

@@ -43,6 +43,7 @@ State what is out of scope. This prevents the agent from gold-plating or making 
 
 **Category:** bug / enhancement
 **Summary:** one-line description of what needs to happen
+**Requirements:** one of the three forms in `.forge/requirements-driven-changes.md`, section 1a
 
 **Current behavior:**
 Describe what happens now. For bugs, this is the broken behavior.
@@ -76,6 +77,7 @@ Be specific about edge cases and error conditions.
 
 **Category:** bug
 **Summary:** Skill description truncation drops mid-word, producing broken output
+**Requirements:** FR-012
 
 **Current behavior:**
 When a skill description exceeds 1024 characters, it is truncated at exactly
@@ -111,6 +113,7 @@ and append "..." to indicate truncation.
 
 **Category:** enhancement
 **Summary:** Add `.out-of-scope/` directory support for tracking rejected feature requests
+**Requirements:** none (internal: a maintainers' triage aid with no behaviour a user-facing requirement describes)
 
 **Current behavior:**
 When a feature request is rejected, the issue is closed with a `wontfix` label
@@ -154,6 +157,7 @@ For a PR, "Current behavior" describes the state of the diff, and the brief asks
 
 **Category:** enhancement
 **Summary:** Finish the contributor's `--json` output flag for `triage list`
+**Requirements:** FR-031
 
 **Current behavior:**
 The PR adds a `--json` flag that serializes the issue list to JSON. The happy

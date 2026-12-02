@@ -128,6 +128,15 @@ repos:
         language: system
         pass_filenames: false
         files: ^(copier\.yml|\.theforge-denylist(-allow)?|template/.*|scripts/(denylist-path\.sh|check-denylist(-not-shipped)?\.sh|test_denylist_not_shipped\.py))$
+      # Not stdlib (PyYAML), so language: python; GitHub silently skips a
+      # workflow file that does not parse, see check_workflow_yaml.py.
+      - id: workflow-yaml-template
+        name: template workflow files parse as YAML
+        entry: python3 scripts/check_workflow_yaml.py
+        language: python
+        additional_dependencies: [pyyaml==6.0.2]
+        files: ^template/\.github/workflows/[^/]+\.ya?ml$
+
       # Vendored-skill drift against template/skills-lock.json's recorded
       # content hashes; see template/scripts/check_skills_lock.py. always_run
       # because a files: trigger misses a deletion; the other two hooks below
@@ -158,8 +167,8 @@ repos:
         language: script
         pass_filenames: false
         always_run: true
-      # template/scripts/check_pins.py is a stub until a consuming project's
-      # stage 0 fills it in, so nothing else checks that the devcontainer
+      # template/scripts/check_pins.py ships one check until a consuming project's
+      # stage 0 adds the rest, so nothing else checks that the devcontainer
       # image and workflow actions this repository ships stay pinned
       # (.forge/code-shape-rules.md, "Pinned dependencies"). The trigger
       # covers the files this script scans plus its own source, so an edit
@@ -187,7 +196,7 @@ repos:
 
       # Stage 0 replaces this placeholder with the project's real linters and
       # formatters (one hook per tool, each with a `files:` pattern at least as
-      # wide as what the tool's own config enforces; self-review part 6).
+      # wide as what the tool's own config enforces; self-review's gate-scope module).
       # A hardcoded no-op, never `{{ lint_command }}`:
       # this hook runs as part of `pre-commit run --all-files` itself, so wiring a
       # project's own lint command into its args recurses with no base case
@@ -202,7 +211,7 @@ repos:
         always_run: true
 
       # Pinned-dependency guard (.forge/code-shape-rules.md, "Pinned dependencies");
-      # a stub until stage 0 fills it in. It runs on every commit, because a
+      # it ships one check and stage 0 adds the rest. It runs on every commit, because a
       # commit that only deletes a lock file passes no file a trigger could match.
       - id: pinned-dependencies
         name: every dependency pinned
@@ -219,12 +228,14 @@ repos:
       # The copier.yml/watch-main-ci/queue-sweep/doc-build-setup/bootstrap.py
       # alternatives fire test_local_full_suite_answers.py, since that guard
       # renders the whole template and checks the result against those files.
+      # The template/scripts/ gate-script alternative fires
+      # test_root_review_gate_matches_template.py, which pins the root gate copies to the template.
       - id: guard-script-tests
         name: guard script tests
-        entry: python3 -m unittest discover -s scripts -p 'test_*.py'
+        entry: python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py'
         language: system
         pass_filenames: false
-        files: ^scripts/.*\.(py|sh|json|md)$|^\.pre-commit-config\.yaml$|^\.copier-answers\.yml$|^copier\.yml$|^\.forge/code-shape-rules\.md$|^\.forge/ci-and-checks\.md$|^\.forge/feature-pipeline\.md$|^template/\.agents/skills/(watch-main-ci|queue-sweep|doc-build-setup)/SKILL\.md(\.jinja)?$|^template/\.forge/(ci-and-checks|feature-pipeline)\.md\.jinja$|^template/scripts/bootstrap\.py$
+        files: ^scripts/.*\.(py|sh|json|md)$|^\.pre-commit-config\.yaml$|^\.copier-answers\.yml$|^copier\.yml$|^template/scripts/(check_review_gate|check_sdlc_wording_hold|check_sdlc_wording_changes|check_forge_sync_trust_diff|check_forge_sync_trust_record|check_integrator_steps|_git_subprocess|check_workflow_yaml|run_guard_tests)\.py$|^template/scripts/check_review_gate_premerge\.sh$|^\.forge/code-shape-rules\.md$|^\.forge/ci-and-checks\.md$|^\.forge/feature-pipeline\.md$|^template/\.agents/skills/(watch-main-ci|queue-sweep|doc-build-setup)/SKILL\.md(\.jinja)?$|^template/\.forge/(ci-and-checks|feature-pipeline)\.md\.jinja$|^template/scripts/bootstrap\.py$
 
       # The template/ counterpart: template/scripts/test_*.py ships to no
       # project any more, so this is the only place most of them run
@@ -232,7 +243,7 @@ repos:
       # shape template-doc-tools-tests already uses for docs/tools/tests/.
       - id: template-scripts-tests
         name: template guard script tests
-        entry: python3 -m unittest discover -s template/scripts -p 'test_*.py'
+        entry: python3 scripts/run_guard_tests.py -s template/scripts -p 'test_*.py'
         language: system
         pass_filenames: false
         files: ^template/scripts/.*\.(py|sh|md)$|^template/\.pre-commit-config\.yaml\.jinja$|^template/\.forge/code-shape-rules\.md\.jinja$|^template/\.forge/ci-and-checks\.md\.jinja$|^template/\.forge/feature-pipeline\.md\.jinja$|^template/\.forge/requirements-driven-changes\.md$|^template/\.forge/process-and-evidence\.md\.jinja$|^template/\.agents/skills/forge-sync/SKILL\.md$|^template/\.agents/skills/implement/SKILL\.md$|^template/\.agents/skills/post-merge-review/SKILL\.md\.jinja$|^template/\.agents/skills/queue-sweep/SKILL\.md\.jinja$|^template/\.agents/skills/release-notes/SKILL\.md\.jinja$|^template/\.agents/skills/watch-main-ci/SKILL\.md\.jinja$|^template/\.forge/forge-overrides\.md$|^template/\.gitignore$|^template/.*(baseline|allowlist)[^/]*\.json(\.jinja)?$
@@ -307,12 +318,12 @@ repos:
       # below is the only place they run, directly against their source.
       - id: template-doc-tools-tests
         name: template doc-build tooling tests
-        entry: python3 -m unittest discover -s template/docs/tools/tests -p 'test_*.py'
+        entry: python3 scripts/run_guard_tests.py -s template/docs/tools/tests -p 'test_*.py'
         language: system
         pass_filenames: false
         files: ^template/docs/tools/.*\.py$
 
-      # pass_filenames: false and a full-tree-scanning script (self-review part 6)
+      # pass_filenames: false and a full-tree-scanning script (self-review's gate-scope module)
       # so that editing this checker's own patterns re-checks every tracked
       # file, not just the checker's own source.
       - id: no-snapshot-assertions
@@ -381,6 +392,29 @@ repos:
         language: system
         pass_filenames: false
         files: ^(CLAUDE\.md|AGENTS\.md|\.forge/.*\.md|scripts/check_forge_entrypoint\.py)$
+        always_run: true
+
+      # Not stdlib (PyYAML), so language: python; GitHub silently skips a
+      # workflow file that does not parse, see check_workflow_yaml.py.
+      - id: workflow-yaml
+        name: workflow files parse as YAML
+        entry: python3 scripts/check_workflow_yaml.py
+        language: python
+        additional_dependencies: [pyyaml==6.0.2]
+        files: ^\.github/workflows/[^/]+\.ya?ml$
+
+      # Edits to forge-owned files against forge-manifest.json (upstream's
+      # render at `_commit`) and docs/forge-overrides.md; see
+      # check_forge_overrides_log.py. Offline. `files:` stays as a
+      # documentation hint, but always_run is what fires it, for the same
+      # deletion gap as `skills-lock`: pre-commit's staged-file list omits a
+      # deleted forge-owned file.
+      - id: forge-overrides-log
+        name: edits to forge-owned files are logged in docs/forge-overrides.md
+        entry: python3 scripts/check_forge_overrides_log.py check
+        language: system
+        pass_filenames: false
+        files: ^(forge-manifest\.json|docs/forge-overrides\.md|\.copier-answers\.yml)$
         always_run: true
 
       # Vendored-skill drift against skills-lock.json's recorded content

@@ -142,7 +142,7 @@ T13's control list also gains the filtered count, with no change of residual ris
 
 **Outside the repository, same session.** The builder hands the coordinator the text needed to retire the project instructions' line that has another repository's Main Health thread run this repository's post-merge review, in favour of Main Health TheForge. The builder doesn't edit the project settings.
 
-**Seam and guard test.** Prose only. There is no mechanical guard: this is a rule about which thread acts. Self-review part 9 (stale citations) greps for "whichever thread notices" and "no Main Health thread" across the repository.
+**Seam and guard test.** Prose only. There is no mechanical guard: this is a rule about which thread acts. Self-review core item 2 (stale citations) greps for "whichever thread notices" and "no Main Health thread" across the repository.
 
 **Threat-model delta.** Security: none. It changes which thread orchestrates a pass that already runs, and it grants no new access.
 
@@ -258,7 +258,7 @@ T13's control list also gains the filtered count, with no change of residual ris
 | Any doubt about `_subdirectory` counts everything | 1 | `UnfilterableSubdirectoryCountsEverything` |
 | Pathspec never precedes `--` | 1 | `PathspecFollowsTheSeparator` |
 | Existing drift behaviour unchanged | 1 | the existing `test_check_forge_drift.py` classes |
-| No stale "no owner" / "no Main Health" prose | 2 | self-review part 9 grep |
+| No stale "no owner" / "no Main Health" prose | 2 | self-review core item 2 grep |
 | Root is a valid forge consumer | 3 | `check_forge_entrypoint.py` on root; `check_retrofit_preconditions.py` now refuses |
 | Copier wrote no forge-source | 3, 4 | `git diff --name-only` against the I1 path list |
 | Every meta-rule mapped once | 3 | PR-body mapping table against today's headings |

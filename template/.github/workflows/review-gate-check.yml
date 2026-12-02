@@ -46,7 +46,7 @@ jobs:
         run: |
           gh pr view "$PR_NUMBER" --json body -q .body > /tmp/pr_body.txt
           gh api "repos/$REPO/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > /tmp/pr_files.txt
-      - name: "Check the Review: field against the review gate"
+      - name: "Check the PR body's template fields, and its Review: field against the review gate"
         run: python3 scripts/check_review_gate.py /tmp/pr_body.txt /tmp/pr_files.txt
       - name: Check the SDLC wording hold and integrator steps, if the answers file changed
         # Triggered by `.copier-answers.yml` appearing in the file list, not

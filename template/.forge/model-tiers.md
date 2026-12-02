@@ -20,6 +20,7 @@ A project that changes this mapping records the edit in `docs/forge-overrides.md
 | mechanical-tier | A fast, inexpensive small model | One obviously correct answer per task. |
 
 For Claude, that is the newest Opus for design-tier and review-tier, Sonnet for build-tier, and Haiku for mechanical-tier, referred to by alias so the mapping follows new releases.
+Also for Claude, Claude Code's `Agent` tool takes an alias (`opus`, `sonnet`, `haiku`) and can reject a full model identifier, while a tool that starts a whole thread can want the full identifier and reject the alias.
 
 ## Rules that follow from the tiers
 
@@ -27,6 +28,15 @@ For Claude, that is the newest Opus for design-tier and review-tier, Sonnet for 
 - A sub-agent reports the model it actually ran on, from its own system-prompt self-report; a tier alias is not trusted silently.
   A "current session" query (such as Claude Code's `get_session` with no id) run inside a dispatched sub-agent reports the *orchestrating* session's model, so it cannot stand in for the self-report, and a mismatch between the two is noted, not acted on (owner decision; first built on by post-merge-review's reviewer gate, `.agents/skills/post-merge-review/SKILL.md` step 4).
 - design-tier and review-tier may resolve to the same model and stay distinct tiers, because the two kinds of work are judged differently.
+
+## Dispatching a sub-agent
+
+Every sub-agent dispatch names the model its tier maps to; leaving it out is never allowed, because a dispatch with no model runs on the session's default, which is not the tier's model.
+The required effect is that the sub-agent runs on the tier's model and reports the model it ran on; the call succeeding proves neither.
+Harnesses disagree on how a model is named (an alias, or a full model identifier), and vendors keep changing it, so use whichever form the dispatch tool accepts.
+If the tool rejects one form, try the other, then confirm the result from the sub-agent's self-report.
+A sub-agent that reports a model below its tier is a failed dispatch: restart it on the right model, and record the tier it actually ran at.
+This holds for every tier (design, review, build and mechanical), and for a one-off thread started in place of a sub-agent.
 
 ## Other harnesses
 

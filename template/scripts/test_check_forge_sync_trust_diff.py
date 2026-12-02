@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_forge_sync_trust_diff  # noqa: E402
@@ -43,6 +44,14 @@ class RepoFixture(unittest.TestCase):
     and the executable-content paths) plus a consumer project directory.
     `_src_path` is the upstream's local filesystem path, so `source_url()`
     passes it through unchanged and the check needs no network."""
+
+    def assertFindingNames(self, output: str, key: str) -> None:
+        """A `finding:` line names `key`; the key appearing elsewhere (the printed diff) doesn't count."""
+        finding_lines = [line for line in output.splitlines() if line.startswith("finding:")]
+        self.assertTrue(
+            any(key in line for line in finding_lines),
+            f"no `finding:` line names {key}: {output!r}",
+        )
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -82,11 +91,12 @@ class RepoFixture(unittest.TestCase):
     def run_main(self, argv: list[str] | None = None) -> tuple[int, str]:
         os.chdir(self.project)
         import io
-        from contextlib import redirect_stdout
+        from contextlib import redirect_stderr, redirect_stdout
 
-        buf = io.StringIO()
-        with redirect_stdout(buf):
+        buf, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(err):
             code = check_forge_sync_trust_diff.main(argv or [])
+        self.stderr = err.getvalue()
         return code, buf.getvalue()
 
 
@@ -239,8 +249,7 @@ class NewMigrationsKeyIsFlaggedByName(RepoFixture):
         self.commit("add migrations")
         code, output = self.run_main()
         self.assertEqual(code, 1)
-        self.assertIn("_migrations", output)
-        self.assertIn("finding:", output)
+        self.assertFindingNames(output, "_migrations")
 
 
 class NewJinjaExtensionsKeyIsFlaggedByName(RepoFixture):
@@ -252,7 +261,7 @@ class NewJinjaExtensionsKeyIsFlaggedByName(RepoFixture):
         self.commit("add jinja extensions")
         code, output = self.run_main()
         self.assertEqual(code, 1)
-        self.assertIn("_jinja_extensions", output)
+        self.assertFindingNames(output, "_jinja_extensions")
 
 
 class CopierYamlOnlyUpstreamIsStillChecked(RepoFixture):
@@ -275,8 +284,7 @@ class CopierYamlOnlyUpstreamIsStillChecked(RepoFixture):
         self.commit("add migrations under copier.yaml")
         code, output = self.run_main()
         self.assertEqual(code, 1, output)
-        self.assertIn("_migrations", output)
-        self.assertIn("finding:", output)
+        self.assertFindingNames(output, "_migrations")
 
 
 class UnchangedUnsafeKeyIsNotReflagged(RepoFixture):
@@ -306,8 +314,7 @@ class UnsafeKeyValueOnlyChangeIsFlaggedByName(RepoFixture):
         self.commit("change the migration's own command, header line untouched")
         code, output = self.run_main()
         self.assertEqual(code, 1)
-        self.assertIn("finding:", output)
-        self.assertIn("_migrations", output)
+        self.assertFindingNames(output, "_migrations")
 
 
 class ExplicitNewRefIsRespected(RepoFixture):
@@ -323,18 +330,112 @@ class ExplicitNewRefIsRespected(RepoFixture):
         self.assertEqual(code, 0, f"diffing to the tag must not see the commit made after it: {output}")
 
 
+class CheckRaisesWhenGitDiffFails(RepoFixture):
+    """`check()` called directly, so `main`'s own history check cannot mask the defect."""
+
+    def test_an_unresolvable_old_revision_is_an_error_not_unchanged(self) -> None:
+        _write(self.upstream / "template" / "scripts" / "bootstrap.py", "print('changed')\n")
+        _git(self.upstream, "add", "-A")
+        self.commit("scripts change")
+        with self.assertRaises(ValueError):
+            check_forge_sync_trust_diff.check(self.upstream, "0" * 40, "HEAD")
+
+    def test_an_unresolvable_new_revision_is_an_error_not_unchanged(self) -> None:
+        with self.assertRaises(ValueError):
+            check_forge_sync_trust_diff.check(self.upstream, "HEAD", "0" * 40)
+
+
+class MainMapsAGitDiffFailureToExitTwo(RepoFixture):
+    def test_a_failing_diff_exits_two_with_no_record(self) -> None:
+        sha = self.seed_commit()
+        self.write_project(sha)
+        real_run_git = check_forge_sync_trust_diff.run_git
+
+        def failing_diff(args, timeout):
+            if "diff" in args:
+                return subprocess.CompletedProcess(args, 128, "", "fatal: bad revision")
+            return real_run_git(args, timeout)
+
+        with mock.patch.object(check_forge_sync_trust_diff, "run_git", failing_diff):
+            code, output = self.run_main()
+        self.assertEqual(code, 2)
+        self.assertNotIn("Trust diff:", output)
+        self.assertIn("fatal: bad revision", self.stderr)
+
+
+class CopierYmlChangeIsFlagged(RepoFixture):
+    def test_a_change_to_a_safe_key_still_flags_copier_yml(self) -> None:
+        sha = self.seed_commit()
+        self.write_project(sha)
+        _write(self.upstream / "copier.yml", "_tasks:\n  - echo hi\n")
+        _git(self.upstream, "add", "-A")
+        self.commit("copier.yml change")
+        code, output = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("--- copier.yml changed", output)
+        self.assertIn("changed: copier.yml", output)
+        self.assertNotIn("finding:", output)
+
+
+class WorkflowChangeIsFlagged(RepoFixture):
+    def test_a_change_under_the_workflows_directory_is_flagged(self) -> None:
+        sha = self.seed_commit()
+        self.write_project(sha)
+        _write(self.upstream / "template" / ".github" / "workflows" / "ci.yml", "name: ci\n")
+        _git(self.upstream, "add", "-A")
+        self.commit("workflow change")
+        code, output = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("template/.github/workflows/", output)
+
+
+class MissingAnswersKeysAreAnError(RepoFixture):
+    def test_an_answers_file_missing_either_key_exits_two(self) -> None:
+        for name, text in (("no _commit", f"_src_path: '{self.upstream}'\n"), ("no _src_path", "_commit: 'abc'\n")):
+            with self.subTest(name):
+                _write(self.project / ".copier-answers.yml", text)
+                code, _ = self.run_main()
+                self.assertEqual(code, 2)
+                self.assertIn("missing _src_path or _commit", self.stderr)
+
+
 class MissingAnswersFileIsAnError(RepoFixture):
     def test_no_copier_answers_file_exits_two(self) -> None:
         code, output = self.run_main()
         self.assertEqual(code, 2)
 
 
-class FlagLikeSrcPathIsRejected(RepoFixture):
-    def test_a_src_path_beginning_with_dash_is_refused(self) -> None:
-        _write(self.project / ".copier-answers.yml", "_src_path: '--upload-pack=evil'\n_commit: 'deadbeef'\n")
-        os.chdir(self.project)
-        code = check_forge_sync_trust_diff.main([])
+class CommitNotInUpstreamHistoryIsRefused(RepoFixture):
+    def test_a_commit_the_upstream_does_not_contain_exits_two_naming_the_history_check(self) -> None:
+        self.write_project("0" * 40)
+        code, output = self.run_main()
         self.assertEqual(code, 2)
+        self.assertNotIn("Trust diff:", output)
+        self.assertIn("is not in", self.stderr)
+        self.assertIn("history", self.stderr)
+
+
+class FlagLikeValueIsRejectedByTheGuard(RepoFixture):
+    """Each guarded value is flag-like on its own, the other two ordinary, and
+    the guard's own stderr message is asserted: exit 2 alone is also what a
+    downstream git failure produces."""
+
+    GUARD_MESSAGE = "a value begins with '-'; refusing to treat it as a git argument"
+
+    def _assert_guard_refuses(self, src_path: str, commit: str, argv: list[str]) -> None:
+        _write(self.project / ".copier-answers.yml", f"_src_path: '{src_path}'\n_commit: '{commit}'\n")
+        code, _ = self.run_main(argv)
+        self.assertEqual(code, 2)
+        self.assertIn(self.GUARD_MESSAGE, self.stderr)
+
+    def test_a_src_path_beginning_with_dash_is_refused(self) -> None:
+        self._assert_guard_refuses("--upload-pack=evil", "deadbeef", [])
+
+    def test_a_commit_beginning_with_dash_is_refused(self) -> None:
+        self._assert_guard_refuses(str(self.upstream), "--output=evil", [])
+
+    def test_a_new_ref_beginning_with_dash_is_refused(self) -> None:
+        self._assert_guard_refuses(str(self.upstream), "deadbeef", ["--new=--output=evil"])
 
 
 if __name__ == "__main__":
