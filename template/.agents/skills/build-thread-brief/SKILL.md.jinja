@@ -43,6 +43,7 @@ This repository's own post-merge review tracker is {{ pmr_ref }}.
   A prose-only doc edit with no script to run and no regenerated file needs nothing beyond the standing pre-commit hook.
 - **Tests**: focused tests only: the files and areas the change touches, guard tests, and files that reference what changed.
   The full suite (`{{ test_command }}`) is Main Health's job; run it on a build thread only when genuinely needed, saying why in the status first.
+- **Reuse before you write**: before adding a helper, renderer, writer, check, mapping or hand-built data shape, search the codebase for an existing one that serves the same concern and reuse or extend it; a deliberate second copy states its reason at the site (`docs/principles.md`, "Don't repeat yourself"), and `/code-review`'s Standards axis checks it.
 - **Cost**: delegate mechanical sub-tasks (renames, stale-assertion sweeps, bulk find-and-fix, simple lookups) to mechanical-tier sub-agents.
   Do the substantive work and the self-review yourself, on build-tier.
 - **Model**: pass the tier's model explicitly on every sub-agent dispatch, review sub-agents included (`.forge/model-tiers.md`, "Dispatching a sub-agent"); a dispatch that names none runs on the session default.

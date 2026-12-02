@@ -217,7 +217,7 @@ Write one bullet per entry, each starting with where it goes:
 
 ```markdown
 Release note:
-- Enhancement / Exports: Added **CSV export** of the overdue-invoice report. (#<n>)
+- Enhancement / Exports: Added CSV export of the overdue-invoice report. (#<n>)
 - Bug fix / Exports: Large exports silently stopped at the first thousand rows. (#<n>)
 - Integrator: New setting `exports.max_rows` (default 50000). (#<n>)
 - Breaking: `exports.dir` became `exports.output_dir`; rename it in deployment configuration. (#<n>)
@@ -227,7 +227,7 @@ Each bullet ends with the issue number it traces to, in parentheses: the ticket'
 A bullet without one is an exception the release notes list, not a number they guess.
 
 - **Enhancement / \<area\>** and **Bug fix / \<area\>** are user entries (`release:user`), with the area taken from the project's list of user-facing areas (stage 0 writes this list into `CLAUDE.md`'s "This project's own rules" section).
-  Write what now exists with the key feature in bold, or the bug as it was, in the past tense.
+  Write the change's effect on the user, with no bold, or the bug as it was, in the past tense (`release-notes`, "Section shape").
 - **Integrator** and **Breaking** are integrator entries (`release:integrator`, plus `breaking`), naming the key, interface or endpoint and what an integrator must do.
 - A PR labelled `release:internal` writes `Release note: none`.
 

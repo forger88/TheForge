@@ -11,7 +11,7 @@
       "id": "803",
       "refs": [],
       "breaking": true,
-      "summary": "After syncing, a PR's `Review:` entry whose performer slot names no tier fails the review-gate check: add a tier (design-, review-, build- or mechanical-tier) to each entry in open PRs and in your own PR template."
+      "summary": "After syncing, a PR's `Review:` entry whose performer slot names no tier fails the review-gate check: add a tier (design-, review-, build- or mechanical-tier) to each entry in open PRs and in your own PR template; and check that `.forge/model-tiers.md` keeps its `<Model family> for <tier>-tier` phrase, because the tier check reads it and fails closed."
     },
     {
       "id": "811",
@@ -24,12 +24,6 @@
       "refs": [],
       "breaking": true,
       "summary": "From 2026-12-06 a PR's `Self-review:` entry must carry the six labelled clauses, or the review-gate check fails it. A project that restates the free-prose entry in its own PR template or `CLAUDE.md` should update it before then."
-    },
-    {
-      "id": "803",
-      "refs": [],
-      "breaking": false,
-      "summary": "After syncing, check that `.forge/model-tiers.md` keeps its `<Model family> for <tier>-tier` phrase, because the tier check reads it and fails closed."
     },
     {
       "id": "807",

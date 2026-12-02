@@ -1,0 +1,11 @@
+{
+  "version": "0.4.1",
+  "items": [
+    {
+      "id": "1014",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, `docs/software-development-lifecycle.md` carries a reworded SDLC-078: a risk you accept as a permanent boundary of the system's scope is no longer a known issue, while an accepted risk you may revisit still is; `forge-sync` holds the sync PR at this point until you approve the new wording (SDLC-117), but expect that hold, it is not a sync failure."
+    }
+  ]
+}

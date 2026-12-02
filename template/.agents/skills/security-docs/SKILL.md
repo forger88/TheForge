@@ -1,6 +1,6 @@
 ---
 name: security-docs
-description: "Produce, update, or reconcile a repo's STRIDE threat model and the rest of its security docs, in three modes: bootstrap (a repo with no threat model yet), delta (the security section of a design or a design-exit pass), and reconcile (bring an existing threat model current against the repo's head). Runs on design-tier. Use whenever a design, a design-exit Structure guidance, a release gate, or a post-merge security finding needs a security-doc write, rather than hand-writing one each time. Also governs the form of any other edit to a file under docs/security/."
+description: "Produce, update, or reconcile a repo's STRIDE threat model and the rest of its security docs, in three modes: bootstrap (a repo with no threat model yet), delta (the security section of a design or a design-exit pass), and reconcile (bring an existing threat model current against the repo's head). Runs on design-tier. Use whenever a design, a design-exit Structure guidance, a release gate, or a post-merge security finding needs a security-doc write, rather than hand-writing one each time. Also governs the form of any other edit to a file under docs/security/, and defines the one narrow exemption: a pure citation correction to the threat model, which needs no mode."
 disable-model-invocation: true
 ---
 
@@ -12,7 +12,7 @@ disable-model-invocation: true
 > A thread cannot switch its own model, which is why the gate stops and reports rather than continuing or switching itself.
 > Running on a model above the mapped one is not a problem: note it in one line and proceed.
 
-This applies to all three modes (`.forge/orchestration.md`, "Tier gate"), with no exception ("Tier", below).
+This applies to all three modes (`.forge/orchestration.md`, "Tier gate"), with no exception ("Tier", below); a citation correction ("Citation corrections (no mode)", below) is not a mode and is not gated.
 
 A repo's security docs (a STRIDE threat model, plus any companion docs: an authorization policy, a data-leakage-paths doc, upload or incident runbooks) are a contract like its architecture description.
 They describe the attack surface and controls **as they are now, plus the open gaps**, not an evolution story (`.forge/docs-describe-current-state.md`).
@@ -105,7 +105,46 @@ Two callers use it: a release gate that found the threat model stale against the
 6. Land it as its own ticketed docs PR (`Requirements: none (internal)`, citing the release ticket or the gap ticket that asked for it) and get it merged.
    This mode edits only the security docs, never code: a code weakness found along the way is a separate finding for whoever runs the review this reconcile serves.
 
+## Citation corrections (no mode)
+
+A citation correction to the threat model file is not a mode.
+Any tier may make it, in any PR, with no model gate and no sub-agent.
+
+An edit is a citation correction only when every changed token is a reference, and the edit re-points that reference to where the same, unchanged control, asset, threat or check now lives.
+A reference is one of:
+
+- a file path;
+- a symbol, function, hook or script name;
+- a line number (the preferred form is a symbol, but correcting an existing line number is allowed);
+- a section number or anchor;
+- an issue or PR link or title.
+
+Everything else is outside the exemption and runs in a mode at design-tier ("Tier", below).
+That includes any change to:
+
+- a security claim, control, asset, trust boundary, threat, entry point or STRIDE category;
+- a known-gap or accepted-risk row, including its tracking issue's status;
+- the "Last reconciled" or "Delta folded" lines;
+- adding or removing a row;
+- re-pointing a citation to a different mechanism, or to a symbol whose behaviour changed;
+- replacing a citation whose target no longer exists, which is reconcile mode's judgement (step 3), not a citation fix.
+
+On any doubt, the edit is not a citation correction.
+
+For example, a rate limiter's check moves unchanged from one module to another, and the register row's cited path changes with it: a citation correction.
+The same check is rewritten to enforce a different limit, and the row's wording must follow: not a citation correction, because the claim changed.
+
+The exemption covers the threat model file only.
+Every other file under `docs/security/` (runbooks and other companion docs) keeps running through a mode.
+
+The PR records that the exemption applied: its `Review:` entry names the file as "citation correction (security-docs exemption)".
+The Standards axis (full gate), or the self-review's "Governed artefacts" module where Standards missed it, checks every changed hunk in the file against this definition.
+A hunk outside the definition is a Must: it is a design-tier edit made below tier.
+The threat model stays on the full gate (`.forge/review-gate.md`), so a citation-only PR is still reviewed.
+No script checks the claim: the Standards axis's judgement is the only check.
+
 ## Tier
 
 All three modes run on **design-tier** (`.forge/orchestration.md`, "Capability tiers": security reasoning is a design-tier judgement, like design and architecture passes); `.forge/model-tiers.md` gives the model.
-Never run any mode on build-tier or lower: a threat model written without real security reasoning is decoration, not a contract anyone can rely on.
+A citation correction is not a mode and has no tier.
+Never run any mode on build-tier or lower, and never use the citation-correction exemption for an edit outside its definition: a threat model written without real security reasoning is decoration, not a contract anyone can rely on.

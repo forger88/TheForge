@@ -19,7 +19,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/code-review/SKILL.md",
-      "computedHash": "ca392ae62c63f4cd461367d43cf314e5fb77afa171f8d788c618551ad314b11f",
+      "computedHash": "f140293cf638663124558001dd04cb9fa92860ae7585b7d279a4f93eb49a1c1c",
       "ref": "13ea86f0b0"
     },
     "codebase-design": {
@@ -90,7 +90,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/implement/SKILL.md",
-      "computedHash": "aa4812d70431e84179b3190df6ff3260b9ebc61373bc902bd9c422ca6025f97a",
+      "computedHash": "d5fcc75bcf956258063a99c6c0566602386b8e28fe4eefd4bb6887b59264b5d7",
       "ref": "386d4ff719"
     },
     "implement-spec": {
@@ -104,7 +104,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
-      "computedHash": "b11bed013c42b3cba9fda351882b8705b27c2c00e14577ac9a96dba9c0cb831d",
+      "computedHash": "584960de812245495e0eacd5fb7c40c026ed442b5f657f96009e0c6086b69bd0",
       "ref": "321658273c"
     },
     "loop-me": {

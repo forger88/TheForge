@@ -43,6 +43,7 @@ On a public repository anyone can comment, so an untrusted note could add a PR t
   One red mutation proves only the rule it removed; crediting the whole file from it is itself the Must finding (`.agents/skills/tdd/SKILL.md`, "Guard-removal verification").
 - **Concurrency and lifecycle checklist.** Whenever a surviving line touches connections, pools, background tasks, sockets, locks, slots or claims, or per-session or per-connection cached state, run `.agents/skills/self-review/SKILL.md`'s "Concurrency and lifecycle (triggered)" against the surviving lines; its item 6 applies to every pending operation those lines add, not only a client await.
 - **Governed artefacts.** A surviving line in a file the artefact map lists (`.forge/agent-skills-and-reference.md`, "Artefacts and the skills that govern them") is checked against that file's governing skill, and its own Conventions section where it has one, as the self-review does (SDLC-119); a Conventions line contradicting the skill is a finding, and a break in form alone is a Should, never a Must, since nothing is broken.
+  A surviving line in `docs/security/threat-model.md` that its PR claimed as a citation correction is checked against `security-docs`' "Citation corrections (no mode)" section; a line outside that definition is a Must, since it is a design-tier edit made below tier.
 - Everything else follows the MoSCoW definitions in `.agents/skills/code-review/SKILL.md`.
 
 ## Security axis
@@ -60,6 +61,7 @@ Distinguish two shapes of finding:
 
 - The **code** is the problem (a weakened or missing control, new attack surface the threat model doesn't cover, a skipped Security part): grade and file it like any other finding.
 - A **security doc** is the one out of date (the code is fine, but a doc's statement about it no longer holds): file it as a **Should** (never a Must, since nothing is broken) whose ticket points at `.agents/skills/security-docs/SKILL.md`'s reconcile mode.
+  A finding that is only a stale citation, with the cited thing unchanged, may instead be ticketed as a build-tier citation correction (`security-docs`' "Citation corrections (no mode)" section).
   The pass never edits the doc itself, the same as it never edits code; bundle it with the run's other Should findings.
 
 Name this axis explicitly in each review sub-agent's brief (step 4); a brief that omits it gets a review that skips security entirely.

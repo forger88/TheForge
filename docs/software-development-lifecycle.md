@@ -837,8 +837,12 @@ merged since the last tag and their release-notes classifications.
 - **SDLC-077**: Every release's notes list its breaking changes
   explicitly, or say there are none.
 - **SDLC-078**: Every release's known issues list each parked accepted
-  gap a user or integrator could hit, and each open security gap from the
-  threat model.
+  gap a user or integrator could hit, including each accepted risk the
+  owner may revisit, and each open security gap from the threat model. A
+  risk the owner accepts as a permanent boundary of the system's scope is
+  not a known issue: its record and the owner's decision live in the
+  threat model, an ADR or the decisions log, and the guides describe it
+  wherever a user or integrator could hit it.
 - **SDLC-111**: A release tags `green`'s current tip by default. The
   owner may instead dispatch CI against, and tag, a newer commit `green`
   hasn't reached yet, when a release needs to include work not yet
