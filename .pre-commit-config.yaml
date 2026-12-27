@@ -45,7 +45,7 @@ repos:
         entry: scripts/check-no-issue-refs.sh
         language: script
         types: [text]
-        exclude: (^|/)THIRD_PARTY\.md$|(^|/)template/\.agents/skills/impeccable/|^\.copier-answers\.yml$|^\.forge/|^\.agents/skills/|^NOTICE\.md$|^docs/agents/(?!lessons\.md$|operational-constants\.md$)[^/]+\.md$|^scripts/project_init_checklist\.md$|^docs/release-notes\.md$
+        exclude: (^|/)THIRD_PARTY\.md$|(^|/)template/\.agents/skills/impeccable/|^\.copier-answers\.yml$|^forge-values\.yml$|^\.forge/|^\.agents/skills/|^NOTICE\.md$|^docs/agents/(?!lessons\.md$|operational-constants\.md$)[^/]+\.md$|^scripts/project_init_checklist\.md$|^docs/release-notes\.md$
       # docs/release-notes.md legitimately cites this repository's own merged
       # PR numbers (each entry cites its PR), so it gets the same warn-only treatment
       # the tagging procedure already used for the tag's notes file before
@@ -58,6 +58,16 @@ repos:
         language: script
         types: [text]
         files: ^docs/release-notes\.md$
+      # Shipped text never cites a TheForge ADR (or, outside markdown, a requirement ID) as if it were
+      # the consumer's own. The exclude mirrors copier.yml's _exclude, which test_check_no_forge_ids.py
+      # holds equal; widen one and the other follows.
+      - id: no-forge-ids
+        name: shipped text cites no unqualified TheForge ADR or requirement ID
+        entry: python3 scripts/check_no_forge_ids.py
+        language: system
+        types: [text]
+        files: ^template/
+        exclude: ^template/(scripts/test_(?!check_module_size\.py$|coverage_floor_answer\.py$)[^/]*\.py|docs/tools/tests/test_[^/]*\.py|\.forge/_macros\.jinja)$
       # Project-specific terms, read from $THEFORGE_DENYLIST_FILE,
       # ~/.theforge-denylist, or (the usual case now) this repository's own
       # committed .theforge-denylist (scripts/denylist-path.sh). Skips cleanly
@@ -73,7 +83,7 @@ repos:
         entry: scripts/check-denylist.sh
         language: script
         types: [text]
-        exclude: (^|/)template/\.agents/skills/impeccable/|^\.theforge-denylist$|^\.copier-answers\.yml$|^\.forge/|^\.agents/skills/|^NOTICE\.md$|^docs/agents/(?!lessons\.md$|operational-constants\.md$)[^/]+\.md$|^scripts/project_init_checklist\.md$
+        exclude: (^|/)template/\.agents/skills/impeccable/|^\.theforge-denylist$|^\.copier-answers\.yml$|^forge-values\.yml$|^\.forge/|^\.agents/skills/|^NOTICE\.md$|^docs/agents/(?!lessons\.md$|operational-constants\.md$)[^/]+\.md$|^scripts/project_init_checklist\.md$
       # The same two scans over each commit message as it is written, since a
       # message is never a staged file. Issue references only warn here: a
       # commit may cite this repository's own issues.
@@ -158,13 +168,23 @@ repos:
         pass_filenames: false
         always_run: true
       # Renders the template and runs the render's own guard-script tests and
-      # pre-commit hooks against it; see scripts/check-render.sh. always_run
-      # for the same deletion gap as skills-lock-template above, accepting the
-      # ~15-20s cost on every commit as the price of that.
+      # pre-commit hooks against it; see scripts/check-render.sh. A render takes
+      # several minutes, so it runs only on commits that can change it: pre-commit
+      # hands a hook the paths a commit adds or edits, never a deleted one, which
+      # check-render-deletions below covers.
       - id: check-render
         name: a freshly rendered project passes its own guards
         entry: scripts/check-render.sh
         language: script
+        pass_filenames: false
+        files: ^(copier\.yml|\.pre-commit-config\.yaml|template/.*|scripts/(check-render\.sh|test_check_render\.py|check_render_gate\.py|test_check_render_gate\.py))$
+      # The deletion gap check-render's files: trigger leaves: a commit that only deletes
+      # or renames away a trigger path hands no hook that path. Cheap (one git diff) unless
+      # a trigger path is gone and none survives.
+      - id: check-render-deletions
+        name: a commit that deletes a render input still passes the render
+        entry: python3 scripts/check_render_gate.py deletions
+        language: system
         pass_filenames: false
         always_run: true
       # template/scripts/check_pins.py ships one check until a consuming project's
@@ -179,20 +199,13 @@ repos:
         entry: python3 scripts/check_template_pins.py
         language: system
         pass_filenames: false
-        files: ^(template/\.devcontainer/devcontainer\.json\.jinja|template/\.github/workflows/.*|scripts/check_template_pins\.py|scripts/test_check_template_pins\.py)$
+        files: ^(template/\.devcontainer/devcontainer\.json\.jinja|template/\.github/workflows/.*|requirements-dev\.(in|txt)|scripts/check_template_pins\.py|scripts/test_check_template_pins\.py)$
 
       # --- Hooks TheForge renders for itself, same as any consumer (self-retrofit
       # part 2, slice 4): these check root content, disjoint from the
       # template/-scoped hooks above, so nothing here double-scans the same
       # file as a hook above (docs/forge-overrides.md's "TheForge meta-guard
       # hooks" entry, open item O1). ---
-
-      - id: check-branch-name
-        name: check branch name (not a session title)
-        entry: scripts/check_branch_name.sh
-        language: system
-        pass_filenames: false
-        always_run: true
 
       # Stage 0 replaces this placeholder with the project's real linters and
       # formatters (one hook per tool, each with a `files:` pattern at least as
@@ -228,25 +241,34 @@ repos:
       # The copier.yml/watch-main-ci/queue-sweep/doc-build-setup/bootstrap.py
       # alternatives fire test_local_full_suite_answers.py, since that guard
       # renders the whole template and checks the result against those files.
+      # The docs/adr/ alternative fires test_adr_numbers_unique.py, so a commit that adds or
+      # renames an ADR is checked for a shared number before it lands.
+      # The multi-repo feature's own files (donate.py, session-start.sh, the seeds, the donated list, the registry, the tests
+      # workflow, the PR template, the review-gate rule files) fire both this hook and template-scripts-tests, so their tests
+      # (test_donate, test_session_start_hook, test_multi_repo_*) run at commit time.
       # The template/scripts/ gate-script alternative fires
       # test_root_review_gate_matches_template.py, which pins the root gate copies to the template.
       - id: guard-script-tests
         name: guard script tests
-        entry: python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py'
+        entry: python3 scripts/select_guard_tests.py -s scripts -p 'test_*.py' --
         language: system
-        pass_filenames: false
-        files: ^scripts/.*\.(py|sh|json|md)$|^docs/release-notes\.md$|^docs/release-notes/[^/]*\.integrator-steps\.json$|^\.pre-commit-config\.yaml$|^\.copier-answers\.yml$|^copier\.yml$|^template/scripts/(check_review_gate|check_sdlc_wording_hold|check_sdlc_wording_changes|check_forge_sync_trust_diff|check_forge_sync_trust_record|check_integrator_steps|_git_subprocess|check_workflow_yaml|run_guard_tests)\.py$|^template/scripts/check_review_gate_premerge\.sh$|^\.forge/code-shape-rules\.md$|^\.forge/ci-and-checks\.md$|^\.forge/feature-pipeline\.md$|^template/\.agents/skills/(watch-main-ci|queue-sweep|doc-build-setup)/SKILL\.md(\.jinja)?$|^template/\.forge/(ci-and-checks|feature-pipeline)\.md\.jinja$|^template/scripts/bootstrap\.py$
+        pass_filenames: true
+        require_serial: true
+        files: ^scripts/.*\.(py|sh|json|md)$|^template/forge-values\.yml\.jinja$|^template/(\.forge|\.agents/skills)/.*\.jinja$|^\.forge/coordinator-core\.md$|^template/\.forge/coordinator-core\.md\.jinja$|^coordinator-core\.lock\.json$|^docs/release-notes\.md$|^docs/release-notes/[^/]*\.integrator-steps\.json$|^\.pre-commit-config\.yaml$|^\.copier-answers\.yml$|^copier\.yml$|^template/scripts/(check_review_gate|check_review_gate_lane|check_sdlc_wording_hold|check_sdlc_wording_changes|check_forge_sync_trust_diff|check_forge_sync_trust_record|check_integrator_steps|_git_subprocess|check_workflow_yaml|run_guard_tests|markers|threat_model_match|draft_pr_body|select_guard_tests|check_pr_closing_keywords)\.py$|^template/scripts/(check_known_issues|release_internal_count)\.py$|^template/\.github/workflows/review-gate-check\.yml$|^template/scripts/forge_values\.py$|^template/scripts/check_review_gate_premerge\.sh$|^\.agents/skills/(release-notes|implement-with-merge)/SKILL\.md$|^template/\.agents/skills/release-notes/SKILL\.md\.jinja$|^template/\.agents/skills/implement-with-merge/SKILL\.md$|^\.forge/code-shape-rules\.md$|^\.forge/ci-and-checks\.md$|^\.forge/feature-pipeline\.md$|^template/\.agents/skills/(watch-main-ci|queue-sweep|doc-build-setup)/SKILL\.md(\.jinja)?$|^template/\.forge/(ci-and-checks|feature-pipeline)\.md\.jinja$|^template/scripts/bootstrap\.py$|^docs/adr/[^/]*\.md$|^template/scripts/\{% if repo_mode == 'multi' %\}|^template/\.claude/hooks/|^template/\.forge/\{% if repo_mode == 'multi' %\}|^template/\{% if repo_mode == 'multi' %\}|^template/\.github/(workflows/tests\.yml|pull_request_template\.md)\.jinja$|^template/scripts/check_module_size\.py\.jinja$|^template/\.forge/(review-gate|never-default)\.md$|^template/instructing-agents\.md\.jinja$|^template/docs/(agents/(triage-labels|issue-tracker|coordinator-core-snippet|build-thread-setup)\.md\.jinja|agents/domain\.md|development/documentation-build\.md\.jinja)$
 
       # The template/ counterpart: template/scripts/test_*.py ships to no
       # project any more, so this is the only place most of them run
       # -- directly against the source they're written against, the same
       # shape template-doc-tools-tests already uses for docs/tools/tests/.
+      # It runs the template copy of the selector, so a change to the selector itself always
+      # runs the whole suite, as does any staged `.py` or `.sh` file, render input or file no test names that is not a direct child of template/scripts/.
       - id: template-scripts-tests
         name: template guard script tests
-        entry: python3 scripts/run_guard_tests.py -s template/scripts -p 'test_*.py'
+        entry: python3 template/scripts/select_guard_tests.py -s template/scripts -p 'test_*.py' --
         language: system
-        pass_filenames: false
-        files: ^template/scripts/.*\.(py|sh|md)$|^template/\.pre-commit-config\.yaml\.jinja$|^template/\.forge/code-shape-rules\.md\.jinja$|^template/\.forge/ci-and-checks\.md\.jinja$|^template/\.forge/feature-pipeline\.md\.jinja$|^template/\.forge/requirements-driven-changes\.md$|^template/\.forge/process-and-evidence\.md\.jinja$|^template/\.agents/skills/forge-sync/SKILL\.md$|^template/\.agents/skills/implement/SKILL\.md$|^template/\.agents/skills/post-merge-review/SKILL\.md\.jinja$|^template/\.agents/skills/queue-sweep/SKILL\.md\.jinja$|^template/\.agents/skills/release-notes/SKILL\.md\.jinja$|^template/\.agents/skills/watch-main-ci/SKILL\.md\.jinja$|^template/\.forge/forge-overrides\.md$|^template/\.gitignore$|^template/.*(baseline|allowlist)[^/]*\.json(\.jinja)?$
+        pass_filenames: true
+        require_serial: true
+        files: ^\.pre-commit-config\.yaml$|^template/scripts/.*\.(py|sh|md)$|^scripts/(check_known_issues|release_internal_count)\.py$|^template/\.pre-commit-config\.yaml\.jinja$|^template/\.forge/code-shape-rules\.md\.jinja$|^template/\.forge/ci-and-checks\.md\.jinja$|^template/\.forge/feature-pipeline\.md\.jinja$|^template/\.forge/requirements-driven-changes\.md$|^template/\.forge/process-and-evidence\.md\.jinja$|^template/docs/agents/issue-tracker\.md\.jinja$|^template/\.agents/skills/forge-sync/SKILL\.md$|^template/\.agents/skills/[^/]+/SKILL\.md(\.jinja)?$|^template/\.agents/skills/implement/SKILL\.md$|^template/\.agents/skills/post-merge-review/SKILL\.md\.jinja$|^template/\.agents/skills/queue-sweep/SKILL\.md\.jinja$|^template/\.agents/skills/release-notes/SKILL\.md\.jinja$|^template/\.agents/skills/watch-main-ci/SKILL\.md\.jinja$|^template/\.forge/forge-overrides\.md$|^template/\.gitignore$|^template/.*(baseline|allowlist)[^/]*\.json(\.jinja)?$|^template/scripts/\{% if repo_mode == 'multi' %\}|^template/\.claude/hooks/|^template/\.forge/\{% if repo_mode == 'multi' %\}|^template/\{% if repo_mode == 'multi' %\}|^template/\.github/(workflows/tests\.yml|pull_request_template\.md)\.jinja$|^template/scripts/check_module_size\.py\.jinja$|^template/\.forge/(review-gate|never-default)\.md$|^template/instructing-agents\.md\.jinja$
 
       # The size caps. The trigger includes the allowlist, so lowering an entry
       # alone re-runs the check.
@@ -367,7 +389,7 @@ repos:
         entry: python3 scripts/check_coordinator_core.py lock
         language: system
         pass_filenames: false
-        files: ^((template/)?(\.forge/(coordinator-core|orchestration|model-tiers|process-and-evidence|post-merge-review|feature-pipeline)\.md(\.jinja)?|docs/agents/triage-labels\.md(\.jinja)?|scripts/check_coordinator_core\.py)|coordinator-core\.lock\.json)$
+        files: ^((template/)?(\.forge/(coordinator-core|orchestration|model-tiers|process-and-evidence|post-merge-review|feature-pipeline|tickets-and-branches|main-health-patterns)\.md(\.jinja)?|docs/agents/triage-labels\.md(\.jinja)?|scripts/check_coordinator_core\.py)|coordinator-core\.lock\.json)$
 
       # Forge-owned rule files stay one sentence per line so `copier update`
       # merges conflict on one sentence, not a paragraph (.forge/forge-overrides.md).
@@ -392,6 +414,15 @@ repos:
         language: system
         pass_filenames: false
         files: ^(CLAUDE\.md|AGENTS\.md|\.forge/.*\.md|scripts/check_forge_entrypoint\.py)$
+        always_run: true
+
+      # always_run: a row removed from the threat model makes a citation in a
+      # different file stale, so the trigger cannot be a path filter.
+      - id: threat-model-citations
+        name: threat-model ID citations (no stale or reused T/G/A numbers)
+        entry: python3 scripts/check_threat_model_citations.py
+        language: system
+        pass_filenames: false
         always_run: true
 
       # Not stdlib (PyYAML), so language: python; GitHub silently skips a

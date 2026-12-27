@@ -1,20 +1,20 @@
 {
   "version": 1,
-  "codeword": "QUIET MEADOW",
+  "codeword": "MARSH LANTERN",
   "sections": {
     "Start-of-session self-check": [],
     "Your role": [
       {
         "path": ".forge/orchestration.md",
         "heading": "Roles",
-        "sha256": "d7e9f3c2a969b1199522e78d602ac123740c333edec5f2e92e0e46ea27fa40ee"
+        "sha256": "4f5c0dedb61c75331552e7eb53e936c91dede00aa71c08a224f47a6ae01775ef"
       }
     ],
     "Slots and the queue": [
       {
         "path": ".forge/orchestration.md",
         "heading": "Scheduling defaults",
-        "sha256": "46319fcfe1255a35815d5b924db5d9435b3ff8b7c870f0d3da1307e8a2fe7d98"
+        "sha256": "8d8edcfb815983cada267d5d8be737ae03b07e6a76b86d4c0ac077db7d9b0026"
       },
       {
         "path": "docs/agents/triage-labels.md",
@@ -22,9 +22,29 @@
         "sha256": "28cf46fe043d92ebc7d302539ed902449052c16b2bbe7230c63f976fe451b0c1"
       },
       {
+        "path": ".forge/tickets-and-branches.md",
+        "heading": "One branch per issue, taken fresh off main",
+        "sha256": "097f2e38358d076899799e3c3ede168158827e211da5391a4210c55f98874fc4"
+      },
+      {
+        "path": ".forge/tickets-and-branches.md",
+        "heading": "Closing keywords",
+        "sha256": "39d4371e43efa5686f64dbd2a4aa078e432cc4e279e052339cc94dc1cc659e87"
+      },
+      {
         "path": ".forge/feature-pipeline.md",
         "heading": "Stage 6: ticket it and queue it",
         "sha256": "d631b3bf6198ad176412e14b140cff6798bba07b59677c1d0fe27e25df367eba"
+      },
+      {
+        "path": ".forge/tickets-and-branches.md",
+        "heading": "A parent near the sub-issue cap continues in a linked parent (Default)",
+        "sha256": "48258f13a878fd5be33bcdb4bf9b54eefc5cf4031ff5e9ca2c514f04a900d8a8"
+      },
+      {
+        "path": ".forge/main-health-patterns.md",
+        "heading": "Escalation",
+        "sha256": "0cbc3a3dceb414fc1368b821f4de34fea628b111b06b3aadbdf7a3cbe53d873f"
       }
     ],
     "The label state machine": [
@@ -51,7 +71,7 @@
       {
         "path": "docs/agents/triage-labels.md",
         "heading": "`needs-decision`",
-        "sha256": "b556d6766a49505a5cf59d8e50da9aadccfd7e87d58e41a13bc5eef5de4236eb"
+        "sha256": "6c68f31710c34d538008049ddddaba3cc9d48a398a7bc1d8295add795e47f01c"
       },
       {
         "path": "docs/agents/triage-labels.md",
@@ -66,7 +86,12 @@
       {
         "path": "docs/agents/triage-labels.md",
         "heading": "Parking labels",
-        "sha256": "20e262890b63f3b9ca4b5fb1c790934aad275e6e98e45ed4076ab9c2b359fb77"
+        "sha256": "13ad5d5ac62953f3009e94b4d1b5bf4693da6608fdbbd0e6ab82c91d8b9cb20e"
+      },
+      {
+        "path": ".forge/tickets-and-branches.md",
+        "heading": "A parent near the sub-issue cap continues in a linked parent (Default)",
+        "sha256": "48258f13a878fd5be33bcdb4bf9b54eefc5cf4031ff5e9ca2c514f04a900d8a8"
       }
     ],
     "Routing and tiers": [
@@ -93,7 +118,7 @@
       {
         "path": ".forge/feature-pipeline.md",
         "heading": "Which capability tier runs which stage",
-        "sha256": "a4b78505adca8366cded01937a995140087d761d5419c1d01538c223860e6766"
+        "sha256": "b37088980da496530e89357eb7cfa0f846edfc6f0168a5611f800b21b0cc9acd"
       },
       {
         "path": ".forge/post-merge-review.md",
@@ -109,7 +134,7 @@
       {
         "path": "docs/agents/triage-labels.md",
         "heading": "State labels",
-        "sha256": "3405c3b4ecfc08f18936417f4e44ded42e41746e7694134f427ff00ac04a3425"
+        "sha256": "79e6e271b08e53dfd8b787317e95a10f870847774d397ba23b50fa8ab3f4d9e5"
       }
     ],
     "Owner approvals": [
@@ -121,12 +146,12 @@
       {
         "path": ".forge/process-and-evidence.md",
         "heading": "Evidence: where each record lives (Default)",
-        "sha256": "a31d1f717615f34ae6e3f70a1e8f5f60ed67a57168e464b58a3ceacc2e5d5200"
+        "sha256": "9c2136ebea2388460e43bcd818f09fe8e9d787eb79d598c8063f8fb5fb4fd0b1"
       },
       {
         "path": ".forge/process-and-evidence.md",
         "heading": "Releases",
-        "sha256": "6e883a133771800644ca64350b59c6ef98ad95dc3bc594ecb6b33e9d6720f574"
+        "sha256": "17ebd420e9bdbab05299f704215a31662198fb3a2a4dab2792dde430752b4f00"
       },
       {
         "path": ".forge/feature-pipeline.md",
@@ -141,7 +166,12 @@
       {
         "path": ".forge/post-merge-review.md",
         "heading": "Findings",
-        "sha256": "09cd6b1e6b908faf02eb7368babd8fce2dfcdb040d7cc3d6237811cd8fbc99c5"
+        "sha256": "a4b835ef0bf5d00ca3625de7e28a1468e15b21bfb7760660037fbf9bb42c5927"
+      },
+      {
+        "path": ".forge/post-merge-review.md",
+        "heading": "A finding is fixed where it was found (Default)",
+        "sha256": "948ec2772c4fb61cb1328c768c9fcd1d881eb0fa90d211020853d602415d9d4f"
       }
     ],
     "Project instructions": [],

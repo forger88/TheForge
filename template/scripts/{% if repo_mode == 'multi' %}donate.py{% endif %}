@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Donation (TheForge's ADR-0019): the primary repo gives every registered companion repo its donated files, by pull request.
+
+Interface contract:
+- `python3 scripts/donate.py init <owner/name> --ticket N [--path P]`, `push --ticket N` and `check`, run from the primary
+  repo's root, which must be a primary-role checkout. `--ticket` is the primary-repo issue that backs the donation
+  (`.forge/tickets-and-branches.md`: every merge is backed by a ticket).
+- `push` handles each row of `forge-companions.json` in turn: it clones the companion into a temporary directory,
+  copies the paths in `.forge/donated-files.txt` (a file that already matches is unchanged), commits them on the branch
+  `forge-donation/<primary commit>` under a bot identity, opens a pull request, runs the same byte comparison the
+  companion's `donated-files` hook runs, and merges with squash. It never pushes `main`.
+- One companion's failure is recorded and the loop goes on. Output is one `<repo>: <outcome>` line per companion, and
+  the exit status is 1 if any companion failed.
+- `init` registers a companion: it donates the donated set plus the push-once seeds (`CLAUDE.md`, `forge-values.yml`
+  and the four per-repo `docs/agents/` docs) as one pull request, refuses a companion that already holds any seed, and adds the registry
+  row only once that pull request has merged. It commits the registry row on a new branch `register-companion-<name>` cut from the clean `main`, leaving `main` untouched for the caller to push and open as a pull request.
+- A donated path or seed that is, or sits under, a symlink in the primary is refused for every command, and every donated file and
+  seed is read from the reviewed commit, never the working tree, so a symlink or an edit swapped in during a run is never donated.
+- The companion's five tracker numbers (`pmr_ref` and the other `*_ref` keys) are seeded empty, never copied from the primary,
+  and `init` prints `BOOTSTRAP_NOTE`: run `scripts/bootstrap.py` in the companion to create its labels and trackers.
+- `check` is read-only and prints `matches` or `differs` per companion; it exits 1 only when a companion could not be
+  checked.
+- The token is `GITHUB_TOKEN`, used only in the clone URL and the REST calls; every message passes through `redact`.
+- Standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, cast
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_donated_files  # noqa: E402
+import check_review_gate  # noqa: E402
+import forge_values  # noqa: E402
+from _git_subprocess import authenticated_url, clean_git_env, run_git  # noqa: E402
+from bootstrap import GitHub  # noqa: E402
+
+BOT_NAME = "forge-donation"
+BOT_EMAIL = "forge-donation@noreply.invalid"  # reserved TLD: credits no GitHub account
+BRANCH_PREFIX = check_review_gate.DONATION_BRANCH_PREFIX
+BASE_BRANCH = "main"
+SEED_DIR = Path(".forge") / "companion"
+SEEDS = {
+    "CLAUDE.md.seed": "CLAUDE.md",
+    "forge-values.yml.seed": "forge-values.yml",
+    **{f"{name}.md.seed": f"docs/agents/{name}.md" for name in ("lessons", "operational-constants", "testing-tools", "requirement-coverage")},
+}
+GIT_TIMEOUT = 300
+PLACEHOLDER_RE = re.compile(r"\{\{ ([A-Za-z_]\w*) \}\}")
+SETUP_NOTE = (
+    "Companion setup: a developer working inside the companion approves its external imports once, through the "
+    "harness's own prompt or settings toggle; the alternative is to start sessions from the folder that holds the "
+    "sibling checkouts, where the import is not external. A session in a linked worktree that is not a sibling of the primary "
+    "needs FORGE_PRIMARY_ROOT set, or an absolute import, for the harness import to load there. donate.py never edits a developer's harness settings."
+)
+BOOTSTRAP_NOTE = (
+    "Companion trackers: its tracker numbers start empty. After the donation merges, run `GITHUB_TOKEN=<token> python3 scripts/bootstrap.py` "
+    "in the companion to create its labels and standing trackers and record their numbers in its forge-values.yml."
+)
+
+
+class DonationError(Exception):
+    """A failure of one companion, with a message already safe to print."""
+
+
+@dataclass
+class Outcome:
+    repo: str
+    status: str
+    detail: str = ""
+
+    def line(self) -> str:
+        return f"{self.repo}: {self.status}" + (f" {self.detail}" if self.detail else "")
+
+
+@dataclass
+class Context:
+    root: Path
+    token: str
+    paths: list[str]
+    slug: str
+    sha: str
+    ticket: str = ""
+    remote_url: Callable[[str], str] = lambda repo: f"https://github.com/{repo}.git"
+    github: Callable[[str], GitHub] | None = None
+
+    def api(self, repo: str) -> GitHub:
+        return self.github(repo) if self.github else GitHub(self.token, repo, False)
+
+
+def redact(text: str, token: str) -> str:
+    return text.replace(token, "***") if token else text
+
+
+def require_repo(repo: str) -> None:
+    """Raises `DonationError` unless `repo` is an `owner/name` reference."""
+    problem = forge_values.repo_ref_problem(repo)
+    if problem:
+        raise DonationError(f"{repo!r} is not an owner/name repository: {problem}")
+
+
+def git(ctx: Context, cwd: Path | None, *args: str) -> str:
+    """Runs git, in `cwd` when given; raises DonationError carrying redacted output on failure."""
+    command = ["git", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
+    command += (["-C", str(cwd)] if cwd else []) + list(args)
+    result = run_git(command, GIT_TIMEOUT)
+    if result.returncode != 0:
+        raise DonationError(redact(f"git {args[0]} failed: {(result.stderr + result.stdout).strip()}", ctx.token))
+    return result.stdout.strip()
+
+
+def inside(base: Path, relative: str) -> Path:
+    """`base / relative`, refused when it resolves outside `base`, is or sits under a symlink, or is git metadata."""
+    target = (base / relative).resolve()
+    if base.resolve() not in target.parents:
+        raise DonationError(f"{relative} resolves outside the companion clone")
+    link = check_donated_files.symlinked_component(base, relative)
+    if link:
+        raise DonationError(f"{relative} is, or sits under, the symlink {link} in the companion clone; only regular paths are written")
+    if any(part.lower() == ".git" for part in Path(relative).parts):
+        raise DonationError(f"{relative} is under .git; a donation never writes git metadata")
+    return target
+
+
+def render_seed(text: str, values: dict[str, str], yaml_quoted: bool = False) -> str:
+    """Fills `{{ key }}`; `yaml_quoted` doubles single quotes in each value, for a seed that wraps placeholders in single quotes."""
+
+    def fill(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key not in values:
+            raise ValueError(f"a seed uses {{{{ {key} }}}}, which this repo's forge-values.yml does not carry")
+        return values[key].replace("'", "''") if yaml_quoted else values[key]
+
+    return PLACEHOLDER_RE.sub(fill, text)
+
+
+def committed_file(root: Path, sha: str, relative: str) -> tuple[bytes, bool]:
+    """`relative`'s bytes at commit `sha` of the repo at `root`, and whether it is executable; refuses anything but a regular file.
+
+    Reads the object, never the working tree, so a file swapped after the run's checks cannot reach a donation.
+    """
+    try:
+        entry = run_git(["git", "-C", str(root), "ls-tree", sha, "--", relative], GIT_TIMEOUT).stdout.strip()
+        if not entry.startswith(("100644 blob ", "100755 blob ")):
+            raise DonationError(f"{relative} is not a regular file at the reviewed commit {sha[:12]}")
+        # run_git decodes its output as text; a donated file's bytes must reach the companion unchanged.
+        blob = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "blob", entry.split()[2]], capture_output=True, timeout=GIT_TIMEOUT, env=clean_git_env(), check=True
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as err:
+        raise DonationError(f"could not read {relative} at the reviewed commit {sha[:12]}: {type(err).__name__}") from err
+    return blob, entry.startswith("100755")
+
+
+def seed_texts(root: Path, values: dict[str, str], sha: str) -> dict[str, str]:
+    """Target path -> rendered text for each push-once seed, read from commit `sha`; refuses a seed that is, or sits under, a symlink."""
+    for name in SEEDS:
+        link = check_donated_files.symlinked_component(root, (SEED_DIR / name).as_posix())
+        if link:
+            raise DonationError(f"the seed {name} is, or sits under, the symlink {link} in the primary; only regular files are donated")
+
+    def text(name: str) -> str:
+        try:
+            return committed_file(root, sha, (SEED_DIR / name).as_posix())[0].decode()
+        except UnicodeDecodeError as err:
+            raise DonationError(f"the seed {name} is not valid UTF-8") from err
+
+    return {target: render_seed(text(name), values, yaml_quoted=target == forge_values.VALUES_FILE) for name, target in SEEDS.items()}
+
+
+def pull_request_body(ctx: Context) -> str:
+    fields = check_review_gate.load_pr_template_fields(ctx.root / ".github" / "pull_request_template.md")
+    known = {
+        "Before": "this repo's donated files differ from the primary repo's",
+        "After": f"they equal the primary repo's {ctx.sha[:12]}, byte for byte",
+        "How": "`donate.py` copied the paths in the primary's `.forge/donated-files.txt`, and nothing else",
+        "Ticket": f"{ctx.slug}#{ctx.ticket}",
+        "Policy": f"{ctx.slug}@{ctx.sha}",
+        "Review": check_review_gate.DONATION_REVIEW,
+    }
+    return "\n\n".join(f"{label}: {known.get(label, 'n/a (donation from the primary repo)')}" for label, _ in fields) + "\n"
+
+
+def open_or_find_pull_request(ctx: Context, repo: str, branch: str, title: str) -> tuple[int, str]:
+    api = ctx.api(repo)
+    owner = repo.split("/")[0]
+    existing = cast(list, api.call("GET", f"/repos/{repo}/pulls?head={owner}:{branch}&state=open")[0])
+    if existing:
+        return int(existing[0]["number"]), str(existing[0].get("html_url", ""))
+    made = cast(dict, api.call("POST", f"/repos/{repo}/pulls", {"title": title, "head": branch, "base": BASE_BRANCH, "body": pull_request_body(ctx)})[0])
+    return int(made["number"]), str(made.get("html_url", ""))
+
+
+def merge(ctx: Context, repo: str, number: int, head_sha: str) -> None:
+    done = cast(dict, ctx.api(repo).call("PUT", f"/repos/{repo}/pulls/{number}/merge", {"merge_method": "squash", "sha": head_sha})[0])
+    if not done.get("merged"):
+        raise DonationError(f"the merge of pull request {number} was refused")
+
+
+def differing(ctx: Context, clone: Path) -> list[str]:
+    """Donated paths whose content committed at the clone's HEAD (what a merge takes) is not the primary's at `ctx.sha`.
+
+    Compares committed objects on both sides (`check_donated_files.differences_at`), never a working-tree file.
+    """
+    try:
+        return check_donated_files.differences_at(clone, "HEAD", ctx.root, ctx.sha, ctx.paths)
+    except ValueError as err:
+        raise DonationError(f"could not compare the donated files: {err}") from err
+
+
+def clone_companion(ctx: Context, repo: str, clone: Path) -> None:
+    git(ctx, None, "clone", "--quiet", "--", authenticated_url(ctx.remote_url(repo), ctx.token), str(clone))
+
+
+def push_one(ctx: Context, repo: str, seeds: dict[str, str] | None = None) -> Outcome:
+    """Donates to one companion, returning `merged`, `unchanged` or `failed`; the clone is always removed."""
+    work = Path(tempfile.mkdtemp(prefix="forge-donation-"))
+    clone = work / "clone"
+    try:
+        require_repo(repo)
+        clone_companion(ctx, repo, clone)
+        for target in seeds or {}:
+            if (clone / target).exists():
+                raise DonationError(f"{target} already exists in {repo}; init never overwrites a companion's own file")
+        if not differing(ctx, clone) and not seeds:
+            return Outcome(repo, "unchanged")
+        branch = f"{BRANCH_PREFIX}{ctx.sha[:12]}"
+        git(ctx, clone, "checkout", "-q", "-b", branch)
+        for path in ctx.paths:
+            destination = inside(clone, path)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            content, executable = committed_file(ctx.root, ctx.sha, path)
+            destination.write_bytes(content)
+            destination.chmod(0o755 if executable else 0o644)
+        for target, text in (seeds or {}).items():
+            destination = inside(clone, target)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(text)
+        git(ctx, clone, "add", "--", *ctx.paths, *(seeds or {}))
+        subject = f"Donate the primary repo's forge files at {ctx.sha[:12]}"
+        message = f"{subject}\n\nPrimary commit: {ctx.slug}@{ctx.sha}\nTicket: {ctx.slug}#{ctx.ticket}"
+        git(ctx, clone, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}", "commit", "-q", "-m", message)
+        git(ctx, clone, "push", "-q", "origin", f"+refs/heads/{branch}:refs/heads/{branch}")
+        number, url = open_or_find_pull_request(ctx, repo, branch, subject)
+        left = differing(ctx, clone)
+        if left:
+            raise DonationError(f"the donated files still differ after the copy: {', '.join(left)}")
+        merge(ctx, repo, number, git(ctx, clone, "rev-parse", "HEAD"))
+        return Outcome(repo, "merged", url)
+    except Exception as err:  # noqa: BLE001 -- one companion's failure must not stop the others
+        return Outcome(repo, "failed:", redact(str(err), ctx.token))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def check_one(ctx: Context, repo: str) -> Outcome:
+    work = Path(tempfile.mkdtemp(prefix="forge-donation-"))
+    try:
+        require_repo(repo)
+        clone_companion(ctx, repo, work / "clone")
+        return Outcome(repo, "differs" if differing(ctx, work / "clone") else "matches")
+    except Exception as err:  # noqa: BLE001 -- the same per-companion isolation as push_one
+        return Outcome(repo, "failed:", redact(str(err), ctx.token))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def primary_context(root: Path, ticket: str, need_token: bool) -> Context:
+    """The run's inputs, refusing anything that is not a clean `main` checkout of a primary repo."""
+    if forge_values.role(root) != "primary":
+        raise DonationError(f"this repo's role is {forge_values.role(root)!r}; only a primary repo donates")
+    token = os.environ.get("GITHUB_TOKEN", "")
+    if need_token and not token:
+        raise DonationError("GITHUB_TOKEN is not set")
+    values = forge_values.read_values(root)
+    if not values.get("repo_owner") or not values.get("repo_name"):
+        raise DonationError("forge-values.yml has no repo_owner and repo_name")
+    probe = Context(root, token, [], f"{values['repo_owner']}/{values['repo_name']}", "", ticket)
+    if git(probe, root, "rev-parse", "--abbrev-ref", "HEAD") != BASE_BRANCH or git(probe, root, "status", "--porcelain"):
+        raise DonationError(f"the primary checkout must be a clean {BASE_BRANCH}: donating reviewed content only")
+    probe.sha = git(probe, root, "rev-parse", "HEAD")
+    probe.paths = forge_values.donated_paths(root)
+    for donated in probe.paths:
+        link = check_donated_files.symlinked_component(root, donated)
+        if link:
+            raise DonationError(f"{donated} is, or sits under, the symlink {link} in the primary; only regular files are donated")
+    return probe
+
+
+def rows(root: Path) -> list[str]:
+    try:
+        return [str(row["repo"]) for row in forge_values.registered_companions(root)]
+    except (KeyError, TypeError, ValueError) as err:
+        raise DonationError(f"{forge_values.REGISTRY_FILE} is malformed: {err!r}") from err
+
+
+def report(outcomes: list[Outcome]) -> int:
+    for outcome in outcomes:
+        print(outcome.line())
+    return 1 if any(outcome.status.startswith("failed") for outcome in outcomes) else 0
+
+
+def register_on_branch(ctx: Context, branch: str, row: dict[str, object]) -> None:
+    """Commits the registry row on a new branch cut from the clean `main`, so `main` stays clean for the next run."""
+    git(ctx, ctx.root, "checkout", "-q", "-b", branch)
+    registry = ctx.root / forge_values.REGISTRY_FILE
+    data = json.loads(registry.read_text()) if registry.is_file() else {"companions": []}
+    data["companions"].append(row)
+    registry.write_text(json.dumps(data, indent=2) + "\n")
+    git(ctx, ctx.root, "add", "--", forge_values.REGISTRY_FILE)
+    message = f"Register companion {row['repo']}\n\nTicket: {ctx.slug}#{ctx.ticket}"
+    git(ctx, ctx.root, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}", "commit", "-q", "-m", message)
+
+
+def init(ctx: Context, repo: str, path: str) -> int:
+    if forge_values.repo_ref_problem(repo) or Path(path).is_absolute():
+        raise DonationError(f"{repo!r} with path {path!r} is not a registrable companion")
+    if repo.lower() in [existing.lower() for existing in rows(ctx.root)]:
+        raise DonationError(f"{repo} is already in {forge_values.REGISTRY_FILE}")
+    owner, name = repo.split("/")
+    primary_path = os.path.relpath(ctx.root, (ctx.root / path).resolve()).replace(os.sep, "/")
+    values = {**forge_values.read_values(ctx.root), "repo_owner": owner, "repo_name": name, "primary_repo": ctx.slug, "primary_path": primary_path}
+    outcome = push_one(ctx, repo, seed_texts(ctx.root, values, ctx.sha))
+    if outcome.status == "merged":
+        branch = f"register-companion-{name}"
+        try:
+            register_on_branch(ctx, branch, {"repo": repo, "path": path, "active": True})
+        except DonationError as err:
+            print(f"The donation to {repo} merged but its registry row was not committed ({err}); add the row by hand.", file=sys.stderr)
+            return 1
+        print(f"Registered {repo} on the branch {branch} of the primary, with main untouched: push it, open its pull request, then return to main.")
+        print(SETUP_NOTE)
+        print(BOOTSTRAP_NOTE)
+    return report([outcome])
+
+
+def main(argv: list[str] | None = None, configure: Callable[[Context], None] | None = None) -> int:
+    """`configure` is a test seam: it may replace the context's remote URL and GitHub client before any work."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", type=Path, default=Path.cwd())
+    commands = parser.add_subparsers(dest="command", required=True)
+    init_parser = commands.add_parser("init")
+    init_parser.add_argument("repo")
+    init_parser.add_argument("--path", default=None)
+    init_parser.add_argument("--ticket", required=True)
+    push_parser = commands.add_parser("push")
+    push_parser.add_argument("--ticket", required=True)
+    commands.add_parser("check")
+    args = parser.parse_args(argv)
+    if args.command in ("init", "push") and not args.ticket.isdigit():
+        parser.error("--ticket takes an issue number")
+    try:
+        ctx = primary_context(args.root.resolve(), getattr(args, "ticket", ""), args.command != "check")
+        if configure:
+            configure(ctx)
+        if args.command == "init":
+            return init(ctx, args.repo, args.path or f"../{args.repo.split('/')[-1]}")
+        if args.command == "push":
+            return report([push_one(ctx, repo) for repo in rows(ctx.root)])
+        return report([check_one(ctx, repo) for repo in rows(ctx.root)])
+    except (DonationError, OSError, ValueError) as err:
+        print(f"DONATION REFUSED: {err}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

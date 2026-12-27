@@ -34,7 +34,12 @@ This is the one canonical list; `queue-sweep` check 4 and the coordinator core p
 `needs-decision` also satisfies the check by itself on a ticket the owner must decide, and a `wontfix` ticket is normally closed.
 
 **A routing or queue label** says who takes a ticket or how it is queued, and never satisfies the check alone: `queued`, `in-flight`, `main-health`.
-Neither do `epic`, the category roles `bug` and `enhancement`, `breaking` or the `release:*` labels.
+Neither do the category roles `bug` and `enhancement`, `breaking` or the `release:*` labels.
+
+**`epic` is a state label only for a feature pipeline tracker**, an open issue labelled `epic` whose body has a line that is exactly `## Feature pipeline` (the checklist section `feature-pipeline` job (a) writes).
+On such a tracker `epic` is its state label, and after stage 3 it carries no other state label, except where stage 3's single-ticket discernment gives it `ready-for-build`.
+The standing trackers `.forge/tickets-and-branches.md` names, every continuation of them, and any issue whose title starts `Post-merge review archive` are records, not work, and need no state label.
+Any other `epic`, such as a remediation bundle's parent, needs its own state label like any ticket.
 
 **Before choosing a state label, read the issue body and every comment on it, not the title.**
 A decision, a deferral or a request for information may already be recorded in a comment, and a label chosen from the title alone, `needs-decision` above all, has put the wrong block on a ticket whose decision was already made.
@@ -138,7 +143,7 @@ It stacks with a state label and with a deferral label (`hanging`, `deferred-acc
 There's no staleness threshold or escalation on the label itself.
 
 **Closing it**: the ticket stays blocked until the owner comments on it with a decision.
-A thread then records the outcome, quoting or summarising the owner's decision in a comment, and removes the label, either closing the ticket (the decision was to drop it) or leaving it with whatever label now reflects the decision (back to `ready-for-build`, `deferred-accepted-risk` for an accepted risk, `hanging` for a deferral, or `wontfix`).
+A thread then records the outcome, quoting or summarising the owner's decision in a comment, and removes the label, either closing the ticket (the decision was to drop it) or leaving it with whatever label now reflects the decision (back to `ready-for-build`, `deferred-accepted-risk` for an accepted risk the owner may revisit, closed `not_planned` for a risk accepted as a scope boundary, `hanging` for a deferral, or `wontfix`).
 Removing the label without that recorded outcome is a labelling bug.
 
 ## `needs-grilling`
@@ -187,6 +192,7 @@ A move between routing labels is always a replacement, never a bare removal; rem
 ## `epic`
 
 `epic` marks a parent issue whose sub-issues are the work: a feature's tracker, a remediation bundle's parent, or a standing tracker.
+Whether an `epic` needs a state label of its own is decided in "State labels" above.
 An epic has no closing PR, so it is closed by hand when its sub-issues complete, except for the standing trackers and for a feature tracker short of its own closing checks (`.forge/tickets-and-branches.md`; `.agents/skills/feature-pipeline/SKILL.md`, "Closing the tracker").
 
 ## Release-note labels
@@ -236,16 +242,20 @@ Every entry kind needs its label, and every label needs at least one entry.
 ## Parking labels
 
 Four labels park an issue instead of queuing it for a build: `hanging`, `deferred-accepted-risk`, `future` and `deferred-arch-finding`.
-Each has its own owner, parent epic and release-notes treatment; `hanging` and `deferred-accepted-risk` share the hanging epic and its treatment, and differ only in why the issue is parked.
+Each has its own owner, parent epic and release-notes treatment; `hanging` and `deferred-accepted-risk` share the hanging epic and its treatment, and differ in why the issue is parked and in their release-notes treatment.
 
 When the owner asks for a ticket and doesn't say which of now, `hanging` or `future` it is, any thread asks before filing it (`.forge/tickets-and-branches.md`, "Ask which state a requested ticket goes into").
 
 | Label | Means | Set by | Parent epic | Revisit trigger | In the release notes |
 |---|---|---|---|---|---|
 | `hanging` | A real, agreed gap that is deliberately not being worked now, deferred until a named point in time or condition. An accepted risk is never `hanging`; it is `deferred-accepted-risk`. | The owner only. | #342 | The hanging epic's revisit cadence, plus any `Revisit: YYYY-MM-DD` date or condition recorded in the issue itself. | Each open issue a user or integrator could hit becomes a **Known issues** entry. |
-| `deferred-accepted-risk` | A known risk the owner has explicitly decided to live with rather than fix (SDLC-107). It carries its `Risk:` line and the owner's recorded decision; a security risk's own record is its row in `docs/security/threat-model.md`'s accepted-risks section, and the ticket points at it. | The owner only, on a recorded decision: usually the outcome of a `needs-decision` ticket, or directly. | #342 | The hanging epic's revisit cadence, plus any `Revisit: YYYY-MM-DD` date or condition recorded in the issue itself; a revisit reopens the owner's decision, not the work. | Each open issue a user or integrator could hit becomes a **Known issues** entry. |
+| `deferred-accepted-risk` | A known risk the owner has explicitly decided to live with rather than fix, and may revisit (SDLC-107). It carries its `Risk:` line and the owner's recorded decision; a security risk's own record is its row in `docs/security/threat-model.md`'s accepted-risks section, and the ticket points at it. An open ticket of this label is a risk the owner may revisit; a risk with no ticket can be revisitable too. | The owner only, on a recorded decision: usually the outcome of a `needs-decision` ticket, or directly. | #342 | The hanging epic's revisit cadence, plus any `Revisit: YYYY-MM-DD` date or condition recorded in the issue itself; a revisit reopens the owner's decision, not the work. | Every open issue becomes a **Known issues** entry, with no exception an agent infers. A scope-boundary risk carries no label and no open ticket (below), so it is never an entry. |
 | `future` | An owner-raised or grilling-produced idea, not yet scheduled or scoped. Applied only when the owner says the idea is deferred; if their words don't say so or are unclear, ask whether it is for now or deferred before filing (SDLC-020). | The owner, or a grilling thread. | #341 | None. It moves only when the owner starts the feature pipeline on it, which removes the label and detaches it from the epic. | Left out. |
 | `deferred-arch-finding` | Provenance and status in one label: the issue was produced by a stage 8 architecture pass, a post-merge review run, or a builder's out-of-scope gap, and is not actioned right now. | A review pass's triage, or a builder's weak out-of-scope gap. Never set on an issue the owner raised directly. | #343 | None recorded; it is parked on priority, not on design. | The open ones make **one summary count line** in Known issues. Once an issue is actioned the label is removed entirely. |
+
+A risk the owner grades, in recorded words, a permanent boundary of the system's scope (one the owner will essentially never address) is a scope boundary, not a parked issue (SDLC-078, SDLC-107).
+Its ticket is closed `not_planned` with a comment quoting the owner's grade, and it is recorded in a decisions-log entry (or an ADR's Consequences when the boundary follows from an ADR), in the threat model's accepted-risks row with its Tracking cell reading `Scope boundary` for a security risk, and in the guide that describes the system's limits wherever a user or integrator could hit it.
+Only the owner sets the grade, and an existing `deferred-accepted-risk` ticket stays revisitable until the owner grades it otherwise; an agent unsure which applies asks.
 
 `future` is for ideas the owner raises or grilling produces: a candidate that needs its own scoping pass before implementation.
 It is a different population from the code-level findings an automated review pass defers (a stage 8 finding that is weak — neither Strong, worth an ADR, nor worth exploring as an open question — or a post-merge review or out-of-scope finding the owner parks after it is raised as an open question), which carry `deferred-arch-finding` under the architecture-findings epic instead and never carry `future`.
@@ -258,3 +268,8 @@ When a label is retired, list it here with what replaced it, so `queue-sweep` ch
 | Retired label | Replaced by |
 |---|---|
 | `ready-for-design` | `ready-for-structure` for the ticket-level meaning (behaviour specified, structure not decided); `ready-for-feature-design` for the feature-tracker meaning (stage 2 grilling done, stage 3 design not started). The old name is not given either new meaning, so a consuming project's open tickets still carrying `ready-for-design` from before this split don't quietly misroute after a sync. |
+
+## `post-merge-finding`
+
+A ticket a post-merge review run filed for a Must or Should finding carries this label, so `review-clean` can find it (`.agents/skills/post-merge-review/SKILL.md`, "The markers").
+It is a provenance label that never satisfies the state-label check alone, so the ticket also carries a state label, and it is added when the ticket is filed (a finding filed before the label existed gets it once, in the migration that introduced the markers).

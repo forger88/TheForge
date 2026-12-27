@@ -98,6 +98,8 @@ rather than a direct edit. Post the triage and any cards on the feature's
 issue, as a comment whose first line is the heading
 `## Stage 8 architecture pass` (`queue-sweep` check 1 parses this exact
 heading — don't change it) followed immediately by the record line
-(SDLC-098): `Stage 8 architecture pass — <this thread's session link> —
+(SDLC-098): `Stage 8 architecture pass — <session> —
 design-tier — <clean context>` (the record-shape order in
-`.forge/process-and-evidence.md`: review — performer — tier — context).
+`.forge/process-and-evidence.md`: review — performer — tier — context;
+`.forge/review-gate.md`, "A review record names its performer's real
+tier", defines `<session>`).

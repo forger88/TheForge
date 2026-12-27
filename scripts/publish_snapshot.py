@@ -18,6 +18,10 @@ hit shows the path.
 The public `main` accepts changes only through a pull request, so this script has
 no way to push it. The release tag goes on the commit the squash merge creates,
 which only exists after the merge, so tagging is a later, separate step.
+
+Hand-off: the output names the snapshot commit sha and its tree sha. The public repository
+deletes a merged branch, so any post-merge check compares against those printed values, never
+the `publish-<version>` branch.
 """
 
 from __future__ import annotations
@@ -73,10 +77,18 @@ def insert_release_notes_notice(text: str) -> str:
 REWRITES: dict[str, Callable[[str], str]] = {"docs/release-notes.md": insert_release_notes_notice}
 
 
+URL_USERINFO_RE = re.compile(r"(://)[^/\s]*@")
+
+
+def redact(text: str) -> str:
+    """Hide credentials embedded in a URL: a `--remote` may carry a token, and error text goes to stderr."""
+    return URL_USERINFO_RE.sub(r"\1***@", text)
+
+
 def run(cmd: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> str:
     out = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
     if out.returncode != 0:
-        raise PublishError(f"{' '.join(cmd[:3])} failed: {out.stderr.strip()[-500:]}")
+        raise PublishError(redact(f"{' '.join(cmd[:3])} failed: {out.stderr.strip()[-500:]}"))
     return out.stdout
 
 
@@ -173,7 +185,13 @@ def open_public(remote: str, dest: Path) -> bool:
     return False
 
 
-GITHUB_REMOTE_RE = re.compile(r"^(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
+# Every URL form a clone of a github.com repository takes: http, https, ssh and git schemes (optional userinfo, `www.` or
+# `ssh.` host prefix, and port; GitHub's alternate ssh host is `ssh.github.com:443`), and the scp-style `user@github.com:owner/repo`.
+GITHUB_REMOTE_RE = re.compile(
+    r"^(?:(?:https?|ssh|git)://(?:[^/\s]+@)?(?:www\.|ssh\.)?github\.com(?::\d+)?/|[\w.-]+@github\.com:)"
+    r"([\w.-]+/[\w.-]+?)(?:\.git)?/?$",
+    re.IGNORECASE,
+)
 
 
 def open_pull_request(remote: str, branch: str, version: str, files: int) -> str | None:
@@ -288,6 +306,7 @@ def publish(args: argparse.Namespace) -> int:
             print("publish_snapshot: the public repository already matches this release; nothing to publish.")
             return 0
         head = run(["git", "-C", str(public), "rev-parse", "HEAD"], env=env).strip()
+        snapshot_tree = run(["git", "-C", str(public), "rev-parse", "HEAD^{tree}"], env=env).strip()
         if args.dry_run:
             print(f"publish_snapshot: dry run, {len(files)} files scanned clean, local commit {head} not pushed.")
             return 0
@@ -297,6 +316,11 @@ def publish(args: argparse.Namespace) -> int:
         run(["git", "-C", str(public), "push", "origin", f"{branch}:refs/heads/{branch}"], env=isolated_env())
         verify_remote(args.remote, tmp, branch)
         print(f"publish_snapshot: pushed {head} ({len(files)} files) to {branch} and verified a fresh clone.")
+        print(
+            f"publish_snapshot: hand-off input: snapshot sha {head}, snapshot tree {snapshot_tree}. "
+            "After the merge, compare the tree of public main's head commit with the snapshot tree; "
+            f"do not read {branch}, the public repository deletes it on merge."
+        )
         try:
             url = open_pull_request(args.remote, branch, args.version, len(files))
         except PublishError as err:

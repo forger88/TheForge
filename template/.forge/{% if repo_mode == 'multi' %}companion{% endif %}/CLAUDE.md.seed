@@ -1,0 +1,22 @@
+# Working on {{ repo_name }}
+
+This repository is a companion of the project's primary repository, `{{ primary_repo }}`, checked out at `{{ primary_path }}`.
+The engineering-management system lives there, and this repository reads it from that checkout.
+
+## Forge rules load check (Never)
+
+In your first message of a session (a sub-agent: its first report), state in one line the two words from your loaded instructions on the lines labelled `Forge rules mid-check word:` and `End of forge rules — codeword:`.
+If you cannot find both lines in your loaded instructions, other than here, the forge rules did not load, whatever the harness is and whatever it says about imports.
+Then open that message with `FORGE RULES DID NOT LOAD` and name the missing line, send the same shout to the coordinator where one exists, and read `{{ primary_path }}/.forge/entrypoint.md` and every file it lists by hand so the work can go on.
+Repeat the shout's first line in every later reply until the owner says the load is fixed.
+Never guess the words, and never read them from the files in order to state them as if loaded.
+
+@{{ primary_path }}/.forge/entrypoint.md
+
+`.forge/`, `.agents/skills/`, `docs/principles.md` and the feature-pipeline tailoring resolve in the primary repo at `{{ primary_path }}`, and so do these shared reference docs: `docs/software-development-lifecycle.md`, `docs/process-map.md`, `docs/agents/triage-labels.md`, `docs/agents/issue-tracker.md`, `docs/agents/domain.md`, `docs/agents/skills-index.md`, `docs/agents/coordinator-core-snippet.md`, `docs/agents/build-thread-setup.md`, `docs/development/documentation-build.md`, `docs/development/release-process.md`, and the shared doc tooling under `docs/tools/`; every other path resolves in this repo.
+A session-start line beginning `FORGE PRIMARY CHECK FAILED:` is a hard stop: do no other work until the cause it names is fixed.
+A line saying donated files differ from the primary's usually means this repo is behind a donation: pull or merge this repo's `main` into your branch, because after a donation merges the session-start check and the `donated-files` commit hook fail in every clone and every branch cut before it until you do.
+If a pull does not clear it, the primary holds a donation that has not been pushed yet: tell whoever runs `donate.py push`.
+Any other cause the line names (for example the primary checkout missing, on the wrong repository, or not on a clean `main`) is fixed in the primary checkout.
+
+## This repo's own rules

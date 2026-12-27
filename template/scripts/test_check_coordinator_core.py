@@ -477,9 +477,6 @@ class ConstraintGuards(unittest.TestCase):
     def test_constraint_1_core_is_synced_through_the_entrypoint(self) -> None:
         self.assertTrue(_repo_path(".forge/coordinator-core.md").is_file())
         self.assertIn("coordinator-core.md", _repo_text(".forge/entrypoint.md"))
-        if (REPO / "template").is_dir():
-            self.assertTrue((REPO / "template" / ".forge" / "coordinator-core.md.jinja").is_file())
-            self.assertIn("coordinator-core.md", _repo_text("template/.forge/entrypoint.md"))
 
     def test_constraint_5_snippet_keeps_the_coordinator_only_wording(self) -> None:
         snippet = " ".join((ccc.snippet_text(_repo_text_raw("docs/agents/coordinator-core-snippet.md")) or "").split())
@@ -546,8 +543,18 @@ class ConstraintGuards(unittest.TestCase):
     def test_constraint_8_core_keeps_the_timer_helper_and_fails_loudly_sentences(self) -> None:
         core = _repo_text(".forge/coordinator-core.md")
         self.assertIn("## The 30-minute timer is essential", core)
-        self.assertIn("If you have no deferred-wake tool, start a one-off mechanical-tier thread", core)
+        self.assertIn("If you have no deferred-wake tool, start a mechanical-tier timer thread", core)
         self.assertIn("setup fails loudly", core)
+
+    def test_constraint_13_every_tick_asks_for_a_full_reload(self) -> None:
+        core = _repo_text(".forge/coordinator-core.md")
+        self.assertIn("Reload your coordinator core instructions now", core)
+        self.assertIn("Do no other work", core)
+        self.assertIn("starts with the full start-of-session self-check and then the 30-minute check", core)
+        self.assertIn("trigger every time, not only after a usage limit or a compaction", core)
+        self.assertIn("re-send the timer thread the brief below before anything else", core)
+        self.assertIn("joined or left each list since the last tick", core)
+        self.assertIn("the coordinator can lose its memory between ticks", core)
 
     def test_constraint_9_core_keeps_the_mechanical_tier_helper_sentence(self) -> None:
         core = _repo_text(".forge/coordinator-core.md")
@@ -568,8 +575,6 @@ class ConstraintGuards(unittest.TestCase):
 
     def test_bootstrap_checklist_pastes_the_snippet_not_the_retired_generator(self) -> None:
         paths = ["scripts/project_init_checklist.md", ".agents/skills/retrofit-existing-project/SKILL.md"]
-        if (REPO / "template").is_dir():
-            paths += ["template/scripts/project_init_checklist.md.jinja", "template/.agents/skills/retrofit-existing-project/SKILL.md"]
         for path in paths:
             text = _repo_text(path)
             self.assertIn("coordinator-core-snippet.md", text, path)
@@ -624,6 +629,24 @@ class LockTests(unittest.TestCase):
         self.source.write_text("# Rules\n\n## Beta\n\nOther.\n", encoding="utf-8")
         self.assertTrue(any("found 0 times" in p for p in ccc.lock_problems(self.core, lock, self.root)))
 
+    def test_a_source_heading_with_trailing_text_is_not_the_cited_heading(self) -> None:
+        """Guard: red if the heading is matched by prefix, so `## Alpha beta` stands in for the cited `## Alpha`."""
+        self.source.write_text("# Rules\n\n## Alpha beta\n\nDo the first thing.\n", encoding="utf-8")
+        _, problems = ccc.refresh_lock(self.core, None, self.root)
+        self.assertTrue(any("found 0 times" in p for p in problems), problems)
+
+    def test_a_longer_neighbouring_heading_does_not_make_the_cited_one_ambiguous(self) -> None:
+        """Guard: red if the heading is matched by prefix, so `## Alpha beta` counts as a second `## Alpha`."""
+        self.source.write_text(self.source.read_text().replace("## Beta", "## Alpha beta"), encoding="utf-8")
+        _, problems = ccc.refresh_lock(self.core, None, self.root)
+        self.assertEqual(problems, [])
+
+    def test_a_provenance_item_with_text_after_the_closing_quote_is_unreadable(self) -> None:
+        """Guard: red if the provenance item is matched by prefix, so trailing text after the quoted heading is ignored."""
+        core = self.core.replace('"Alpha"', '"Alpha" and more')
+        _, problems = ccc.refresh_lock(core, None, self.root)
+        self.assertTrue(any("cannot read provenance item" in p for p in problems), problems)
+
     def test_section_without_provenance_line_fails(self) -> None:
         core = self.core.replace("Condenses: none (authoritative)\n\n", "")
         self.assertTrue(any("no \"Condenses:\" provenance line" in p for p in ccc.lock_problems(core, self._lock(), self.root)))
@@ -669,24 +692,6 @@ class LockTests(unittest.TestCase):
         refreshed, problems = ccc.refresh_lock(self.core, [], self.root)  # type: ignore[arg-type]
         self.assertEqual(problems, [])
         self.assertIsNotNone(refreshed)
-
-    def test_shipped_template_core_carries_the_same_provenance_and_codeword(self) -> None:
-        template_core = REPO / "template" / ".forge" / "coordinator-core.md.jinja"
-        if not template_core.is_file():
-            self.skipTest("only TheForge's own repository has the template source")
-        root_text = (REPO / ".forge" / "coordinator-core.md").read_text(encoding="utf-8")
-        template_text = template_core.read_text(encoding="utf-8")
-        provenance = lambda text: [ln for ln in text.splitlines() if ln.startswith(ccc.PROVENANCE_PREFIX)]  # noqa: E731
-        self.assertEqual(provenance(root_text), provenance(template_text))
-        self.assertEqual(ccc.core_codeword(root_text), ccc.core_codeword(template_text))
-        self.assertEqual(ccc._mid_word(root_text), ccc._mid_word(template_text))
-
-    def test_committed_lock_matches_the_repository(self) -> None:
-        core_path, lock_path = REPO / ".forge" / "coordinator-core.md", REPO / "coordinator-core.lock.json"
-        if not (lock_path.is_file() and (REPO / "template").is_dir()):
-            self.skipTest("the lock is root-only and is not shipped to consumers")
-        problems = ccc.lock_problems(core_path.read_text(encoding="utf-8"), json.loads(lock_path.read_text(encoding="utf-8")), REPO / "template")
-        self.assertEqual(problems, [])
 
 
 def _repo_text_raw(relative: str) -> str:

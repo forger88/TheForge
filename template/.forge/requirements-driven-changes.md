@@ -47,7 +47,6 @@ Once the owner's explicit approval of that linked wording is recorded on the PR,
 
 The one exception: a spec-only PR whose wording is verified identical to wording the owner already explicitly approved on the originating issue may merge without a second approval, citing the approval comment it matches verbatim.
 
-Once the spec-only PR merges, the agent that opened it posts the merge's pending post-merge-review note on the tracker, in the form `.agents/skills/post-merge-review/SKILL.md`, "Pending reviews", gives.
 
 The implementation PR does not merge until every requirement it cites exists on `main` with the wording it implements.
 A bug fix restoring an existing requirement, or a status change recording what the code now does, needs no approval: update the status in the same PR.

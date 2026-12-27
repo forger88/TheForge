@@ -1,6 +1,6 @@
 ---
 name: queue-sweep
-description: "The queue-sweep procedure for forger88/TheForgeStaging: a report-only check for work that never got queued (stage 8 Strong findings, post-merge review Must/Should bundles, feature-pipeline checklist drift, unlabelled issues, un-handed-out ready tickets, overdue hanging items, orchestration-rule drift, process changes that cite no SDLC statement, open needs-decision tickets, an empty-looking queue, an overdue scheduled pass, a stale coordinator boot receipt). Use when asked to run a queue sweep, before cutting a release, or when told to check for un-queued work."
+description: "The queue-sweep procedure for forger88/TheForgeStaging: a report-only check for work that never got queued (stage 8 Strong findings, post-merge review Must/Should bundles, feature-pipeline checklist drift, unlabelled issues, un-handed-out ready tickets, overdue hanging items, orchestration-rule drift, process changes that cite no SDLC statement, open needs-decision tickets, an empty-looking queue, an overdue scheduled pass, a stale coordinator boot receipt, a parent issue near its sub-issue cap). Use when asked to run a queue sweep, before cutting a release, or when told to check for un-queued work."
 disable-model-invocation: true
 ---
 
@@ -13,7 +13,7 @@ Run the sweep in a mechanical-tier sub-agent, whatever tier the calling thread r
 This skill is the authorisation for spawning that sub-agent (SDLC-010).
 
 Every stage of this repo's pipeline (`.forge/feature-pipeline.md`, `post-merge-review` and the triage labels) writes a record the next one points at (a triage comment, a run log row, a checklist tick, a label), and each is a small, separate action that can be skipped without anything downstream failing loudly.
-A stage 8 Strong finding is called out but never ticketed; a post-merge review Must survives in an archive comment with no sub-issue; a checklist item is ticked by hand ahead of the state it describes; an issue sits with no label at all.
+A stage 8 Strong finding is called out but never ticketed; a post-merge review Must survives in an archive comment with no finding ticket; a checklist item is ticked by hand ahead of the state it describes; an issue sits with no label at all.
 This sweep catches that class of gap; it never fixes anything itself.
 
 ## Cadence
@@ -57,14 +57,17 @@ IDEAS=341
 HANGING=342
 ARCH=343
 LFS=344
+SP="python3 scripts/standing_parent.py"
 ```
+
+`$SP children <n> [--state open|closed|all]` lists a parent's sub-issues across its continuation chain (`docs/agents/issue-tracker.md`, "Continuation parents"), so a parent that continued is read whole, not just its first page of members.
 
 "Ready label" means `ready-for-build`, `ready-for-structure` or `ready-for-human`. `ready-for-feature-design` is a state role, but never a queueable ready label: see check 5.
 
 The operational safety rules are `post-merge-review`'s (`.agents/skills/post-merge-review/SKILL.md`, "Operational safety rules").
 This skill makes only read-only API calls, so most don't apply, but the no-paid-calls-without-an-explicit-ask rule still does if a check is dispatched to a sub-agent.
 
-## The fourteen checks
+## The fifteen checks
 
 ### 1. Stage 8 Strong findings with no ticket
 
@@ -87,7 +90,7 @@ Report as gaps:
 - (a) a closed pass ticket whose feature has no matching triage comment;
 - (b) a Strong bullet with no issue reference;
 - (c) a referenced issue that is open with no ready label (`gh api $R/issues/<N> --jq '[.labels[].name]'`);
-- (d) any other issue the triage comment references that carries `needs-decision` (a Strong bullet's own issue is (e), never this clause), is open, is not labelled `hanging`, `deferred-accepted-risk`, `future` or `deferred-arch-finding`, and is not among the feature's sub-issues (`gh api --paginate "$R/issues/<feature>/sub_issues?per_page=100"`): the pass must file these as tracker sub-issues (`.forge/feature-pipeline.md`, stage 8).
+- (d) any other issue the triage comment references that carries `needs-decision` (a Strong bullet's own issue is (e), never this clause), is open, is not labelled `hanging`, `deferred-accepted-risk`, `future` or `deferred-arch-finding`, and is not among the feature's sub-issues (`$SP children <feature> --state all`): the pass must file these as tracker sub-issues (`.forge/feature-pipeline.md`, stage 8).
   A closed issue is fine; a parked one is fine only once the owner's decision comment is on it (`.forge/feature-pipeline.md`, "A ticket is resolved when"): check with `gh api --paginate "$R/issues/<n>/comments?per_page=100" --jq '.[] | select(.author_association == "OWNER")'`, and treat no match as a gap, including a ticket a thread parked and detached on its own.
 - (e) a Strong bullet's referenced issue that is open and labelled `hanging`, `deferred-accepted-risk`, `future` or `deferred-arch-finding`: a Strong finding is fixed or escalated, never parked (owner decision, 2026-11-02, #556), so this is a gap whatever decision comment is on it; (d)'s parking exemption and decision-comment check apply only to a `needs-decision` ticket, never to a Strong finding's own issue.
 
@@ -97,7 +100,7 @@ A referenced issue that is closed is fine: it was actioned.
 
 Read the tracker's body: `gh api $R/issues/$PMR --jq .body`.
 Parse the table under its `## Run log` heading by splitting each row on `|`.
-Take the Must, Should, Sub-issues and Archive-link column positions from that table's own header row each run rather than hardcoding an index (the generated tracker starts with `Run | Window (merged) | PRs checked | Must | Should | Sub-issues | Archive`).
+Take the Must, Should, Findings and Archive-link column positions from that table's own header row each run rather than hardcoding an index (the generated tracker starts with `Run | Window (merged) | PRs checked | Must | Should | Findings | Archive`; an older tracker's header reads `Sub-issues` for the Findings column).
 
 Limit the rows to runs dated on or after the last release tag's date (`git log -1 --format=%cs $(git tag --sort=-v:refname | head -1)`).
 When this check runs as the first step of a release, use every row since the tag before that one instead, so a run from before the prior tag isn't re-flagged as new.
@@ -105,13 +108,11 @@ With no tags yet, use every row.
 
 For each row with Must + Should > 0:
 
-- Let `refs` be the distinct issue numbers mentioned in the Sub-issues column.
+- Let `refs` be the distinct issue numbers mentioned in the Findings column.
 - The row is a gap if `refs` is empty, if `|refs| < Must` (not enough tickets for the Musts, which each need their own), or if `Should > 0` while `|refs| <= Must` (no separate Should bundle was ever filed; `post-merge-review` files Musts and Should bundles as separate tickets).
 - For each issue in `refs`, it's a further gap if it is open with none of a ready label, `deferred-arch-finding`, or `needs-decision` (an out-of-scope or worth-exploring finding raised to the owner).
+- For each issue in `refs` that is not a `needs-decision` or `deferred-arch-finding` ticket, it's a further gap if it lacks the `post-merge-finding` label (`gh api $R/issues/<n> --jq '[.labels[].name]'`), because `review-clean` finds findings by that label and an unlabelled one never blocks it.
 - For a flagged row, open its archive comment (`gh api $R/issues/comments/<id>`, from the row's Archive link) and quote the Must and Should headings it names as evidence, so the owner sees what went unfiled without re-deriving it.
-
-Also check feature-scoped passes: `gh api -X GET search/issues --paginate -f per_page=100 -f q='repo:forger88/TheForgeStaging is:issue is:closed in:title "Post-merge review pass for"'`.
-Apply the same refs test to each one's closing comment.
 
 ### 3. Feature-pipeline checklist drift and finished epics
 
@@ -123,7 +124,7 @@ gh api -X GET search/issues --paginate -f per_page=100 \
 For each result:
 
 - Parse lines matching `^- \[( |x)\] (\d)\. ` into item number and ticked state; keep any trailing annotation such as `(skipped — single-slice design)`.
-- Get its sub-issues: `gh api --paginate "$R/issues/<n>/sub_issues?per_page=100"`.
+- Get its sub-issues: `$SP children <n> --state all`.
 - Split the sub-issues into pass tickets (titles starting `Post-merge review pass for` or `Stage 8 architecture pass for`) and build slices (everything else).
 
 Report as a gap:
@@ -142,7 +143,7 @@ gh api --paginate "$R/issues?labels=epic&state=open&per_page=100" \
   --jq '.[] | select(.pull_request|not) | select(.sub_issues_summary.percent_completed==100) | {number,title}'
 ```
 
-Exclude the standing trackers `.forge/tickets-and-branches.md` names (`$PMR`, `$IDEAS`, `$HANGING`, `$ARCH`, `$LFS`) and any issue whose title starts `Post-merge review archive`; re-read that file each run rather than trusting this list, since that file owns it.
+Exclude the standing trackers `.forge/tickets-and-branches.md` names (`$PMR`, `$IDEAS`, `$HANGING`, `$ARCH`, `$LFS`), every entry `$SP chain` prints for each of them (a continuation of a standing tracker is itself standing), and any issue whose title starts `Post-merge review archive`; re-read that file each run rather than trusting this list, since that file owns it.
 
 ### 4. Open issues with no state label
 
@@ -154,7 +155,10 @@ gh api --paginate "$R/issues?state=open&per_page=100" \
 State labels are the canonical list in `docs/agents/triage-labels.md` ("State labels"), including `needs-decision` and `wontfix`; the routing and queue labels (`queued`, `in-flight`, `main-health`) do not satisfy this check alone.
 Whether a ticket is unlabelled depends only on its labels, so report it from the list alone.
 Before recommending a label for it (advisory; the coordinator or a triage thread applies it), read its body and every comment (`gh api --paginate "$R/issues/<n>/comments?per_page=100"`), never the title alone: a decision recorded by the owner's account or an `OWNER`, `MEMBER` or `COLLABORATOR` author changes the right label, `needs-decision` above all.
-Exempt from this check: issues labelled `epic` (check 3 already covers those).
+Exempt from this check, by the rule in `docs/agents/triage-labels.md` ("State labels"):
+- a feature pipeline tracker, an `epic` whose body has a line matching `^## Feature pipeline\s*$` (read from the `body` field this query already returns, and matched as a whole line, never as a substring), whose `epic` label is its state label;
+- the standing trackers, every entry `$SP chain` prints for them, and any issue whose title starts `Post-merge review archive`, excluded as check 3 excludes them.
+Report any other `epic` that has no state label, as any other ticket.
 `release:*`, `bug`, `enhancement` and `breaking` are not state labels and don't satisfy this check on their own.
 
 Report these lists:
@@ -210,7 +214,7 @@ The population is the union of:
 ```
 gh api --paginate "$R/issues?labels=hanging&state=open&per_page=100"
 gh api --paginate "$R/issues?labels=deferred-accepted-risk&state=open&per_page=100"
-gh api --paginate "$R/issues/$HANGING/sub_issues?per_page=100" --jq '.[] | select(.state=="open")'
+$SP children $HANGING --state open
 ```
 
 Report a membership mismatch either way (a child of the hanging epic with neither `hanging` nor `deferred-accepted-risk`, or either label on an issue that isn't a child of the epic) as its own list.
@@ -316,7 +320,7 @@ An `in-flight` ticket whose PR has merged, or whose issue is closed, is a gap: t
 
 **(b) Open feature epics with unowned open sub-issues.**
 A sub-issue counts as owned when it carries `queued` or `in-flight`.
-Get the open epics, dropping pull requests and the standing trackers check 3 excludes:
+Get the open epics, dropping pull requests, the standing trackers check 3 excludes, and any epic whose first body line is `Continuation of #<parent>` (read through its parent's chain instead, never twice):
 
 ```
 gh api --paginate "$R/issues?labels=epic&state=open&per_page=100" \
@@ -326,8 +330,8 @@ gh api --paginate "$R/issues?labels=epic&state=open&per_page=100" \
 For each epic that is a feature tracker, list its open sub-issues and keep the ones with neither queue label:
 
 ```
-gh api --paginate "$R/issues/<epic>/sub_issues?per_page=100" \
-  --jq '.[] | select(.state=="open") | select([.labels[].name] | (index("queued") or index("in-flight")) | not) | {number, title}'
+$SP children <epic> --state open \
+  | jq -c 'select([.labels[]] | (index("queued") or index("in-flight")) | not) | {number, title}'
 ```
 
 Each row is a gap: the coordinator must re-read the epic, file or label the sub-issue, and keep the queue open until it is closed.
@@ -339,74 +343,21 @@ Also report the outcome in one line: "queue empty" only when (a) and (b) are bot
 A scheduled pass that leaves no record is read as one that didn't run (`.forge/process-and-evidence.md`, the scheduled-passes table).
 This check reads the two passes whose evidence is a hosting-platform record a query can check for staleness; the others in that table need no overdue check (a skipped mutation sample or standing-sweep firing correctly leaves nothing, and the scheduled CI dispatch's runs are already visible).
 
-**(a) Post-merge review watermark.**
+**(a) The review window.**
 
 ```
-gh api "$R/issues/$PMR" --jq '{body}'
+git fetch -q origin main
+win=$(python3 scripts/markers.py window) || echo "window not checkable"
+printf '%s\n' "$win" | head -n1
 ```
 
-Parse the sha and merge timestamp from the body's `**Watermark:**` line, in its one canonical format (`post-merge-review` step 9): `<sha> (PR #<n>, merged <ISO8601>)`.
-The PR number is part of that line, but this check doesn't use it.
-If the line still reads "none yet", the pass has never run: flag a gap only if any PR has merged at all.
+The first line is the oldest first-parent commit after the `reviewed` marker (all of `main`'s history when `reviewed` doesn't exist yet and the tracker's old `**Watermark:**` line gives no base).
+Read that commit's time with `git log -1 --format=%cI <sha>`.
+Flag a gap when it is more than 3 days old: commits have merged and no run has covered them for longer than the cadence allows.
+No output means `reviewed` already equals `origin/main`, which is not a gap, however old the tracker's `updated_at` reads.
+A failed `markers.py window` (exit 2) is "not checkable this run", never clean.
 
-Don't judge staleness by the tracker's `updated_at`: the agent that merges a PR posts a pending note on this tracker as the merge's last step (`post-merge-review`, "Pending reviews"), so `updated_at` moves on every merge whether or not a pass ran.
-Read the comments themselves, which are the review's own evidence, paging explicitly rather than with `--paginate`, since some proxies refuse the next-page links it follows ("Query conventions", and part (b) below).
-
-```
-page=1
-while :; do
-  out=$(gh api "$R/issues/$PMR/comments?per_page=100&page=$page") || { echo API-FAILED; break; }
-  printf '%s' "$out" | jq -c '.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") |
-    {created_at,
-     pending_pr: ((.body | capture("<!-- pending-post-merge-review pr=(?<p>[0-9]+)")).p // null),
-     covered: ((.body | capture("<!-- post-merge-review-archive covered=(?<c>[^ ]*) -->")).c // null)}'
-  n=$(printf '%s' "$out" | jq 'if type == "array" then length else "x" end')
-  case $n in ''|*[!0-9]*) echo API-FAILED; break ;; esac
-  [ "$n" -lt 100 ] && break
-  page=$((page + 1))
-done
-```
-
-A marker from any other commenter does not count, pending or archive: on a public repository anyone can post one, and trusting it would let an outside comment silently narrow or widen the review window, or forge a covered-PR claim.
-A comment matching neither capture is ignored, including a distinctly-marked note such as `watch-main-ci`'s Routine 2 missing-script note, which is neither a pending note nor an archive comment and must never be mistaken for either.
-
-Comments, and so the lines this loop prints, come back oldest first (part (b) relies on the same ordering).
-Each `covered` field is a comma-separated list of PR numbers (`post-merge-review` step 7 puts this marker on every archive comment); union every line's list into one set.
-Take the first line with a non-null `covered` as `<first-marked-archive>` and the last as `<latest-marked-archive>` (either is "none" if no archive comment on the tracker carries the marker yet).
-
-A pending note (by its own `pending_pr`) counts as swept if either holds:
-
-- its PR number appears in the unioned `covered` set; or
-- `<first-marked-archive>` exists and the note's `created_at` is before it, grandfathering a note from before the marker existed, when every earlier archive comment was unmarked prose this check could only tell from a pending note by elimination.
-
-Once `<first-marked-archive>` exists, a pending note posted after it is swept only by appearing in some `covered` list, never by timestamp alone, so a partial run's deliberately-left-pending notes (`post-merge-review` step 1, "leave substantial newly merged PRs for the next pass") stay unswept rather than being cleared by the next run's archive comment just because it landed later.
-Before any marked archive comment exists, a pending note is unswept only if posted after the latest comment of any kind on the tracker.
-
-Flag a gap when either:
-
-- the oldest unswept pending note is more than 3 days old; or
-- (independent of whether any pending note exists at all) the oldest PR merged since `<cutoff>` is more than 3 days old:
-  ```
-  page=1
-  : > /tmp/merged-since-cutoff.jsonl
-  while :; do
-    out=$(gh api "/search/issues?q=repo:forger88/TheForgeStaging+type:pr+is:merged+merged:>=<cutoff>&per_page=100&page=$page") || { echo API-FAILED; break; }
-    printf '%s' "$out" | jq -c '.items[].pull_request.merged_at' >> /tmp/merged-since-cutoff.jsonl
-    n=$(printf '%s' "$out" | jq '.items | length')
-    case $n in ''|*[!0-9]*) echo API-FAILED; break ;; esac
-    [ "$n" -lt 100 ] && break
-    page=$((page + 1))
-  done
-  sort /tmp/merged-since-cutoff.jsonl | head -n1
-  ```
-  `<cutoff>` is the later of `<latest-marked-archive>`'s `created_at` (if one exists) and the watermark line's own `merged <ISO8601>` (unless it reads "none yet"), each taken as the full timestamp, never truncated to a date.
-  Use `<latest-marked-archive>`, never `<first-marked-archive>`: anchoring on the first would re-flag the same early PRs as overdue forever, long after a later run's `covered` list handled them.
-  Take the earliest `merged_at` across the full result set, not the earliest-created PR's: the search API has no `sort=merged`, and creation order can diverge from merge order enough to mask a real backlog, so page through every match and sort client-side.
-  The watermark's own merge time keeps this backstop live on a tracker whose archive comments all predate the marker: otherwise, with no marked archive and no pending notes left, it would report clean while merges pile up with no evidence.
-  Skip the backstop only when neither source gives a `<cutoff>` (never run, which the watermark's "none yet" case covers).
-  It catches what pending notes alone can't: merges continuing while no new note lands, which would otherwise read as "no unswept note, so not overdue", backwards from SDLC-103's "absence of evidence means the pass didn't run."
-
-No unswept note, no such merge, or neither older than 3 days, is not a gap, however old `updated_at` reads.
+The marker itself can't be forged by a comment, but the archive comments this check reads in (c) can, so only an `OWNER`, `MEMBER` or `COLLABORATOR` comment counts there.
 
 **(b) Local full-suite evidence tracker.**
 Skip this part, reporting it under "Not checkable this run: no local full-suite script yet", while `scripts/local-full-suite.sh` is not on `origin/main`.
@@ -440,7 +391,36 @@ Flag a gap when either:
 
 Where the environment allows commit-status writes, a `local-full-suite` aggregate status usually exists on the same commit too, but this check never reads or depends on it: the tracker comment alone is sufficient everywhere this routine runs.
 
-Report both (a) and (b) as their own rows, each reading "none" when clean.
+**(c) The marker branches.**
+Read the four markers: `git fetch -q origin main`, then for each marker `git ls-remote --exit-code origin refs/heads/<marker>` (a missing one reads "none yet") and, when it exists, `git fetch -q origin <marker>` and `git rev-parse --verify -q refs/remotes/origin/<marker>`.
+Flag a gap when any of these hold:
+
+- a marker that exists is not an ancestor of `origin/main`, or `green` is not (`git merge-base --is-ancestor`);
+- `clean-green` is not at or behind `review-clean`, or `review-clean` is not at or behind `reviewed`;
+- a marker moved without a run log row to explain it: `reviewed` differs from the `reviewed=` value of the latest marked archive comment, or `review-clean` differs from that comment's `review-clean=` value, or is ahead of `reviewed`.
+
+Read the archive comments, paging explicitly rather than with `--paginate`, since some proxies refuse the next-page links it follows ("Query conventions" and part (b) above):
+
+```
+page=1
+while :; do
+  out=$(gh api "$R/issues/$PMR/comments?per_page=100&page=$page") || { echo API-FAILED; break; }
+  printf '%s' "$out" | jq -c '.[] | select(.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR") |
+    ((.body | capture("<!-- post-merge-review-archive reviewed=(?<r>[0-9a-f]{40}) review-clean=(?<c>[0-9a-f]{40}|none) covered=(?<v>[^ ]*) -->")) // {}) as $m |
+    {created_at, reviewed: $m.r, review_clean: $m.c, covered: $m.v}'
+  n=$(printf '%s' "$out" | jq 'if type == "array" then length else "x" end')
+  case $n in ''|*[!0-9]*) echo API-FAILED; break ;; esac
+  [ "$n" -lt 100 ] && break
+  page=$((page + 1))
+done
+```
+
+A marker from any other commenter does not count: on a public repository anyone can post one, and trusting it would let an outside comment forge a row for a marker move.
+A comment with no marker is ignored, including a distinctly-marked note such as `watch-main-ci`'s Routine 2 missing-script note.
+Comments come back oldest first; the last line with a non-null `reviewed` is the latest marked archive, and none yet is not a gap on its own.
+A marker move with no archive comment is the failure this part exists to catch, so a gap here is always a Must: a hand push, or a run that pushed and never logged.
+
+Report (a), (b) and (c) as their own rows, each reading "none" when clean.
 A gap here is "not checkable this run" only when the API calls themselves fail (rate limit, no token); it is never silently skipped.
 
 ### 12. Stale coordinator boot receipt
@@ -468,7 +448,7 @@ This check does not run, and is reported under "Not checkable this run" rather t
 
 ### 13. Post-merge review tracker body corrupted
 
-The tracker's body (`post-merge-review` step 9, "Keeping the tracker tidy") carries only the watermark, the procedure pointer and the run log index; a pending note or archive record is always a comment, never a body edit (`post-merge-review`, "Pending reviews"). A stray body-write that sends a pending note's text as the new body destroys the watermark and run log, and nothing else notices until the next pass is due.
+The tracker's body (`post-merge-review`, "Keeping the tracker tidy") carries only the procedure pointer and the run log index; an archive record is always a comment, never a body edit. A stray body-write that sends an archive comment's text as the new body destroys the run log, and nothing else notices until the next pass is due.
 
 ```
 gh api "$R/issues/$PMR" --jq '{body}'
@@ -476,10 +456,10 @@ gh api "$R/issues/$PMR" --jq '{body}'
 
 Flag a gap when either:
 
-- the body does not contain the literal text `**Watermark:**`; or
-- the body contains a pending-note or archive marker (`<!-- pending-post-merge-review` or `<!-- post-merge-review-archive`): these belong only in comments, so either one in the body is the signature of this failure, not merely a side effect of a missing watermark.
+- the body does not contain a `## Run log` heading; or
+- the body contains an archive marker (`<!-- post-merge-review-archive`): it belongs only in a comment, so one in the body is the signature of this failure, not merely a side effect of a missing run log.
 
-Either condition is a Must: the tracker is this repo's only durable record of the cadence's progress, and losing it silently is the "absence of evidence" failure SDLC-103 exists to catch, of the record itself. Restore the body from the latest run log entry's archive comment (the last-known-good source), then raise how the body-write happened as its own `needs-decision` finding, so the write path gets fixed, not only its symptom.
+Either condition is a Must: the run log is this repo's durable record of the cadence's progress, and losing it silently is the "absence of evidence" failure SDLC-103 exists to catch, of the record itself. Restore the body from the latest run log entry's archive comment (the last-known-good source), then raise how the body-write happened as its own `needs-decision` finding, so the write path gets fixed, not only its symptom.
 
 A gap here is "not checkable this run" only when the API call itself fails; it is never silently skipped.
 
@@ -496,6 +476,38 @@ Flag a result as a gap when its fetched body, or `gh api --paginate "$R/issues/<
 Report it as a labelling gap, fixed by removing `ready-for-structure` and adding `ready-for-build`, never by re-running the design-exit pass.
 A result with no `Structure guidance` heading is still genuinely waiting on its design-exit pass, so it is not a gap.
 A feature's own tracker never carries `ready-for-structure`; check 5's "awaiting stage 3" listing is the equivalent backstop for `ready-for-feature-design`.
+
+### 15. A parent issue near the host's sub-issue cap
+
+The host caps the sub-issues one parent may hold (100 on GitHub), counting closed ones, and a link past the cap fails.
+A parent that nears the cap continues in a linked parent (`.forge/tickets-and-branches.md`), which `scripts/standing_parent.py link` opens at 99; this check reports only what that practice leaves undone.
+It is report-only like the rest and opens or re-points nothing.
+
+Read every open epic, then each standing tracker that takes sub-issues by number (`$IDEAS`, `$HANGING`, `$ARCH`), since a standing tracker may lack the `epic` label, and drop duplicates by number:
+
+```
+CAP_FILTER='select(.pull_request|not) | select(.sub_issues_summary.total >= 90) | {number, title, total: .sub_issues_summary.total, open: (.sub_issues_summary.total - .sub_issues_summary.completed)}'
+gh api --paginate "$R/issues?labels=epic&state=open&per_page=100" --jq ".[] | $CAP_FILTER"
+gh api "$R/issues/<n>" --jq "$CAP_FILTER"
+```
+
+Exclude `$PMR` and any issue whose title starts `Post-merge review archive`: nothing is linked to them, so a full one is expected and not a gap.
+Re-read the standing trackers from `.forge/tickets-and-branches.md` each run rather than trusting this list.
+
+For each row, run `$SP chain <n>`.
+A row whose chain has more than one entry, where `<n>` is not the last, is sharded and is not a gap: grade the last entry (the tail) by its own `total` instead.
+
+Grade each parent or tail by `total`:
+
+- **Full** (`total` at or above 100, and `$SP chain` ends at it, so no continuation exists): the next link fails. Must.
+- **Near full** (90 to 99): ten or fewer links of headroom, so a daily sweep still sees it in time. Should.
+
+Also report, as a Must, any open `epic` whose first body line is `Continuation of #<parent>` but which is not a sub-issue of that parent (`gh api "$R/issues/<n>" --jq .parent_issue_url` does not end in `/issues/<parent>`): an orphaned continuation is invisible to `$SP`, so the members it holds drop out of every listing.
+
+Report `total` and `open` for each.
+The suggested action goes in the report only: raise it to the owner, who has the coordinator run `$SP link` on the next child to open the continuation; where `open` is well below `total`, detaching closed sub-issues with `$SP detach` frees room at once.
+
+A gap here is "not checkable this run" only when a listing call fails; it is never silently skipped.
 
 ## Not built, and why
 

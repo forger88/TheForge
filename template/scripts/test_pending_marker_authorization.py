@@ -1,6 +1,6 @@
-"""Guard test for the pending-marker author check: a pending-review note, a
-post-merge-review-archive covered-PR marker, or a local-full-suite evidence
-marker must only be trusted from an OWNER/MEMBER/COLLABORATOR comment.
+"""Guard test for the marker author check: a post-merge-review-archive marker
+or a local-full-suite evidence marker must only be trusted from an
+OWNER/MEMBER/COLLABORATOR comment.
 
 Run standalone: python3 template/scripts/test_pending_marker_authorization.py
 
@@ -88,19 +88,19 @@ def _comment(author_association: str, body: str) -> dict:
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is not installed in this environment")
-class PendingNotesAndEvidenceMarkersRequireAnAuthorizedCommenter(unittest.TestCase):
-    def test_watermark_pending_note_query_filters_by_author_association(self) -> None:
+class ArchiveAndEvidenceMarkersRequireAnAuthorizedCommenter(unittest.TestCase):
+    def test_archive_marker_query_filters_by_author_association(self) -> None:
         text = QUEUE_SWEEP.read_text(encoding="utf-8")
-        predicate = _select_predicate(text, "jq -c '.[] | select(")
+        predicate = _select_predicate(text, "jq -c '.[] | select(.author_association")
         comments = [
-            _comment(assoc, f"<!-- pending-post-merge-review pr={n} -->")
-            for n, assoc in enumerate(ASSOCIATIONS_ALLOWED + ASSOCIATIONS_DENIED, start=1)
+            _comment(assoc, "<!-- post-merge-review-archive reviewed=" + "a" * 40 + " review-clean=none covered=1 -->")
+            for assoc in ASSOCIATIONS_ALLOWED + ASSOCIATIONS_DENIED
         ]
         accepted = {c["author_association"] for c in _run_jq_select(predicate, comments)}
         self.assertEqual(
             accepted,
             set(ASSOCIATIONS_ALLOWED),
-            "check 11(a)'s pending-note/archive jq filter must accept exactly "
+            "check 11(c)'s archive jq filter must accept exactly "
             "OWNER/MEMBER/COLLABORATOR and reject every other author_association "
             f"(extracted predicate: {predicate!r})",
         )
@@ -136,16 +136,9 @@ class PendingNotesAndEvidenceMarkersRequireAnAuthorizedCommenter(unittest.TestCa
     def test_queue_sweep_explains_why_untrusted_markers_are_ignored(self) -> None:
         text = QUEUE_SWEEP.read_text(encoding="utf-8")
         self.assertIn(
-            "does not count, pending or archive",
+            "forge a row for a marker move",
             text,
-            "queue-sweep should explain that neither a pending-note nor an "
-            "archive marker from an unauthorized commenter counts",
-        )
-        self.assertIn(
-            "does not count:",
-            text,
-            "queue-sweep should explain that a local-full-suite-evidence marker "
-            "from an unauthorized commenter does not count",
+            "queue-sweep should explain that a marker from an unauthorized commenter does not count",
         )
 
     def test_post_merge_review_states_the_author_association_rule(self) -> None:
@@ -153,17 +146,15 @@ class PendingNotesAndEvidenceMarkersRequireAnAuthorizedCommenter(unittest.TestCa
         self.assertIn(
             "author_association",
             text,
-            "post-merge-review's Pending reviews section must state the "
-            "author_association trust rule",
+            "post-merge-review's markers section must state the author_association trust rule",
         )
         self.assertIn("OWNER", text)
         self.assertIn("MEMBER", text)
         self.assertIn("COLLABORATOR", text)
         self.assertIn(
-            "Trust a pending note only when",
+            "Trust a finding or fix marker only when",
             text,
-            "post-merge-review must say explicitly that an untrusted pending "
-            "note is not trusted",
+            "post-merge-review must say explicitly that an untrusted marker is not trusted",
         )
 
 

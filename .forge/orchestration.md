@@ -13,6 +13,8 @@ Agents propose; the owner decides, and the decision is recorded where the proces
 **The coordinator** is the agent session that talks with the owner, keeps the work queue, starts and briefs threads, hands out tickets and reports progress; it arranges work and never builds, designs, tickets or reviews itself.
 A session acting as coordinator reads `.forge/coordinator-core.md` and `.agents/skills/build-thread-brief/SKILL.md` in full before its first action and again after a context compaction; the core's "Start-of-session self-check" is the authoritative procedure.
 The harness's project-level instructions carry the coordinator-core snippet, which tells the coordinator to load that file and is never a substitute for reading it.
+A `FORGE RULES DID NOT LOAD` line from any thread, sub-agent or relay (the shout a session makes when its rules did not load, per the project's `CLAUDE.md`) is reported to the owner in the coordinator's own chat in the same turn it is seen, naming the thread and repo, and the coordinator looks for it in the threads it reads on each timer tick.
+Forge rules mid-check word: COPPER WREN.
 
 **Threads** are agent sessions that each do one kind of work: a build thread implements tickets, a design thread writes designs and runs architecture passes, the Main Health thread watches `main` and orchestrates the post-merge review, and short-lived threads run triage or interviews.
 These are roles, not individuals, and their sessions are rotated regularly, because a long session's accumulated context costs tokens on every turn.
@@ -68,9 +70,20 @@ A thread already confirmed on the right tier in the current unbroken session (su
   Releasing the slot never means going quiet: the thread keeps answering the owner's and the coordinator's questions and doing whatever discovery or drafting the blocker needs, which is not slotted work and never needs a slot.
   It does no further implementation on the ticket until the blocker clears, then it (or its follow-on) waits for a free slot like any queued thread, never preempting one already running.
   A freed slot is itself the trigger to fill it: in the same check that notices the release, hand it to the next queued ticket, rather than waiting for the thread to come back or the next 30-minute check to notice an idle slot.
-- One ticket at a time per thread, handed out by the coordinator; a thread never picks its own next ticket.
+- Work is handed out one unit at a time per thread, by the coordinator, and a thread never picks its own next ticket (SDLC-009).
+  A unit is one ticket, or a batch of up to three same-class tickets that the thread builds as one PR on one branch, and a batch takes one slot.
+  Tickets are same-class when all are in the same repo, touch the same module or area, and make the same kind of change, whatever each ticket's source (a review finding of any severity, a bug, an ordinary fix).
+  Every ticket in a batch is `ready-for-build` and queued, is not `needs-decision`, is not blocked by a ticket outside the batch, and needs no item on the closed owner-approval list.
+  A feature-pipeline design-doc slice, a post-merge review or architecture pass ticket, and a ticket with a closing step that depends on post-merge state are never batched.
+  A batch holding any Must or Should finding, or a fix to a red `main`, takes the front-of-queue place below.
+  A ticket that stalls (it needs an owner decision, a `needs-decision` is raised against it, its scope outgrows the class, or it fails in a way the thread cannot fix inside its own scope) is split out at once, so the others carry on.
+  The thread removes that ticket's work (by dropping its commits before the first push, or reverting them after it, never by a force-push), removes its keyword from the `Ticket:` line, puts its `queued` label back in place of `in-flight`, and tells the coordinator in one line.
+  A split after the Standards and Spec reviews ran changes the diff, so both re-run with fresh sub-agents on the final diff before the merge.
+- A small-fix lane fix (SDLC-125; `.forge/review-gate.md`, "The small-fix lane") goes to the thread that built the original change when that thread is still open, so its reviewers can be resumed, and keeps its front-of-queue place when it holds one.
+  A batch takes the lane only if every ticket in it is eligible against the same original PR.
 - After every completed build, the build thread posts its completion with "Tell me or my follow-on thread what's next on the queue", so the coordinator is woken to hand out the next ticket.
 - Bug fixes go ahead of feature work.
+- **Front-of-queue priority for Must/Should/main-red fixes (standing policy).** The moment a ticket exists for a post-merge review run's Must or Should finding, or for a fix to a red `main` (a scheduled-CI or local-full-suite failure), it goes to the immediate front of its repo's build queue, ahead of every other queued ticket in that repo, ordinary bug fixes included, because `review-clean`, `green` and so a release wait on it. This is a standing policy, not a one-off nudge: a `review-clean` or `green` marker left to drift more than about 50 commits behind `origin/main`'s head grows steadily harder to recover without the owner stepping in, so a Must/Should/main-red ticket is handed out before anything else in that repo as soon as a build slot is free, even one just freed by another thread's release.
 - Open tickets with no state label are found on the coordinator's timer tick and sent to triage, not left to the daily sweep (`docs/agents/triage-labels.md`, "State labels"; `queue-sweep` check 4).
 - The queue is held in the tracker, not anyone's memory: accepted work is labelled `queued`, and a build thread swaps that for `in-flight` when it starts (`docs/agents/triage-labels.md`, "Queue labels").
 - Low-risk mechanical work may run at mechanical-tier in one extra concurrent slot.

@@ -160,7 +160,7 @@ class PublishControls(unittest.TestCase):
         (self.work / "template" / "scripts").mkdir(parents=True)
         (self.work / "template" / "scripts" / "test_dummy.py").write_text(_DUMMY_TEST)
         # The script's two test steps run through the runner, which imports its sibling helper.
-        for name in ("run_guard_tests.py", "_git_subprocess.py"):
+        for name in ("run_guard_tests.py", "_git_subprocess.py", "markers.py", "bootstrap.py", "forge_values.py"):
             shutil.copy(Path(__file__).resolve().parent / name, self.work / "scripts" / name)
         review_gate = self.work / "scripts" / "check_review_gate_local.sh"
         review_gate.write_text("#!/usr/bin/env bash\nexit 0\n")
@@ -254,13 +254,10 @@ class PublishControls(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertFalse(_ref_exists(self.remote, "refs/heads/green"))
 
-    # Control 4: the stale-sha re-check. If origin/main moved past this
-    # run's sha while it ran, a fresh `git fetch` + compare must skip the
-    # push: pushing this (older, already-superseded) sha to green would let
-    # it move backwards relative to what main has already reached.
-    # Removing this re-check would push green to the sha this run started
-    # with, no matter how far origin/main has since moved past it.
-    def test_a_stale_sha_skips_the_green_push(self) -> None:
+    # Control 4: the stale-sha re-check, now markers.py's ancestry rule. A run whose sha is at or
+    # behind green must skip the push: pushing it would move green backwards.
+    # Removing the check would push green back to the sha this run started with.
+    def test_a_sha_at_or_behind_green_skips_the_green_push(self) -> None:
         other = Path(self.tmp.name) / "advance"
         _clone(str(self.remote), other)
         _git(other, "config", "user.email", "test@example.com")
@@ -269,13 +266,35 @@ class PublishControls(unittest.TestCase):
         _git(other, "add", "advance.txt")
         _git(other, "commit", "-q", "-m", "advance main while the run is in flight")
         _git(other, "push", "-q", "origin", "main")
+        ahead = _ref_sha(other, "HEAD")
+        _git(other, "push", "-q", "origin", f"{ahead}:refs/heads/green")
 
         result = self.run_script({"LOCAL_FULL_SUITE_PUBLISH": "1"})
         self.assertEqual(result.returncode, 0)
         self.assertIn("GREEN-PUSH-SKIPPED-STALE", result.stderr)
-        self.assertFalse(_ref_exists(self.remote, "refs/heads/green"))
+        self.assertEqual(_ref_sha(self.remote, "refs/heads/green"), ahead)
 
-    # Control 5: the green push is always a plain, non-force push (SDLC-109).
+    # A passing run on a commit that is on main but no longer its head still moves green forward:
+    # the suite alternates targets, so head-only publishing would leave green behind a newer pass.
+    def test_a_passing_run_on_a_non_head_commit_ahead_of_green_pushes_green(self) -> None:
+        other = Path(self.tmp.name) / "advance2"
+        _clone(str(self.remote), other)
+        _git(other, "config", "user.email", "test@example.com")
+        _git(other, "config", "user.name", "Test")
+        (other / "advance.txt").write_text("advance\n")
+        _git(other, "add", "advance.txt")
+        _git(other, "commit", "-q", "-m", "main moves on")
+        _git(other, "push", "-q", "origin", "main")
+
+        result = self.run_script({"LOCAL_FULL_SUITE_PUBLISH": "1"})
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("GREEN-PUSH-OK", result.stderr)
+        self.assertEqual(
+            _ref_sha(self.remote, "refs/heads/green"), _ref_sha(self.work, "HEAD")
+        )
+
+    # Control 5: the green push is always a plain, non-force push, so green only
+    # moves forward (SDLC-109).
     # A true non-fast-forward (green points somewhere with no common
     # ancestor with this run's sha) must leave green exactly where it was;
     # a force push would instead silently discard whatever commit green was

@@ -49,7 +49,7 @@ A document's own Conventions section restates its governing skill and may add th
 | `CONTEXT.md`, `CONTEXT-MAP.md` (any context document) | `domain-modeling` | `CONTEXT-FORMAT.md` |
 | `docs/principles.md` | `domain-modeling` | `PRINCIPLES-FORMAT.md` |
 | `docs/adr/*.md` | `domain-modeling` | `ADR-FORMAT.md` |
-| `docs/security/**` | `security-docs` | the mode the change runs in (bootstrap, delta, reconcile) |
+| `docs/security/**` | `security-docs` | the mode the change runs in (bootstrap, delta, reconcile), or "Citation corrections (no mode)" for a citation-only edit to `docs/security/threat-model.md` |
 | `docs/release-notes.md` | `release-notes` | "Section shape" |
 | A skill's files under `.agents/skills/`, `CLAUDE.md`, `AGENTS.md`, `.forge/*.md` | `writing-for-agents` | the whole skill; `SKILL-MECHANICS.md` for a skill's frontmatter |
 
@@ -57,6 +57,7 @@ No skill governs the PR body: `.github/pull_request_template.md`'s own conventio
 Whether a given `n/a` or a filled value is justified stays with the review gate's judgement, outside this mechanism.
 A project's own test files are a governed artefact too, mapped by glob rather than fixed path, since test paths and conventions vary by project and stack.
 A project adds a row, or maps its test-file glob(s) (for example `**/*.test.ts`, `tests/**/test_*.py`) to `tdd`'s `tests.md` as the form rules, for an artefact of its own, under its own project section in `CLAUDE.md`, never in this file (`.forge/forge-overrides.md`).
+The generated `CLAUDE.md` seeds that subsection with a placeholder row, which stage 0 or `retrofit-existing-project` (Phase 3) replaces.
 
 ## Third-party files are credited in the same PR (Default)
 

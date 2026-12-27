@@ -70,7 +70,10 @@ Severity: **Must** (reachable today by an authenticated user or an on-path attac
 ## 10. Accepted risks
 
 Every risk the owner has decided to accept rather than close, with the owner's recorded words (SDLC-107).
-An accepted risk a user or integrator could hit is listed in every release's known issues.
+An accepted risk the owner may revisit keeps an open `deferred-accepted-risk` ticket, which its Tracking cell names, and, wherever a user or integrator could hit it, is listed in every release's known issues (SDLC-078).
+A risk the owner grades, in recorded words, a permanent boundary of the system's scope has no open ticket and is never a known issue: its Tracking cell reads `Scope boundary` followed by the decisions-log entry or ADR that records the owner's grade.
+A row whose Tracking cell cites only an accepted ADR's Consequences is a scope boundary too, since that ADR records the limit as deliberate.
+Any other row with neither an open ticket nor one of these marks is put to the owner to grade, never graded by an agent.
 
 | Risk | Threat | Why accepted | Owner's recorded words | Tracking |
 |---|---|---|---|---|

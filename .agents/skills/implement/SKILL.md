@@ -14,6 +14,9 @@ If none exists for the work in hand, file it before writing code, not as an afte
 If it has no `Request-trace:` line and no evident request, that's the coordinator's queueing step to fix, not yours: note it in the PR and carry on.
 A `Serves:` line counts as no `Request-trace:` line: note it in the PR and carry on.
 
+**Reuse before you write.** Before writing a new helper, renderer, writer, check, mapping or hand-built data shape, search the codebase for an existing one that serves the same concern, and reuse or extend it.
+A deliberate second copy states its reason at the site (`docs/principles.md`, "Don't repeat yourself").
+
 Use `/tdd` (`.agents/skills/tdd/SKILL.md`) where possible, at pre-agreed seams.
 In a long-running session covering multiple tickets, re-read `/tdd` (at least its "Guard-removal verification" section) at the start of **each** ticket rather than relying on it having been read earlier in the thread.
 Guard-removal-blind tests cluster in PRs that land deep into long sessions, never short or early ones: test discipline decays across a thread's own length, so it is renewed per ticket, not once.
@@ -31,4 +34,3 @@ A ticket with no release-note labels gets them now.
 This is an acceptance criterion of every ticket, whether or not the ticket spells it out.
 
 Commit your work to the current branch and open the PR; a human merges it, not you.
-Once you see it merged, post the merge's pending post-merge-review note on the tracker, in the form `.agents/skills/post-merge-review/SKILL.md`, "Pending reviews", gives — the same note `implement-with-merge` posts for its own merges, since this skill ends at PR open rather than at merge.

@@ -138,6 +138,8 @@ esac
 # must fall back to `gh api` and still produce a correct scan.
 FAKE_CURL = """#!/usr/bin/env bash
 set -euo pipefail
+# Real curl reads the `-K -` config; not draining it lets the caller's printf hit SIGPIPE and fail the pipeline.
+case " $* " in *" -K - "*) cat >/dev/null ;; esac
 [ -z "${FAKE_CURL_LOG:-}" ] || printf '%s\n' "$*" >> "$FAKE_CURL_LOG"
 if [ "${FAKE_CURL_FAIL:-0}" = "1" ]; then
   echo "fake curl: simulated REST failure" >&2
@@ -271,6 +273,8 @@ def _balanced_parens(text: str, open_idx: int) -> str:
 # must read that header to know to continue, and must stop on page 2.
 _FAKE_CURL_TWO_PAGES = """#!/usr/bin/env bash
 set -euo pipefail
+# Drain the `-K -` config the caller pipes in, as real curl does: not draining it lets the caller's printf hit SIGPIPE under load and fail the pipeline.
+cat > /dev/null
 url=""
 hdrfile=""
 expect=""
@@ -501,13 +505,30 @@ def _gh_config_env(
     return env
 
 
+NEUTRALITY_READER = "filled in; read by sub-agent rdr1 of this thread, none raised."
+
+
+def _security_docs_filler() -> str:
+    """Names every threat-model row, so the filler clears whichever rows a test's file list matches."""
+    from threat_model_match import parse_rows
+
+    model = ROOT / "docs" / "security" / "threat-model.md"
+    return "rows " + " ".join(sorted(parse_rows(model.read_text(encoding="utf-8")))) + " matched \u2014 still true: fixture body."
+
+
+# Fields whose filler must open with a shape the checker accepts, not free text.
+SHAPED_FILLERS = {"Neutrality": NEUTRALITY_READER, "Security docs": _security_docs_filler()}
+
+
 def _template_fields_paragraphs() -> str:
     """One filled paragraph per field of this repository's PR template, bar `Review:`, so the
     template-field check in check_review_gate.py clears on a body built from it."""
     from check_review_gate import load_pr_template_fields
 
     labels = [label for label, _ in load_pr_template_fields(ROOT / ".github" / "pull_request_template.md")]
-    return "".join(f"{label}: filled in.\n\n" for label in labels if label != "Review")
+    return "".join(
+        f"{label}: {SHAPED_FILLERS.get(label, 'filled in.')}\n\n" for label in labels if label != "Review"
+    )
 
 
 # A body that clears check_review_gate.py (every template field plus a full-gate `Review:`), so
@@ -515,8 +536,8 @@ def _template_fields_paragraphs() -> str:
 CLEAN_BODY = (
     "A clean PR body.\n\n"
     + _template_fields_paragraphs()
-    + "Review: Standards: sub-agent, build-tier, clean-context - clean. "
-    "Spec: sub-agent, build-tier, clean-context - clean. "
+    + "Review: Standards: sub-agent std1 of local session s1, build-tier, clean-context - clean. "
+    "Spec: sub-agent spec1 of local session s1, build-tier, clean-context - clean. "
     "Self-review: builder's own, build-tier - 1 guards: n/a, no guard changed; 2 dependents: n/a, none touched; 3 old behaviour: n/a, unchanged; 4 class: n/a, not a fix; 5 reuse: n/a, nothing new; triggers met: none; not triggered: the rest.\n"
 )
 

@@ -1,3 +1,4 @@
+{% from 'template/.forge/_macros.jinja' import repo_value with context -%}
 # Code-shape rules backed by guards (Default)
 
 These standing code-shape rules are each backed by a mechanical guard where possible, and by the code review's Standards axis where not.
@@ -35,12 +36,13 @@ An agent reads every comment in a file it edits, so narration costs context on e
 
 ## Module and function size cap
 
-Keep a module under {{ max_module_lines }} lines and a function under {{ max_function_code_lines }} code lines (blank lines, comments and docstrings excluded; a nested function counts toward its parent), in every language in the repo.
+Keep a module under {{ repo_value('max_module_lines') }} lines and a function under {{ repo_value('max_function_code_lines') }} code lines (blank lines, comments and docstrings excluded; a nested function counts toward its parent), in every language in the repo.
 A file or function already over a cap when the cap landed is tracked in a shrink-only allowlist; new code never gets a new entry.
 Modules grown past what anyone can safely change in one sitting are expensive to split later.
 
 The guard is `scripts/check_module_size.py` against `scripts/module_size_allowlist.json`, run as a pre-commit hook; each project points it at its own language's function boundaries at stage 0.
 Both caps render from the `max_module_lines` and `max_function_code_lines` answers in `.copier-answers.yml`, so a cap changes by changing its answer, and changing it (for example `copier update --trust --defaults --skip-tasks --vcs-ref <_commit> --data max_function_code_lines=<n>`, with `_commit` from `.copier-answers.yml` so the TheForge version does not move) moves this rule and the guard together.
+A change of answer that leaves `_commit` where it is also rebuilds the manifest, with `python3 scripts/bootstrap.py --refresh-manifest` under a `### `forge-manifest.json`` entry in `docs/forge-overrides.md`, because the overrides-log check fails a manifest that records other answers.
 `--defaults` is required non-interactively, as for the coverage-floor command in `.forge/ci-and-checks.md`: without it Copier re-asks every other question and dies with `EOFError` with no TTY to answer them.
 Vendored skill files under `.agents/skills/` are third-party code the project does not split, so the guard skips them.
 

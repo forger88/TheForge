@@ -107,44 +107,50 @@ class BypassesCaughtByNameAloneAreRefused(unittest.TestCase):
 class RenderNeverCarriesTheDenylist(unittest.TestCase):
     """End-to-end: an actual `copier copy` render must not carry the file either."""
 
-    def test_a_fresh_render_has_no_denylist_file(self):
+    # Hazard: both tests share this one render and must only read it; a test that writes copies it first (`shutil.copytree`).
+    @classmethod
+    def setUpClass(cls) -> None:
         try:
             import copier  # noqa: F401
         except ImportError:
-            self.skipTest("copier is not installed in this environment; see check-denylist-not-shipped.sh")
+            raise unittest.SkipTest("copier is not installed in this environment; see check-denylist-not-shipped.sh") from None
 
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp) / "rendered"
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "copier",
-                    "copy",
-                    "--trust",
-                    "--defaults",
-                    "--skip-tasks",
-                    # HEAD, not the default (ref unset): with no ref, Copier wraps a
-                    # dirty working tree into a WIP commit and then checks out the
-                    # latest tag over it, discarding the change this test exists to
-                    # scan -- HEAD is the one other value Copier still treats as
-                    # "pick up dirty changes".
-                    "--vcs-ref",
-                    "HEAD",
-                    "--data",
-                    "project_name=Generic Co Billing",
-                    "--data",
-                    "repo_owner=example-org",
-                    str(ROOT),
-                    str(dest),
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-                env=clean_git_env(),
-            )
-            hits = list(dest.rglob(".theforge-denylist*"))
-            self.assertEqual(hits, [], f"a render must never carry the denylist: {hits}")
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.dest = Path(tmp.name) / "rendered"
+        # A failed render errors the class: only a missing copier is a skip.
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "copier",
+                "copy",
+                "--trust",
+                "--defaults",
+                "--skip-tasks",
+                # HEAD, not the default (ref unset): with no ref, Copier wraps a
+                # dirty working tree into a WIP commit and then checks out the
+                # latest tag over it, discarding the change this test exists to
+                # scan -- HEAD is the one other value Copier still treats as
+                # "pick up dirty changes".
+                "--vcs-ref",
+                "HEAD",
+                "--data",
+                "project_name=Generic Co Billing",
+                "--data",
+                "repo_owner=example-org",
+                str(ROOT),
+                str(cls.dest),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=clean_git_env(),
+        )
+
+    def test_a_fresh_render_has_no_denylist_file(self):
+        hits = list(self.dest.rglob(".theforge-denylist*"))
+        self.assertEqual(hits, [], f"a render must never carry the denylist: {hits}")
 
     def test_a_fresh_render_contains_no_denylist_terms(self):
         """A filename check alone misses a Jinja include or an escaping
@@ -152,11 +158,6 @@ class RenderNeverCarriesTheDenylist(unittest.TestCase):
         ordinary names. This scans rendered *content*, the way check-denylist.sh
         scans a commit's changed files, so either bypass is caught even if a
         future third bypass defeats the name/reference/symlink checks above."""
-        try:
-            import copier  # noqa: F401
-        except ImportError:
-            self.skipTest("copier is not installed in this environment; see check-denylist-not-shipped.sh")
-
         terms = [
             line.strip()
             for line in (ROOT / ".theforge-denylist").read_text().splitlines()
@@ -181,47 +182,21 @@ class RenderNeverCarriesTheDenylist(unittest.TestCase):
             rendered_path = src_path[len("template/") :].removesuffix(".jinja")
             allowed_by_rendered_path.setdefault(rendered_path, set()).add(term)
 
-        with tempfile.TemporaryDirectory() as tmp:
-            dest = Path(tmp) / "rendered"
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "copier",
-                    "copy",
-                    "--trust",
-                    "--defaults",
-                    "--skip-tasks",
-                    # See the --vcs-ref HEAD comment in the sibling test above.
-                    "--vcs-ref",
-                    "HEAD",
-                    "--data",
-                    "project_name=Generic Co Billing",
-                    "--data",
-                    "repo_owner=example-org",
-                    str(ROOT),
-                    str(dest),
-                ],
-                check=True,
-                capture_output=True,
-                text=True,
-                env=clean_git_env(),
-            )
-            hits = []
-            for path in dest.rglob("*"):
-                if not path.is_file():
-                    continue
-                try:
-                    text = path.read_text(encoding="utf-8")
-                except (UnicodeDecodeError, OSError):
-                    continue
-                rel = str(path.relative_to(dest))
-                allowed = allowed_by_rendered_path.get(rel, set())
-                for term in allowed:
-                    text = re.sub(re.escape(term), "", text, flags=re.IGNORECASE)
-                if pattern.search(text):
-                    hits.append(rel)
-            self.assertEqual(hits, [], f"a render must never contain a denylisted term: {hits}")
+        hits = []
+        for path in self.dest.rglob("*"):
+            if not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                continue
+            rel = str(path.relative_to(self.dest))
+            allowed = allowed_by_rendered_path.get(rel, set())
+            for term in allowed:
+                text = re.sub(re.escape(term), "", text, flags=re.IGNORECASE)
+            if pattern.search(text):
+                hits.append(rel)
+        self.assertEqual(hits, [], f"a render must never contain a denylisted term: {hits}")
 
 
 if __name__ == "__main__":

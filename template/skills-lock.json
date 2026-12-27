@@ -19,7 +19,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/code-review/SKILL.md",
-      "computedHash": "f140293cf638663124558001dd04cb9fa92860ae7585b7d279a4f93eb49a1c1c",
+      "computedHash": "98be8783b5fa291db3a856b7a2c7e7e9f6b4eefff4a738178bc1c5a1dbe3a0b5",
       "ref": "13ea86f0b0"
     },
     "codebase-design": {
@@ -90,7 +90,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/implement/SKILL.md",
-      "computedHash": "d5fcc75bcf956258063a99c6c0566602386b8e28fe4eefd4bb6887b59264b5d7",
+      "computedHash": "70c56e4bbf7cf7ed79657984c20ff76ec58f512f711c548c568178ddfa6f9dbb",
       "ref": "386d4ff719"
     },
     "implement-spec": {
@@ -104,7 +104,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/improve-codebase-architecture/SKILL.md",
-      "computedHash": "584960de812245495e0eacd5fb7c40c026ed442b5f657f96009e0c6086b69bd0",
+      "computedHash": "63b6b28a4f91a865e6a12e65fdcf3c2a620f7101751435a5cb6484631c61c6a9",
       "ref": "321658273c"
     },
     "loop-me": {
@@ -188,7 +188,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/tdd/SKILL.md",
-      "computedHash": "4fc7abd3eaed181a1838d629ff0a7fbccfe2258a36b9ebe479c6edf661a4c2bb",
+      "computedHash": "317b4a5642febac3f96f370e890a884b097bfb110bb01b3de3488d0b141ac51f",
       "ref": "321658273c"
     },
     "teach": {
@@ -216,7 +216,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/to-tickets/SKILL.md",
-      "computedHash": "c70009883a63e65c8ef538b7ab95f1318e89e4fa21e075cb3135030526d7bc75",
+      "computedHash": "908a6ce41bf656db37d96cfafdea575958e46e0457d32d6923e18bd5895fdd48",
       "ref": "321658273c"
     },
     "triage": {
@@ -226,7 +226,7 @@
       "computedHash": "00c8ac82758e60c9de9489d87fee18e712719ede234451b72d925f4e1ac80e77",
       "ref": "321658273c",
       "templated": true,
-      "templateHash": "b2a4884c7a0c99a12ca588f092b77909377c297c37771a3cb700b8202694588e"
+      "templateHash": "d4fe30e3db38930c67f7149e04c26cbd648027b9bc712f3c7fc3d0d865da0ce5"
     },
     "wait-what": {
       "source": "mattpocock/skills",

@@ -348,12 +348,14 @@ class HooksMakeNoNetworkCall(unittest.TestCase):
                     source = path.read_text(encoding="utf-8")
                     calls = python_network_calls(source) if path.suffix == ".py" else shell_network_calls(source)
                     self.assertEqual(calls, [], f"{script} makes a network call a hook runs: {calls}")
-        # Each config must hand the scan a Python script and a shell script: a parsing change that
-        # drops one whole kind (every `python3 ...` entry, say) leaves the other kind to pass alone.
+        # Each config must hand the scan every script kind it runs: a parsing change that drops one whole
+        # kind (every `python3 ...` entry, say) leaves the other kind to pass alone. The root config runs
+        # shell hooks too, so it is where a dropped `.sh` kind shows; the template config runs only Python.
+        expected = {".pre-commit-config.yaml": {".py", ".sh"}, ".pre-commit-config.yaml.jinja": {".py"}}
         for config, prefix in self.CONFIGS:
             if config.exists():
                 self.assertEqual(
-                    contributed.get(config.name), {".py", ".sh"}, f"{config.name}: scanned script kinds drifted"
+                    contributed.get(config.name), expected[config.name], f"{config.name}: scanned script kinds drifted"
                 )
 
 

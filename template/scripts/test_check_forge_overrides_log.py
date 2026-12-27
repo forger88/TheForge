@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_forge_overrides_log as guard  # noqa: E402
@@ -82,9 +83,13 @@ class Project:
         paths: list[str],
         contents: dict[str, str],
         seeded: tuple[str, ...] | None = ("scripts/baseline.json",),
-        answers: str | None = None,
+        answers: str | None = "current",
+        donated: tuple[str, ...] | None = None,
     ) -> None:
-        """`answers` is the answers text the manifest claims it was rendered from, recorded as its blob id."""
+        """`answers` is the answers text the manifest claims it was rendered from, recorded as its blob id;
+        the default records the committed answers file as it is now, and None omits the key."""
+        if answers == "current":
+            answers = self.read(".copier-answers.yml")
         scratch = self.root / ".scratch-blob"
         files = {}
         for path in paths:
@@ -98,12 +103,17 @@ class Project:
             scratch.unlink()
         if seeded is not None:
             manifest["seeded"] = list(seeded)
+        if donated is not None:
+            manifest["donated"] = list(donated)
         self.write("forge-manifest.json", json.dumps(manifest))
 
     def commit(self, message: str = "c") -> str:
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "HEAD")
+
+    def read(self, path: str) -> str:
+        return (self.root / path).read_text(encoding="utf-8")
 
     def stage(self) -> None:
         self.git("add", "-A")
@@ -382,7 +392,7 @@ class ManifestRule(ProjectCase):
         self.baseline()
         self.p.write_manifest("v1", [".forge/a.md"], contents={".forge/a.md": "upstream\n"})
         self.p.stage()
-        self.assertIn("moves only with _commit", self.p.check()[0][0])
+        self.assertIn("changed but _commit did not", self.p.check()[0][0])
 
     def test_manifest_change_with_a_commit_change_passes(self) -> None:
         self.baseline()
@@ -395,7 +405,7 @@ class ManifestRule(ProjectCase):
         self.baseline()
         self.p.write(".copier-answers.yml", "_commit: v2\n_src_path: x\n")
         self.p.stage()
-        self.assertIn("names _commit 'v1'", self.p.check()[0][0])
+        self.assertIn("forge-manifest.json names _commit 'v1' but .copier-answers.yml says 'v2'; rebuild it from a render of v2", self.p.check()[0][0])
 
     def test_first_commit_adding_manifest_with_answers_passes(self) -> None:
         self.p.stage()
@@ -414,7 +424,7 @@ class ManifestRule(ProjectCase):
         self.p.git("commit", "-q", "-m", "project without a manifest")
         self.p.as_origin_main()
         self.p.stage()
-        self.assertIn("moves only with _commit", self.p.check()[0][0])
+        self.assertIn("changed but _commit did not", self.p.check()[0][0])
 
     def test_a_stale_entry_warns_without_failing(self) -> None:
         self.p.write("docs/forge-overrides.md", LOG_HEAD + entry(".forge/a.md"))
@@ -426,7 +436,7 @@ class ManifestRule(ProjectCase):
 
 class ManifestAfterRecopy(ProjectCase):
     """A recopy that fills in tracker numbers re-renders files while `_commit` stays put, so the
-    manifest has to be rebuilt from the new answers in the same breath."""
+    manifest is rebuilt in the same breath and the move carries its own log entry."""
 
     ANSWERS_V2 = "_commit: v1\n_src_path: x\nhanging_epic: '7'\n"
 
@@ -434,26 +444,41 @@ class ManifestAfterRecopy(ProjectCase):
         self.p.write(".copier-answers.yml", self.ANSWERS_V2)
         self.p.write(".forge/a.md", "upstream cites #7\n")
 
-    def refresh(self, answers: str | None = None) -> None:
+    def refresh(self, answers: str | None = None, a_text: str = "upstream cites #7\n") -> None:
         self.p.write_manifest(
             "v1",
             [".forge/a.md", "scripts/baseline.json"],
-            contents={".forge/a.md": "upstream cites #7\n", "scripts/baseline.json": "{}\n"},
+            contents={".forge/a.md": a_text, "scripts/baseline.json": "{}\n"},
             answers=self.ANSWERS_V2 if answers is None else answers,
         )
+
+    def log_the_move(self, text: str = "rebuilt after the recopy") -> None:
+        self.p.write("docs/forge-overrides.md", self.p.read("docs/forge-overrides.md").split("### `forge-manifest.json`")[0] + entry("forge-manifest.json", text))
 
     def test_a_recopy_without_a_refreshed_manifest_fails(self) -> None:
         self.baseline()
         self.recopy()
         self.p.stage()
-        self.assertIn("differs from upstream's render", self.p.check()[0][0])
+        self.assertTrue(any("differs from upstream's render" in v for v in self.p.check()[0]))
 
-    def test_a_recopy_with_a_manifest_rebuilt_from_the_new_answers_passes(self) -> None:
+    def test_a_recopy_with_a_rebuilt_manifest_and_no_log_entry_fails(self) -> None:
         self.baseline()
         self.recopy()
         self.refresh()
         self.p.stage()
-        self.assertEqual(self.p.check()[0], [])
+        violations = self.p.check()[0]
+        self.assertIn("forge-manifest.json changed but _commit did not; add or update a `### `forge-manifest.json`` entry in docs/forge-overrides.md saying what moved and why", violations[0])
+        self.assertTrue(any(v.startswith(".forge/a.md differs from upstream's render") for v in violations), violations)
+
+    def test_a_recopy_with_a_rebuilt_manifest_and_its_log_entry_passes_and_names_what_it_re_blesses(self) -> None:
+        self.baseline()
+        self.recopy()
+        self.refresh()
+        self.log_the_move()
+        self.p.stage()
+        violations, warnings = self.p.check()
+        self.assertEqual(violations, [])
+        self.assertTrue(any("forge-manifest.json moved under its docs/forge-overrides.md entry; it re-blesses: .forge/a.md" in w for w in warnings), warnings)
 
     def test_the_rebuilt_manifest_passes_when_the_answers_were_committed_earlier(self) -> None:
         self.baseline()
@@ -461,54 +486,362 @@ class ManifestAfterRecopy(ProjectCase):
         self.p.commit("record the tracker numbers")
         self.p.write(".forge/a.md", "upstream cites #7\n")
         self.refresh()
+        self.log_the_move()
         self.p.stage()
         self.assertEqual(self.p.check()[0], [])
 
-    def test_a_manifest_naming_answers_other_than_the_current_ones_fails(self) -> None:
+    def test_a_manifest_naming_answers_other_than_the_current_ones_fails_even_with_its_entry(self) -> None:
         self.baseline()
         self.recopy()
         self.refresh(answers="_commit: v1\n_src_path: x\nhanging_epic: '8'\n")
+        self.log_the_move()
         self.p.stage()
-        self.assertIn("moves only with _commit or with", self.p.check()[0][0])
+        self.assertIn("forge-manifest.json records answers other than the current .copier-answers.yml; rebuild it from the current answers", self.p.check()[0][0])
 
-    def test_a_second_rebuild_for_the_same_answers_fails(self) -> None:
+    def test_a_manifest_with_no_recorded_answers_fails_even_with_its_entry(self) -> None:
+        self.baseline()
+        self.p.write_manifest("v1", [".forge/a.md"], contents={".forge/a.md": "upstream\n"}, answers=None)
+        self.log_the_move()
+        self.p.stage()
+        self.assertIn("forge-manifest.json records answers other than the current .copier-answers.yml; rebuild it from the current answers", self.p.check()[0][0])
+
+    def test_a_second_rebuild_needs_its_own_fresh_log_edit(self) -> None:
         self.baseline()
         self.recopy()
         self.refresh()
+        self.log_the_move()
         self.p.commit("refreshed")
         self.p.as_origin_main()
-        self.p.write_manifest("v1", [".forge/a.md", "scripts/baseline.json"], contents={".forge/a.md": "mine\n", "scripts/baseline.json": "{}\n"}, answers=self.ANSWERS_V2)
+        self.refresh(a_text="mine\n")
+        self.p.write(".forge/a.md", "mine\n")
         self.p.stage()
-        self.assertIn("moves only with _commit or with", self.p.check()[0][0])
+        self.assertIn("changed but _commit did not", self.p.check()[0][0])
+        self.log_the_move("rebuilt again")
+        self.p.stage()
+        self.assertEqual(self.p.check()[0], [])
 
-    def test_a_previous_manifest_that_is_not_a_json_object_does_not_count_as_one_to_rebuild(self) -> None:
-        for broken in ("not json", "[1]"):
-            with self.subTest(previous=broken):
-                self.baseline()
-                self.p.write("forge-manifest.json", broken)
-                self.p.commit("broken manifest")
-                self.p.as_origin_main()
-                self.recopy()
-                self.refresh()
-                self.p.stage()
-                code, _ = self.p.run_main("check")
-                self.assertEqual(code, 1)
-
-    def test_a_manifest_with_no_recorded_answers_still_fails_without_a_commit_change(self) -> None:
+    def previous_manifest_is(self, broken: str) -> None:
         self.baseline()
-        self.p.write_manifest("v1", [".forge/a.md"], contents={".forge/a.md": "upstream\n"})
+        self.p.write("forge-manifest.json", broken)
+        self.p.commit("broken manifest")
+        self.p.as_origin_main()
+        self.recopy()
+        self.refresh()
         self.p.stage()
-        self.assertIn("moves only with _commit or with", self.p.check()[0][0])
+        code, err = self.p.run_main("check")
+        self.assertEqual(code, 1)
+        self.assertIn("changed but _commit did not", err)
+        self.log_the_move()
+        self.p.stage()
+        code, err = self.p.run_main("check")
+        self.assertEqual(code, 0)
+        self.assertNotIn("re-blesses:", err)
+        self.assertIn("base's copy is unreadable, so every path in it is re-blessed", err)
+
+    def test_a_logged_move_that_changes_only_the_donated_list_says_so(self) -> None:
+        self.baseline()
+        self.p.write_manifest(
+            "v1", [".forge/a.md", "scripts/baseline.json"], contents={".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"},
+            donated=("scripts/x.py",), answers=self.p.read(".copier-answers.yml"),
+        )
+        self.log_the_move()
+        self.p.stage()
+        warnings = self.p.check()[1]
+        self.assertTrue(any("(donated list)" in w for w in warnings), warnings)
+
+    def _moved_to(self, paths: list[str]) -> list[str]:
+        """The warnings of a logged same-`_commit` manifest move whose new manifest holds exactly `paths`."""
+        contents = {".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n", ".forge/b.md": "upstream\n"}
+        self.p.write(".forge/b.md", "upstream\n")
+        self.p.write_manifest("v1", paths, contents=contents, answers=self.p.read(".copier-answers.yml"))
+        self.log_the_move()
+        self.p.stage()
+        return self.p.check()[1]
+
+    def test_a_logged_move_that_adds_a_path_names_the_added_path(self) -> None:
+        self.baseline()
+        warnings = self._moved_to([".forge/a.md", "scripts/baseline.json", ".forge/b.md"])
+        self.assertTrue(any("re-blesses: .forge/b.md" in w for w in warnings), warnings)
+
+    def test_a_logged_move_that_drops_a_path_names_the_dropped_path(self) -> None:
+        self.baseline()
+        warnings = self._moved_to([".forge/a.md"])
+        self.assertTrue(any("re-blesses: scripts/baseline.json" in w for w in warnings), warnings)
+
+    def test_a_logged_move_that_changes_no_path_says_nothing_is_re_blessed(self) -> None:
+        self.p.write_manifest("v1", [".forge/a.md", "scripts/baseline.json"], contents={".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"}, answers=None)
+        self.baseline()
+        self.p.write_manifest(
+            "v1", [".forge/a.md", "scripts/baseline.json"], contents={".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"},
+            answers=self.p.read(".copier-answers.yml"),
+        )
+        self.log_the_move()
+        self.p.stage()
+        self.assertTrue(any("re-blesses: nothing" in w for w in self.p.check()[1]))
+
+    def test_a_logged_move_that_changes_the_seeded_list_says_so(self) -> None:
+        self.baseline()
+        self.p.write_manifest(
+            "v1", [".forge/a.md", "scripts/baseline.json"], contents={".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"},
+            seeded=("scripts/baseline.json", ".forge/a.md"), answers=self.p.read(".copier-answers.yml"),
+        )
+        self.log_the_move()
+        self.p.stage()
+        violations, warnings = self.p.check()
+        self.assertEqual(violations, [])
+        self.assertTrue(any("(seeded list)" in w for w in warnings), warnings)
+
+    def test_a_previous_manifest_that_is_not_json_counts_as_a_move(self) -> None:
+        self.previous_manifest_is("not json")
+
+    def test_a_previous_manifest_that_is_not_an_object_counts_as_a_move(self) -> None:
+        self.previous_manifest_is("[1]")
 
     def test_build_records_the_answers_blob(self) -> None:
         render = self.p.root / "render"
         (render / ".forge").mkdir(parents=True)
         (render / ".forge" / "a.md").write_text("upstream\n", encoding="utf-8")
         (render / ".forge" / "forge-overrides.md").write_text(RULES, encoding="utf-8")
+        (render / ".copier-answers.yml").write_text(self.p.read(".copier-answers.yml"), encoding="utf-8")
         yml = self.p.root / "copier.yml"
         yml.write_text("_skip_if_exists:\n  - CLAUDE.md\n", encoding="utf-8")
         manifest = guard.build(render, self.p.root, yml)
         self.assertEqual(manifest["answers"], guard.git_blob_id(self.p.root / ".copier-answers.yml"))
+
+
+class AnswersInvariant(ProjectCase):
+    """The manifest's recorded answers must match the committed answers file on every span."""
+
+    def moved_commit(self, recorded: str) -> None:
+        answers = "_commit: v2\n_src_path: x\nwidget_limit: '5'\n"
+        self.p.write(".copier-answers.yml", answers)
+        self.p.write_manifest("v2", [".forge/a.md", "scripts/baseline.json"], contents={".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"}, answers=recorded)
+        self.p.stage()
+
+    def test_a_sync_that_moves_commit_but_records_older_answers_fails(self) -> None:
+        self.baseline()
+        self.moved_commit("_commit: v1\n_src_path: x\n")
+        self.assertIn("records answers other than the current .copier-answers.yml", self.p.check()[0][0])
+
+    def test_a_sync_that_records_the_current_answers_passes(self) -> None:
+        self.baseline()
+        self.moved_commit("_commit: v2\n_src_path: x\nwidget_limit: '5'\n")
+        self.assertEqual(self.p.check()[0], [])
+
+    def test_an_answer_change_with_the_same_commit_and_no_manifest_rebuild_fails(self) -> None:
+        self.p.write_manifest("v1", [".forge/a.md", "scripts/baseline.json"], contents={".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"}, answers=self.p.read(".copier-answers.yml"))
+        self.baseline()
+        self.p.write(".copier-answers.yml", "_commit: v1\n_src_path: x\nwidget_limit: '5'\n")
+        self.p.stage()
+        self.assertIn("records answers other than the current .copier-answers.yml", self.p.check()[0][0])
+
+    def test_a_manifest_with_no_answers_key_outside_a_move_only_warns(self) -> None:
+        self.p.write_manifest("v1", [".forge/a.md", "scripts/baseline.json"], contents={".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"}, answers=None)
+        self.p.stage()
+        violations, warnings = self.p.check()
+        self.assertEqual(violations, [])
+        self.assertTrue(any("no 'answers' blob" in w for w in warnings), warnings)
+
+    def build_with(self, render_answers: str | None) -> dict[str, object]:
+        render = self.p.root / "render"
+        (render / ".forge").mkdir(parents=True)
+        (render / ".forge" / "forge-overrides.md").write_text(RULES, encoding="utf-8")
+        if render_answers is not None:
+            (render / ".copier-answers.yml").write_text(render_answers, encoding="utf-8")
+        yml = self.p.root / "copier.yml"
+        yml.write_text("_skip_if_exists:\n", encoding="utf-8")
+        return guard.build(render, self.p.root, yml)
+
+    def test_build_refuses_a_render_made_from_other_answers(self) -> None:
+        self.p.write(".copier-answers.yml", "_commit: v1\n_src_path: x\nwidget_limit: '5'\n")
+        with self.assertRaises(guard.Unverifiable):
+            self.build_with("_commit: v1\n_src_path: x\nwidget_limit: '4'\n")
+
+    def test_build_refuses_a_render_missing_an_answer_the_project_has(self) -> None:
+        self.p.write(".copier-answers.yml", "_commit: v1\n_src_path: x\nwidget_limit: '5'\n")
+        with self.assertRaises(guard.Unverifiable):
+            self.build_with("_commit: v1\n_src_path: x\n")
+
+    def test_build_refuses_a_render_with_an_answer_the_project_lacks(self) -> None:
+        self.p.write(".copier-answers.yml", "_commit: v1\n_src_path: x\n")
+        with self.assertRaises(guard.Unverifiable):
+            self.build_with("_commit: v1\n_src_path: x\nwidget_limit: '5'\n")
+
+    def test_build_ignores_underscore_keys_that_differ(self) -> None:
+        self.p.write(".copier-answers.yml", "_commit: v1\n_src_path: x\nwidget_limit: '5'\n")
+        manifest = self.build_with("_commit: abc123\n_src_path: /tmp/clone\nwidget_limit: '5'\n")
+        self.assertEqual(manifest["_commit"], "v1")
+
+    def test_build_refuses_a_render_differing_only_in_a_wrapped_answer_tail(self) -> None:
+        self.p.write(".copier-answers.yml", "_commit: v1\n_src_path: x\nwidget_cmd: run one two\n  three\n")
+        with self.assertRaises(guard.Unverifiable):
+            self.build_with("_commit: v1\n_src_path: x\nwidget_cmd: run one two\n  four\n")
+
+    def test_build_refuses_a_render_with_no_answers_file(self) -> None:
+        with self.assertRaises(guard.Unverifiable):
+            self.build_with(None)
+
+
+class SelfApproval(ProjectCase):
+    """A commit that edits a forge-owned file, touches the answers file without moving `_commit`, and
+    rewrites the manifest to bless both must not approve its own edit."""
+
+    def forge(self) -> None:
+        self.baseline()
+        self.p.write(".forge/a.md", "upstream, quietly edited\n")
+        self.p.write(".copier-answers.yml", "_commit: v1\n_src_path: x\n# inert\n")
+        self.p.write_manifest(
+            "v1",
+            [".forge/a.md", "scripts/baseline.json"],
+            contents={".forge/a.md": "upstream, quietly edited\n", "scripts/baseline.json": "{}\n"},
+            answers="_commit: v1\n_src_path: x\n# inert\n",
+        )
+
+    def assert_refused(self, violations: list[str]) -> None:
+        self.assertTrue(any("changed but _commit did not" in v for v in violations), violations)
+        self.assertTrue(any(v.startswith(".forge/a.md differs from upstream's render") for v in violations), violations)
+
+    def test_staged_edit_is_refused(self) -> None:
+        self.forge()
+        self.p.stage()
+        self.assert_refused(self.p.check()[0])
+
+    def test_committed_range_is_refused(self) -> None:
+        self.forge()
+        base = self.p.git("rev-parse", "HEAD")
+        head = self.p.commit("forged")
+        self.assert_refused(self.p.check(f"{base}..{head}")[0])
+
+    def test_the_judged_manifest_is_the_bases_not_the_targets(self) -> None:
+        self.forge()
+        self.p.write("docs/forge-overrides.md", LOG_HEAD + entry(".forge/a.md"))
+        self.p.stage()
+        violations = self.p.check()[0]
+        self.assertEqual(len(violations), 1, violations)
+        self.assertIn("changed but _commit did not", violations[0])
+        # The target's manifest would call the logged file's entry stale; only the base's manifest keeps it needed.
+        self.assertFalse(any("can be removed" in w for w in self.p.check()[1]))
+
+
+class DonatedListRule(ProjectCase):
+    """The donated list is seeded data, but a commit that drops a path upstream's list names needs a log entry naming it."""
+
+    LIST = ".forge/donated-files.txt"
+    UPSTREAM = ("scripts/a.py", "scripts/b.py")
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.p.write(self.LIST, "# why\nscripts/a.py\nscripts/b.py\n")
+        self.p.write_manifest(
+            "v1", [".forge/a.md", "scripts/baseline.json"], {".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"}, donated=self.UPSTREAM
+        )
+        self.baseline()
+
+    def rebase_manifest(self, donated: tuple[str, ...] | None) -> None:
+        """Commit a manifest with this `donated` value as the new baseline, so only the list changes after it."""
+        self.p.write_manifest(
+            "v1", [".forge/a.md", "scripts/baseline.json"], {".forge/a.md": "upstream\n", "scripts/baseline.json": "{}\n"}, donated=donated
+        )
+        self.baseline()
+
+    def violations(self) -> list[str]:
+        self.p.stage()
+        return self.p.check()[0]
+
+    def test_dropping_an_upstream_path_fails_without_an_entry(self) -> None:
+        self.p.write(self.LIST, "scripts/a.py\n")
+        failures = self.violations()
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("no longer lists scripts/b.py", failures[0])
+
+    def test_an_entry_naming_the_dropped_path_passes(self) -> None:
+        self.p.write(self.LIST, "scripts/a.py\n")
+        self.p.write("docs/forge-overrides.md", LOG_HEAD + entry(self.LIST, "dropped `scripts/b.py`, this project has no such script"))
+        self.p.stage()
+        violations, warnings = self.p.check()
+        self.assertEqual(violations, [])
+        self.assertFalse(any("can be removed" in w for w in warnings), warnings)
+
+    def test_no_entry_and_nothing_dropped_has_nothing_to_report(self) -> None:
+        self.p.stage()
+        violations, warnings = self.p.check()
+        self.assertEqual((violations, [w for w in warnings if self.LIST in w]), ([], []))
+
+    def test_an_entry_naming_only_some_of_the_dropped_paths_fails_for_the_rest(self) -> None:
+        self.p.write(self.LIST, "# nothing\n")
+        self.p.write("docs/forge-overrides.md", LOG_HEAD + entry(self.LIST, "dropped `scripts/a.py`"))
+        failures = self.violations()
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("no longer lists scripts/b.py", failures[0])
+
+    def test_a_path_named_without_backticks_does_not_count(self) -> None:
+        self.p.write(self.LIST, "scripts/a.py\n")
+        self.p.write("docs/forge-overrides.md", LOG_HEAD + entry(self.LIST, "dropped scripts/b.py"))
+        self.assertEqual(len(self.violations()), 1)
+
+    def test_an_entry_for_another_file_does_not_cover_a_dropped_path(self) -> None:
+        self.p.write(self.LIST, "scripts/a.py\n")
+        self.p.write("docs/forge-overrides.md", LOG_HEAD + entry("scripts/other.py", "mentions `scripts/b.py`"))
+        self.assertEqual(len(self.violations()), 1)
+
+    def test_adding_a_path_needs_no_entry(self) -> None:
+        self.p.write(self.LIST, "scripts/a.py\nscripts/b.py\nscripts/c.py\n")
+        self.assertEqual(self.violations(), [])
+
+    def test_deleting_the_list_fails_for_every_upstream_path(self) -> None:
+        (self.p.root / self.LIST).unlink()
+        failures = self.violations()
+        self.assertEqual(len(failures), 2, failures)
+
+    def test_a_manifest_without_a_donated_key_warns_and_passes(self) -> None:
+        self.rebase_manifest(donated=None)
+        self.p.write(self.LIST, "# nothing\n")
+        self.p.stage()
+        violations, warnings = self.p.check()
+        self.assertEqual(violations, [])
+        self.assertTrue(any("no 'donated' list" in w for w in warnings), warnings)
+
+    def test_a_manifest_with_no_key_and_no_list_has_nothing_to_warn_about(self) -> None:
+        self.rebase_manifest(donated=None)
+        (self.p.root / self.LIST).unlink()
+        self.p.stage()
+        violations, warnings = self.p.check()
+        self.assertEqual(violations, [])
+        self.assertFalse(any("donated" in w for w in warnings), warnings)
+
+    def test_a_malformed_donated_value_exits_2(self) -> None:
+        for donated in ("scripts/a.py", [1], ["scripts/a.py", None], {"a": 1}):
+            with self.subTest(donated=donated):
+                self.p.write("forge-manifest.json", json.dumps({"_commit": "v1", "files": {}, "seeded": [], "donated": donated}))
+                self.p.stage()
+                code, err = self.p.run_main("check")
+                self.assertEqual(code, 2, err)
+
+    def test_an_unparsable_list_exits_2_never_passes(self) -> None:
+        for text in ("scripts/a.py\n\nscripts/b.py\n", "scripts/../a.py\n", "scripts/a.py\nscripts/a.py\n", "/abs/a.py\n"):
+            with self.subTest(text=text):
+                self.p.write(self.LIST, text)
+                self.p.stage()
+                code, err = self.p.run_main("check")
+                self.assertEqual(code, 2, err)
+
+    def test_an_entry_while_nothing_is_dropped_warns_it_can_go(self) -> None:
+        self.p.write("docs/forge-overrides.md", LOG_HEAD + entry(self.LIST, "`scripts/b.py` once dropped"))
+        self.p.stage()
+        violations, warnings = self.p.check()
+        self.assertEqual(violations, [])
+        self.assertTrue(any("can be removed" in w and self.LIST in w for w in warnings), warnings)
+
+    def test_the_staged_list_is_judged_not_the_working_tree(self) -> None:
+        self.p.write(self.LIST, "scripts/a.py\n")
+        self.p.stage()
+        self.p.write(self.LIST, "scripts/a.py\nscripts/b.py\n")
+        self.assertEqual(len(self.p.check()[0]), 1)
+
+    def test_a_single_mode_manifest_with_an_empty_donated_list_checks_nothing(self) -> None:
+        self.rebase_manifest(donated=())
+        self.p.write(self.LIST, "scripts/z.py\n")
+        self.assertEqual(self.violations(), [])
 
 
 class Unverifiable(ProjectCase):
@@ -531,7 +864,9 @@ class Unverifiable(ProjectCase):
             with self.subTest(text=text):
                 self.p.write("forge-manifest.json", text)
                 self.p.stage()
-                self.assertEqual(self.p.run_main("check")[0], 2)
+                code, err = self.p.run_main("check")
+                self.assertEqual(code, 2)
+                self.assertIn("forge-manifest.json is malformed", err)
 
     def test_git_failure_exits_2(self) -> None:
         with tempfile.TemporaryDirectory() as empty:
@@ -627,7 +962,7 @@ class Build(unittest.TestCase):
         (self.render / ".forge").mkdir()
         (self.render / ".forge/a.md").write_text("upstream\n")
         (self.render / ".forge/forge-overrides.md").write_text(RULES)
-        (self.render / ".copier-answers.yml").write_text("x: 1\n")
+        (self.render / ".copier-answers.yml").write_text(f"_commit: {self.commit}\n_src_path: {self.upstream}\n")
         (self.render / ".git").mkdir()
         (self.render / ".git/ignored").write_text("never\n")
         (self.render / ".forge/__pycache__").mkdir()
@@ -646,6 +981,22 @@ class Build(unittest.TestCase):
         """Recorded at build from upstream's render, so the check never trusts the target's list."""
         self.fill_render()
         self.assertEqual(guard.build(self.render, self.project)["seeded"], ["scripts/baseline.json"])
+
+    def test_the_manifest_records_upstreams_donated_list_sorted(self) -> None:
+        """Read from the render, never the commit being judged, so a commit that trims its own list cannot move the baseline."""
+        self.fill_render()
+        (self.render / ".forge/donated-files.txt").write_text("# why\nscripts/b.py\nscripts/a.py\n")
+        self.assertEqual(guard.build(self.render, self.project)["donated"], ["scripts/a.py", "scripts/b.py"])
+
+    def test_a_render_without_a_donated_list_records_an_empty_one(self) -> None:
+        self.fill_render()
+        self.assertEqual(guard.build(self.render, self.project)["donated"], [])
+
+    def test_a_render_with_an_unparsable_donated_list_is_refused(self) -> None:
+        self.fill_render()
+        (self.render / ".forge/donated-files.txt").write_text("scripts/a.py\n\n")
+        with self.assertRaises(guard.Unverifiable):
+            guard.build(self.render, self.project)
 
     def test_a_render_with_no_rules_file_is_refused(self) -> None:
         self.fill_render()
@@ -747,6 +1098,46 @@ class Build(unittest.TestCase):
         (self.project / ".copier-answers.yml").unlink()
         with self.assertRaises(guard.Unverifiable):
             guard.build(self.render, self.project)
+
+
+class CommitModes(ProjectCase):
+    """The hook really runs under `git commit`, whose index differs by mode: `-a` and `<path>` use a temporary one."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.baseline()
+        hook = self.p.root / ".git" / "hooks" / "pre-commit"
+        script = Path(guard.__file__).resolve()
+        hook.write_text(f"#!/bin/sh\nexec {sys.executable} {script} check\n", encoding="utf-8")
+        hook.chmod(0o755)
+        self.p.write(".forge/a.md", "ours\n")
+
+    def commit_with(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", "-C", str(self.p.root), "commit", "-q", "-m", "edit", *args],
+            capture_output=True,
+            text=True,
+            env=clean_git_env(),
+        )
+
+    def assertRefused(self, done: subprocess.CompletedProcess[str]) -> None:
+        self.assertNotEqual(done.returncode, 0, "an unlogged edit to a forge-owned file was committed")
+        self.assertIn(".forge/a.md differs", done.stderr)
+
+    def test_an_added_then_committed_edit_is_refused(self) -> None:
+        self.p.stage()
+        self.assertRefused(self.commit_with())
+
+    def test_commit_all_refuses_an_unlogged_edit(self) -> None:
+        self.assertRefused(self.commit_with("-a"))
+
+    def test_commit_of_a_path_refuses_an_unlogged_edit(self) -> None:
+        self.assertRefused(self.commit_with(".forge/a.md"))
+
+    def test_commit_all_accepts_an_edit_whose_entry_is_in_the_same_commit(self) -> None:
+        self.p.write("docs/forge-overrides.md", LOG_HEAD + entry(".forge/a.md"))
+        done = self.commit_with("-a")
+        self.assertEqual(done.returncode, 0, done.stderr)
 
 
 if __name__ == "__main__":

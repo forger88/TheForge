@@ -19,6 +19,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import forge_values  # noqa: E402
 from jinja_paths import ROOT, is_rendered, rendered_or_jinja  # noqa: E402
 
 CI_AND_CHECKS = rendered_or_jinja(".forge", "ci-and-checks.md")
@@ -26,10 +27,11 @@ FEATURE_PIPELINE = rendered_or_jinja(".forge", "feature-pipeline.md")
 PROJECT_INIT_CHECKLIST = rendered_or_jinja("scripts", "project_init_checklist.md")
 ANSWERS = ROOT / ".copier-answers.yml"
 
-# Pre-render, the rule's own `{{ coverage_floor }}%` holds a Jinja expression,
-# not yet a digit; both forms are "the right shape" for test_rule_states_the_floor_with_the_right_shape.
+# Pre-render, the rule's own `{{ repo_value('coverage_floor') }}%` holds a Jinja expression, and in a
+# multi-repo render it holds a pointer to `forge-values.yml`; each is "the right shape" for
+# test_rule_states_the_floor_with_the_right_shape.
 COVERAGE_FLOOR_SENTENCE = re.compile(
-    r"coverage floor \((\d+|\{\{\s*coverage_floor\s*\}\})%, the `coverage_floor` answer"
+    r"coverage floor \((\d+|\{\{\s*repo_value\('coverage_floor'\)\s*\}\}|<coverage_floor in forge-values\.yml>)%, the `coverage_floor` answer"
 )
 ANSWERS_FLOOR_LINE = re.compile(r"(?m)^coverage_floor:\s*(\d+)$")
 
@@ -55,6 +57,12 @@ class CoverageFloorMatchesTheRuleAndTheAnswer(unittest.TestCase):
         rule = CI_AND_CHECKS.read_text(encoding="utf-8")
         rule_match = COVERAGE_FLOOR_SENTENCE.search(rule)
         self.assertIsNotNone(rule_match)
+        if not rule_match.group(1).isdigit():
+            # A multi-repo render: the rule points at the values file, so it is the values file that must hold the answer's floor.
+            self.assertEqual(rule_match.group(1), "<coverage_floor in forge-values.yml>")
+            values = forge_values.read_values(ROOT, required=True)
+            self.assertEqual(int(values["coverage_floor"]), int(answer_match.group(1)))
+            return
 
         self.assertEqual(int(rule_match.group(1)), int(answer_match.group(1)))
 

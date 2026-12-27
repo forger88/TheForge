@@ -18,9 +18,13 @@ Anyone needing a verified point to pin to rather than a red `main` uses `green`,
 
 ## Escalation
 
+- **Clean-green lag.** On every Routine 1 and Routine 2 firing, check how far `clean-green` sits behind `origin/main`'s head (`python3 scripts/markers.py lag`, which fetches `origin/main` itself and never counts against a bare local marker ref; read its `clean-green: <n> commits behind head` line). Once that distance exceeds 100 commits, warn the owner directly that a feature-merge freeze may be needed until the markers catch up; this is advisory only, since only the owner decides to freeze merges (`.forge/process-and-evidence.md`, "Releases"). Repeat the warning on each firing while the distance stays over 100, and stop once it drops back at or under 100.
 - A red `main` is reported on the PR that caused it, with the failing check, the actual error, and whether the failure is inside that PR's own diff.
 - The report is also surfaced directly to whoever is watching the thread, because a broken `main` outranks most background work.
 - The thread never pushes to `main` directly; a fix it is confident in goes through a small PR, and otherwise the report is the deliverable.
+- **An unscheduled local full-suite run follows a red-main fix.** Once the fix for a red `main` (a scheduled-CI failure or a local-full-suite failure) merges, the thread runs the local full-suite stand-in (`.agents/skills/watch-main-ci/SKILL.md`, "Routine 2") against that merge right away, rather than waiting for Routine 2's own schedule; it resumes the normal schedule once that unscheduled run is green. This stands beside, not instead of, the one-re-run allowance for infrastructural noise below.
+- **The trigger is the coordinator.** Nothing about the thread's own schedule or about watching `main`'s head tells it a fix has merged: the moment the coordinator sees a build thread report finishing a ticket filed for a red-main fix (the front-of-queue Must/Should/main-red policy already tracks these tickets as they're handed out), it messages this thread, naming the merge commit, and that message is what fires the unscheduled run above.
+- If that unscheduled run is itself red, report it the same way any other red `main` is reported above, and do not fall back to the scheduled cadence: once a further fix for it merges, the coordinator messages this thread again, naming that merge, and that message is what fires this same unscheduled run again, right away; this repeats until a run against the fix is green.
 - A failure that looks infrastructural (a run that billed nothing and produced no logs) gets one re-run, and no more.
 - A timeout is a failure to profile, not a limit to raise; raising one needs the owner's explicit sign-off each time.
 - A dependency-audit failure is a finding, not a flake: it gets a version-bump ticket or a reasoned, tracked exception, never a re-run.
@@ -43,4 +47,4 @@ A category-8-shaped PR search by file path, run once at fix time, tends to miss 
 ## Rotation
 
 The thread is long-running, because its environment is the most expensive to rebuild, and rotates at a pass boundary, not on a fixed count.
-Its handover note carries only mutable state (heads, watermark, schedule ids, known failures); any procedure note or lesson lands in the repo first.
+Its handover note carries only mutable state (heads, marker commits, schedule ids, known failures); any procedure note or lesson lands in the repo first.

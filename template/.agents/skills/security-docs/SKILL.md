@@ -77,9 +77,15 @@ Write the security content for one caller per invocation, since each writes to a
   Write the literal row text the terminal-slice merge (`.forge/feature-pipeline.md`, stage 7) will fold in, not a paraphrase.
 - **A design-exit Structure guidance's "Security" part** (`implement-with-merge` step 0a, for a ticket outside the pipeline): read the threat model and any other security doc the change touches, then write the threats it raises, by STRIDE category; the controls the build must keep or add, each naming the guard test that must go red with the control removed; and the security-doc delta the build PR must carry (which doc, which section, what text).
   If none apply, write "Security: none" with a one-line reason: a true negative is a recorded judgement, not silence.
+- **A build PR whose diff makes a security-doc statement untrue**, found by `self-review`'s Security delta module or by a review axis, on a ticket with no design-exit Security part: the builder starts a design-tier sub-agent in this mode, briefed with the diff and the rows found.
+  The sub-agent edits those rows in this PR, and only those rows, and records anything else it notices as a finding, not an edit.
+  It adds a "Delta folded" line in the per-repo format, naming the ticket and the PR's head commit.
+  The builder never edits the rows itself, and records the sub-agent on the PR's `Security docs:` field.
 
 Always name the actual symbols the new code will touch or add, not placeholders, and don't invent a control the design doesn't call for just to fill the section.
 Write proposed rows to "Structure and size discipline" above, split before they are handed off to be folded in.
+
+On a small-fix lane PR (`.forge/review-gate.md`, "The small-fix lane") the delta reads only the threat-model rows the original PR named and the fix's own diff; a row still true needs no sub-agent, and a row the fix makes untrue is updated by the original PR's delta performer resumed, or by a fresh design-tier sub-agent, briefed with that row and the fix only.
 
 ### Folding deltas at the terminal-slice merge
 
@@ -99,7 +105,7 @@ Two callers use it: a release gate that found the threat model stale against the
 1. Re-walk every section against the code on the current default branch, not against what the document says, regenerating the entry-point and attack-surface table from the code's declarations as bootstrap step 4 does.
    Tighten or split any row that has drifted into a narrative paragraph, per "Structure and size discipline" above; this is also how a threat model already written in narrative rows converges on this shape, keeping its own column shape.
 2. Re-check every known-gaps row against its tracking issue: delete each row whose issue is closed and whose fix has actually landed (verify it; a closed issue alone is not proof), and add rows for anything newly found and untracked.
-3. Re-check that every register entry's control citations still name real, current symbols; update or remove one that moved or no longer exists.
+3. Re-check that every register entry's control citations still name real, current symbols; update or remove one that moved or no longer exists. A register row removed outright has its number added to the retired-ids ledger (`scripts/threat_model_retired_ids.json`), never reused; the `threat-model-citations` hook fails a gap or a reused number.
 4. Re-check that every §10 accepted risk still describes the system as built; one whose shape changed needs the owner's decision again, so move it back to §8 with a `needs-decision` ticket.
 5. Set the "Last reconciled" line to the commit reconciled against, and remove every "Delta folded" line it supersedes.
 6. Land it as its own ticketed docs PR (`Requirements: none (internal)`, citing the release ticket or the gap ticket that asked for it) and get it merged.

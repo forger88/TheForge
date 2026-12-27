@@ -1,10 +1,11 @@
+{% from 'template/.forge/_macros.jinja' import repo_value with context -%}
 # Building documents and diagrams
 
 This project renders some of its Markdown sources to `.pdf` and/or `.pptx`, with D2 and Mermaid diagrams drawn inline, via `docs/tools/document_build.py`. `docs/tools/document-build.json` is the manifest: which documents build, and to which output formats. Built files live under `docs/_build/` (gitignored) and are never committed.
 
 ## Toolchain
 
-Install, alongside the project's own setup (`{{ setup_command }}`):
+Install, alongside the project's own setup (`{{ repo_value('setup_command') }}`):
 
 - `pandoc` (pinned version recorded in `docs/tools/document-build.json`'s `toolchain.pandoc.version`)
 - `d2` (`toolchain.d2.version`)

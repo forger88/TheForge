@@ -144,3 +144,163 @@ The owner: "Sounds like graphify would hurt more than it helps. The strict mode,
 **Declined because:** the shipped `check_pins.py` is stack-neutral and has only the pipe-to-interpreter check; stage 0 writes each project's manifest checks, so the downstream gap was in that project's own code. The owner chose guidance only: the pinned-dependencies rule and the `check_pins.py` docstring now say a project's manifest check reads every manifest and every `overrides`-style pin map.
 
 **Date:** 2026-11-30
+
+### Don't add a stronger fix for the recurring unstripped harness attribution block (issue "Repeat offender class recurs: merged PR bodies (...) still carry the unstripped harness attribution/identity block")
+
+**Considered:** closing the recurring leak of the harness attribution block (the owner's first name and a private project-thread link) in merged PR bodies and squash messages with a stronger control: a self-review checklist item, a scan of the live PR body in `scripts/check-merge-text.sh`, or both.
+
+**Declined because:** the owner closed it as won't fix ("close as won't fix", 2026-12-05) and gave no further reason. The recorded basis is that the class was already an accepted risk under the threat model's T6 row (section 10), the leak is contained while this repository is private, and no public snapshot carries PR text.
+
+**Date:** 2026-12-05
+
+### Keep a scope-boundary accepted risk out of Known issues: no server-side protection for main or release tags (issue "No server-side protection for main or release tags")
+
+**Considered:** keeping this accepted risk as an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner graded it a scope boundary, not a revisitable risk (2026-12-01): "The two i wanted taken out, (ADR-0013) and [this issue] need to fall into the low grade." and "I can't protect the main branch without paying a chunk of cash to github, which i don't want to do." and "consumers don't need to see that noise." Its ticket closes `not_planned`, its accepted-risks row in the threat model carries the Tracking `Scope boundary`, and the decision lives here.
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: the coordinator-core reload proof's sha is self-reported (issue "needs-decision: the coordinator-core reload proof's origin/main sha is self-reported, not verified")
+
+**Considered:** keeping this accepted risk as an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner graded it a scope boundary (2026-12-01): "the reload proof design is as good as it is going to get. I will not be revisiting that design. And consumers don't need to see that noise." The same grade covers the mid-file check-word residual recorded in the coordinator-core ADR. Its ticket closes `not_planned`, its accepted-risks row carries the Tracking `Scope boundary`, and the decision lives here.
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: the overrides-log change rule runs only at merge (issue "Mechanical guard: edits to forge-owned files must be logged in docs/forge-overrides.md")
+
+**Considered:** keeping this accepted risk (post-merge, only the overrides-log state rule runs, so a merge that skips the pre-merge command can land a repeat edit to an already-logged file without updating its entry) as a revisitable risk with an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner graded every accepted risk on the grading list with no open accepted-risk ticket a scope boundary (2026-12-06): "if those 10 rows don't have open accepted risk tickets, then they need to be treated as risks that are accepted as scope boundary, not reportable as known issues." Its source issue is closed and no open ticket tracks this row, so its accepted-risks row in the threat model carries the Tracking `Scope boundary` and the decision lives here (issue "Decide: grade the remaining threat-model accepted risks (revisitable or scope boundary)").
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: the merge-time scan's unenforced head pin and self-scan (issue "Merge-time scan residual gaps: unenforced head pin, self-scan from the PR's own branch, token in argv, encoding blind spots")
+
+**Considered:** keeping these two accepted risks (nothing enforces the head pin the merge-time scan prints, and a merge run from the PR's own branch scans with that branch's own scripts) as revisitable risks with an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner graded every accepted risk on the grading list with no open accepted-risk ticket a scope boundary (2026-12-06): "if those 10 rows don't have open accepted risk tickets, then they need to be treated as risks that are accepted as scope boundary, not reportable as known issues." Their source issue is closed and no open ticket tracks them, so both accepted-risks rows in the threat model carry the Tracking `Scope boundary` and the decision lives here, beside "Leave the merge pin and the merge-time self-scan unfixed" above (issue "Decide: grade the remaining threat-model accepted risks (revisitable or scope boundary)").
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: the unstripped harness attribution block (issue "Repeat offender class recurs: merged PR bodies (...) still carry the unstripped harness attribution/identity block")
+
+**Considered:** keeping this accepted risk (a merged PR body keeps the harness-injected attribution block when the merger doesn't strip it) as a revisitable risk with an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner graded every accepted risk on the grading list with no open accepted-risk ticket a scope boundary (2026-12-06): "if those 10 rows don't have open accepted risk tickets, then they need to be treated as risks that are accepted as scope boundary, not reportable as known issues." Its issue is closed won't fix, so its accepted-risks row in the threat model carries the Tracking `Scope boundary` and the grade lives here, beside "Don't add a stronger fix for the recurring unstripped harness attribution block" above (issue "Decide: grade the remaining threat-model accepted risks (revisitable or scope boundary)").
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: the forge rules load canary's words can be grepped (issue "Detect forge rule files failing to load: tested canary words plus a safety net in the CLAUDE.md and AGENTS.md seeds")
+
+**Considered:** keeping this accepted risk (the load canary's two words sit on fixed label lines, so an agent can grep them without the rules having loaded) as a revisitable risk with an open `deferred-accepted-risk` ticket, listed in every release's Known issues, as the owner's earlier words "safe enough until fixed properly" (2026-12-05) suggested.
+
+**Declined because:** the owner graded every accepted risk on the grading list with no open accepted-risk ticket a scope boundary (2026-12-06), with that earlier reading put to them on the grading issue: "if those 10 rows don't have open accepted risk tickets, then they need to be treated as risks that are accepted as scope boundary, not reportable as known issues." Its source issue is closed and no open ticket tracks this row, so its accepted-risks row in the threat model carries the Tracking `Scope boundary` and the decision lives here (issue "Decide: grade the remaining threat-model accepted risks (revisitable or scope boundary)").
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: the publish path's four residual risks (issue "Publish TheForge as a fresh repository with no history")
+
+**Considered:** keeping four accepted risks of the publish path (staging history naming consuming projects and the owner, public files naming the staging repository, a scan that matches only listed denylist terms, and unscanned pull requests and issues on the public repository) as revisitable risks with an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner graded every accepted risk on the grading list with no open accepted-risk ticket a scope boundary (2026-12-06): "if those 10 rows don't have open accepted risk tickets, then they need to be treated as risks that are accepted as scope boundary, not reportable as known issues." Their source issue is closed and no open ticket tracks them, so all four accepted-risks rows in the threat model carry the Tracking `Scope boundary` and the decision lives here (issue "Decide: grade the remaining threat-model accepted risks (revisitable or scope boundary)").
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: the review-gate path check ignores a renamed file's old path (issue "Review-gate path check ignores a renamed file's old path")
+
+**Considered:** keeping this accepted risk (a PR renaming a disqualifying doc to an unprotected path is graded light-gate eligible) as a revisitable risk with an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner graded every accepted risk on the grading list with no open accepted-risk ticket a scope boundary (2026-12-06): "if those 10 rows don't have open accepted risk tickets, then they need to be treated as risks that are accepted as scope boundary, not reportable as known issues." Its issue is closed won't fix, so its accepted-risks row in the threat model carries the Tracking `Scope boundary` and the grade lives here, beside "Leave a renamed disqualifying file's old path ungraded by the review gate" and "Don't make the light-gate path check read a renamed file's old path" above, which declined the fix (issue "Decide: grade the remaining threat-model accepted risks (revisitable or scope boundary)").
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: a donation can be refused for a file-mode difference (issue "Donated-file checks: symlink and file-mode strictness")
+
+**Considered:** keeping this accepted risk (a donation from a companion that does not track the exec bit can be refused at merge for a file-mode difference) as a revisitable risk with an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner graded every accepted risk on the grading list with no open accepted-risk ticket a scope boundary (2026-12-06): "if those 10 rows don't have open accepted risk tickets, then they need to be treated as risks that are accepted as scope boundary, not reportable as known issues." Its source issue is closed and no open ticket tracks this row, so its accepted-risks row in the threat model carries the Tracking `Scope boundary` and the decision lives here (issue "Decide: grade the remaining threat-model accepted risks (revisitable or scope boundary)").
+
+**Date:** 2026-12-06
+
+### Don't build a boot-log audit of the coordinator-core reload sha (issue "Idea: a boot-log + periodic audit to catch an invented or stale coordinator-core reload sha")
+
+**Considered:** a durable boot log the coordinator appends to on every reload, which Main Health or the queue sweep would check periodically for a sha that does not exist in `origin/main`'s history or is impossibly old for its timestamp. The idea was parked as the revisit trigger for the self-reported reload-proof sha risk, to be built if the freshness fix proved too weak.
+
+**Declined because:** the owner graded that risk a scope boundary (2026-12-01): "the reload proof design is as good as it is going to get. I will not be revisiting that design." With no revisit, the idea's trigger is gone, and the owner chose to close it (2026-12-06, on the decision ticket named below). Its issue is closed not planned (issue "Decide: grade the remaining threat-model accepted risks (revisitable or scope boundary)").
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: nothing checks the reach of a companion's primary read token (issue "needs-decision: nothing checks the reach of a companion's PRIMARY_READ_TOKEN")
+
+**Considered:** a mechanical check of a companion's `PRIMARY_READ_TOKEN` reach, either a probe step inside `review-gate-check.yml` or a setup-time check outside the workflow, or keeping the accepted risk as a revisitable one with an open `deferred-accepted-risk` ticket, listed in every release's Known issues.
+
+**Declined because:** the owner chose "Accept risk, document it" on a decision card (2026-12-06): no mechanical check, and the setup text is to say the token's scope is the only limit and that it must be a read-only token for the primary alone. An in-workflow probe is bypassable by anyone who can push a branch, since they run their own edited workflow. The owner then graded it a scope boundary, choosing "Scope boundary" on a second decision card the same day ("Grade the unchecked PRIMARY_READ_TOKEN reach risk a scope boundary or revisitable?"), so it has no open accepted-risk ticket and is never a known issue. Its accepted-risks row in the threat model carries the Tracking `Scope boundary`; the issue is closed not planned, and the setup text is tracked on issue "Companion setup text: say PRIMARY_READ_TOKEN's scope is its only limit".
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: the merge gates trust the local `origin/main` ref (issue "Grade four ungraded threat-model accepted-risk rows")
+
+**Considered:** keeping three accepted risks as revisitable, each with an open `deferred-accepted-risk` ticket and listed in every release's Known issues: the pre-merge gate grading against a possibly stale local `origin/main` when its fetch fails; the worktree gate and `check_review_gate_premerge.sh` trusting a local `refs/remotes/origin/main` that ordinary git commands can rewrite; and three reads of `main` through the short name `origin/main`, which a local branch, tag or replace ref can shadow.
+
+**Declined because:** the owner graded the four accepted-risk rows that cited only a closed issue scope boundaries, choosing "All four scope boundary" on a decision card (2026-12-06; question: "Decide the grade for the four ungraded accepted-risk rows"), whose option read: "Each row gets a decisions-log entry (if missing) and Tracking reads Scope boundary; none in Known issues." All three rest on the same framing, that these gates are a barrier for careless agents, not malicious ones, and their source issues are closed, so their accepted-risks rows in the threat model carry the Tracking `Scope boundary` and the grade lives here.
+
+**Date:** 2026-12-06
+
+### Keep a scope-boundary accepted risk out of Known issues: consumers' copies of the coordinator core are not lock-checked (issue "Grade four ungraded threat-model accepted-risk rows")
+
+**Considered:** keeping as a revisitable accepted risk, with an open `deferred-accepted-risk` ticket and a Known issues entry in every release, that a consuming project's copy of the coordinator core keeps the `shape`, `rotated`, `drift` and `notes` checks but not the lock check, since the lock hashes TheForge's `template/` sources and is not shipped.
+
+**Declined because:** the owner graded the four accepted-risk rows that cited only a closed issue scope boundaries, choosing "All four scope boundary" on a decision card (2026-12-06; question: "Decide the grade for the four ungraded accepted-risk rows"), whose option read: "Each row gets a decisions-log entry (if missing) and Tracking reads Scope boundary; none in Known issues." The owner had already accepted it as a design choice, and its source issue is closed, so its accepted-risks row in the threat model carries the Tracking `Scope boundary` and the grade lives here.
+
+**Date:** 2026-12-06
+
+### Don't add a full-match filler check to `field_is_real` (issue "Back-port: check_review_gate's field_is_real accepts filler such as TBD, none or a lone dash")
+
+**Considered:** back-porting a downstream project's fix for `check_review_gate.py`'s `field_is_real`, which rejects an empty field, an unfilled `<...>` placeholder and `n/a` but still reads filler such as `TBD`, `-`, `none`, `ok` or `done` as a real recorded entry. The back-port would add a full-match filler pattern after the strict placeholder check, with a guard test covering punctuation-only entries and one-word filler.
+
+**Declined because:** the owner chose to drop the filler check (project thread, 2026-12-12): "Yes, drop the filler check. Including close of [this ticket] as won't-fix, with the reason you gave clearly recorded." The downstream project no longer needs its own filler check, because the Forge's review-gate checker already rejects filler through other checks (such as the clean-context performer shape), and keeping it would mean keeping a change in a Forge-owned file for no remaining gap.
+
+**Date:** 2026-12-12
+
+### Keep a scope-boundary accepted risk out of Known issues: the merge-time guard_rules run can read credential files by path (issue "guard_rules pre-merge run: PR-head code can still read credential files by absolute path")
+
+**Considered:** keeping as a revisitable accepted risk, with an open `deferred-accepted-risk` ticket and a Known issues entry in every release, that the merge-time `guard_rules.py` run still executes PR-head code as the merger's OS user under `sandbox_env`'s allow-list environment, so it can read a credential file by absolute path (such as `gh`'s `hosts.yml` or a git credential store under the real home directory) or reach the network by other means, since the scrub removes the ambient credential, not filesystem or network access.
+
+**Declined because:** the owner chose "B: Accept the risk" on a decision card (2026-12-13, recorded on the issue), then graded that acceptance a scope boundary on a further decision card the same day: the PR authors are this project's own agents, the Standards and Spec sub-agents have read the diff before this step, and an OS-level sandbox (`bwrap`, `unshare`) is out of proportion for a root-only helper and not portable across harnesses. The risk's threat-model row (T44a) carries the Tracking `Scope boundary` and the grade lives here.
+
+**Date:** 2026-12-13
+
+### Keep a scope-boundary accepted risk out of Known issues: the Security docs field can misstate a threat-model row (issue "Add a Security docs field that names the threat-model rows a PR matches")
+
+**Considered:** keeping as a revisitable accepted risk, with an open `deferred-accepted-risk` ticket and a Known issues entry in every release, that the `Security docs:` field is graded by its shape and a detector, not a judge, so a false `still true`, `citation correction` or `design-exit` claim in the right shape passes and the matcher misses some rows (plain-word or non-path hyphenated names, and an edit inside a cited function that leaves its name off every changed line of an unnamed file).
+
+**Declined because:** the owner chose "Accept as scope boundary" on a decision card (2026-12-14, recorded on the issue) in answer to "How do you grade threat-model risk T41d (Security docs line can misstate rows)?". The answer was a card press with no typed words, so this entry cites the card as the record. Whether a claim in the field is true stays with the Spec axis and the post-merge security axis. The risk's threat-model row (T41d) carries the Tracking `Scope boundary` and the grade lives here.
+
+**Date:** 2026-12-14
+
+### Keep the clean-context Standards and Spec reviewers on small PRs (issue "Record the declined proposal to drop clean-context reviewers for small PRs")
+
+**Considered:** dropping the clean-context Standards and Spec reviewers for tests-only or one-row docs changes, to cut the time a build pays per PR, as one of the proposals pooled from three build threads' time-sink reports.
+
+**Declined because:** the owner chose to keep the reviewers (project thread, 2026-12-14): "right, we keep the reviewers." Build threads on two repositories reported that these reviewers caught real Must findings, and on one of them they cost only 20 seconds to 2 minutes per PR. Most of the overhead those PRs pay comes from PR-body and hook failures found late, which separate speed-up tickets address.
+
+**Date:** 2026-12-14
+
+### Keep a scope-boundary accepted risk out of Known issues: a sampled Standards review rests on the builder's record for the unsampled rules (issue "Grade three threat-model accepted risks (revisitable or scope boundary)")
+
+**Considered:** keeping as a revisitable accepted risk, with an open `deferred-accepted-risk` ticket and a Known issues entry in every release, that the Standards reviewer re-neuters only a sample of the builder's `Rule list (before fix):`, so the unsampled entries rest on the builder's record.
+
+**Declined because:** the owner accepted the risk when the sampling was built ("I accept that risk. Let main health catch that.") and chose "Scope boundary" on decision card cmsg_01P1vAHRwzYHHs9QzS7roJMrHo7MexnYJVHzJeSfr9jLDB (Q16), 2026-12-26 (recorded on the grading issue). Every `manual` or `(added after fix)` entry is always in the sample, and the guard-script PR's merge-time `guard_rules.py` run and the post-merge review remain the independent nets. The risk's threat-model row (T41c) carries the Tracking `Scope boundary` and the grade lives here.
+
+**Date:** 2026-12-26
+
+### Keep a scope-boundary accepted risk out of Known issues: the guard-test pass cache can hold a planted record (issue "Grade three threat-model accepted risks (revisitable or scope boundary)")
+
+**Considered:** keeping as a revisitable accepted risk, with an open `deferred-accepted-risk` ticket and a Known issues entry in every release, that code a guard-test hook runs can plant an unsigned pass record under `<git common dir>/guard-tests-pass-cache`, for the current tree or a later one it predicts, so a later commit-hook or ref-range run reports those tests passed without running them.
+
+**Declined because:** the owner accepted the exposure, the same one already accepted for the merge-time `guard_rules.py` baseline cache ("Do the second half of D as well.", 2026-12-25 20:50Z), and chose "Scope boundary" on decision card cmsg_01P1vAHRwzYHHs9QzS7roJMrTw6fd4kiBSC1HtVJbhi4ub (Q17), 2026-12-26 (recorded on the grading issue). It needs code written on purpose to plant false records, the hook is not the merge gate, and the full-suite runs behind it never read the cache. The risk's threat-model row (T56a) carries the Tracking `Scope boundary` and the grade lives here.
+
+**Date:** 2026-12-26

@@ -48,17 +48,16 @@ class GreenPushDistinguishesRefusalFromScriptBug(unittest.TestCase):
             "a stale-main run must skip the green push under its own named "
             "log line, not attempt (and maybe fail) the push",
         )
-        # "origin/main" alone is too weak: it already appears elsewhere in this
-        # file (the Cadence skip-check, the handover section) for unrelated
-        # reasons, so it stays present even if the fresh re-check itself is
-        # deleted. Anchor to the specific re-check sentence instead.
+        # Anchor to the specific sentence: "origin/main" alone appears elsewhere
+        # in this file for unrelated reasons.
         self.assertRegex(
             self.text,
             re.compile(
-                r"re-checks that the run's sha is still `origin/main`'s current head"
+                r"python3 scripts/markers\.py push green <sha>`, which skips a sha "
+                r"that is not on `origin/main` or is at or behind `green`"
             ),
-            "the push gate must re-check the current origin/main head, not "
-            "reuse the sha read when the run started",
+            "the push must go through the marker helper, which skips a sha that "
+            "is off main or not ahead of green, not push the run's sha blindly",
         )
 
     def test_platform_refusal_is_logged_separately_from_a_script_bug(self) -> None:
@@ -87,7 +86,7 @@ class GreenPushDistinguishesRefusalFromScriptBug(unittest.TestCase):
 
     def test_recovery_procedure_is_documented(self) -> None:
         self.assertIn(
-            "Recovery when the green push is refused",
+            "Recovery when a marker push is refused",
             self.text,
             "the skill must document how to recover a stuck green ref, not "
             "just name the symptom",
@@ -104,7 +103,7 @@ class GreenPushDistinguishesRefusalFromScriptBug(unittest.TestCase):
 
     def test_recovery_is_escalated_to_the_owner_not_done_unilaterally(self) -> None:
         self.assertIn(
-            "**Recovery when the green push is refused.**",
+            "**Recovery when a marker push is refused.**",
             self.text,
             "the recovery section must be its own heading",
         )
@@ -112,7 +111,7 @@ class GreenPushDistinguishesRefusalFromScriptBug(unittest.TestCase):
         # expanding the explanation elsewhere in the section can't break this.
         self.assertRegex(
             self.text,
-            re.compile(r"Report it to the owner\b.*\bdelete `refs/heads/green`"),
+            re.compile(r"Report it to the owner\b.*\bdelete that ref"),
             "deleting and recreating a ref is destructive enough that the "
             "skill must route it through the owner, not perform it silently",
         )

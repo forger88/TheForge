@@ -17,6 +17,13 @@ A silent departure is a review finding, even when the departure was reasonable.
 
 An unmarked rule is a Default, not a weaker one, unless its own wording is absolute ("never", "only the owner changes it", and similar).
 
+## Layers of rules
+
+In a multi-repo project the layers run from broad to narrow: the forge, then the primary repo's project rules, then a companion repo's own `CLAUDE.md`.
+A narrower layer may add rules.
+It may override a broader layer's Default only as a recorded departure, made the way a Default departure is made above.
+It never overrides a Never.
+
 ## Where the owner's decisions sit above these rules
 
 The numbered `SDLC-` statements in `docs/software-development-lifecycle.md` sit above every rule here.

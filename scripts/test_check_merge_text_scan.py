@@ -23,7 +23,9 @@ from pathlib import Path
 
 from _check_merge_text_harness import (
     CLEAN_BODY,
+    FAKE_CURL,
     DEFAULT_COMMITS,
+    NEUTRALITY_READER,
     REF2,
     _FAKE_CURL_TWO_PAGES,
     _FAKE_GREP_NO_DASH_P,
@@ -258,6 +260,21 @@ class ChecksMergeTextScan(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("body carries a harness session link", result.stderr)
 
+    def test_the_harness_attribution_comment_is_left_out_of_the_message_to_merge_with(self) -> None:
+        body = '<!-- claude-projects-attribution: {"github_login":"someone"} -->\n\n' + CLEAN_BODY
+        result = run_check_merge_text(body=body)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("claude-projects-attribution", result.stdout)
+        self.assertIn(CLEAN_BODY.strip().splitlines()[0], result.stdout)
+
+    def test_the_harness_attribution_comment_in_the_message_file_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_str:
+            message_file = Path(tmp_str) / "message.txt"
+            message_file.write_text('Merge.\n\n<!-- claude-projects-attribution: {"github_login":"someone"} -->\n')
+            result = run_check_merge_text(message_file=message_file)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("attribution comment", result.stderr)
+
     def test_a_mixed_case_harness_session_link_fails(self) -> None:
         """Guard for the session-link match's case-insensitivity (`grep -i`)."""
         result = run_check_merge_text(body=CLEAN_BODY + "\nHTTPS://Claude.AI/Code/Session_0abcDEF123\n")
@@ -473,6 +490,25 @@ class ChecksMergeTextScan(unittest.TestCase):
         result = run_check_merge_text(title=f"Fix the thing (closes {REF2})")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(REF2, result.stdout + result.stderr)
+
+
+class FakeCurlDrainsItsConfigStdin(unittest.TestCase):
+    """Every stub installed as `curl` for the real `rest_curl` pipe (`printf | curl -K -`) must read its config."""
+
+    def test_a_large_config_piped_to_each_stub_does_not_break_the_pipeline(self) -> None:
+        """Guard: red if a fake curl stops reading `-K -`, which makes a caller's printf die of SIGPIPE under load
+        and the script fall back to a `gh` the test has no stub for."""
+        stubs = {"FAKE_CURL": FAKE_CURL, "_FAKE_CURL_TWO_PAGES": _FAKE_CURL_TWO_PAGES, "PAGINATED_FAKE_CURL": PAGINATED_FAKE_CURL}
+        for name, stub in stubs.items():
+            with self.subTest(stub=name), tempfile.TemporaryDirectory() as tmp:
+                curl = Path(tmp) / "curl"
+                curl.write_text(stub)
+                curl.chmod(curl.stat().st_mode | stat.S_IEXEC)
+                done = subprocess.run(
+                    ["bash", "-c", f"set -o pipefail; head -c 1000000 /dev/zero | {curl} -K - -sS -D /dev/null 'http://x&page=1'"],
+                    capture_output=True, text=True, check=False, timeout=60,
+                )
+                self.assertNotEqual(done.returncode, 141, done.stderr)
 
 
 class FetchedCountsAreValidatedAgainstThePr(unittest.TestCase):
@@ -792,6 +828,7 @@ class FilesEndpointFilterExcludesRemovedFiles(unittest.TestCase):
 
 PAGINATED_FAKE_CURL = """#!/usr/bin/env bash
 set -euo pipefail
+cat > /dev/null
 url=""
 hdrfile=""
 expect=""
@@ -1019,6 +1056,13 @@ class RunsTheReviewGuardsAtTheMerge(unittest.TestCase):
         result = run_check_merge_text(body="No review field here.\n", pr_files={"README.md": b"x"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("review-gate guard failed", result.stderr)
+
+    def test_a_neutrality_line_naming_no_fresh_reader_is_refused(self) -> None:
+        body = CLEAN_BODY.replace(NEUTRALITY_READER, "filled in.")
+        self.assertNotEqual(body, CLEAN_BODY)
+        result = run_check_merge_text(body=body, pr_files={"README.md": b"x"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("neutrality-record guard failed", result.stderr)
 
     def test_a_light_gate_claim_on_a_code_file_is_refused(self) -> None:
         body = (

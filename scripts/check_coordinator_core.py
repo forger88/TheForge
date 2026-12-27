@@ -44,6 +44,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _git_subprocess import run_git  # noqa: E402
+from forge_values import word_length_problems  # noqa: E402
 
 # Owner-set ceiling, so the whole file still fits one read by a harness with a small file-read limit.
 MAX_CHARS = 64_000
@@ -51,8 +52,6 @@ GUARD_HEADING = "TRUNCATION GUARD"
 GUARD_WINDOW_LINES = 10
 MARKER_RE = re.compile(r"^END OF COORDINATOR CORE — codeword: ([A-Z]+(?: [A-Z]+)?)$")
 MID_RE = re.compile(r"^Mid-file check word: ([A-Z]+(?: [A-Z]+)?)$")
-WORD_MIN_CHARS = 8
-WORD_MAX_CHARS = 13
 SNIPPET_START = "<!-- coordinator-core-snippet:start -->"
 SNIPPET_END = "<!-- coordinator-core-snippet:end -->"
 DEFAULT_CORE = Path(".forge/coordinator-core.md")
@@ -109,13 +108,6 @@ def _strip_mid_line(text: str) -> str:
     return "\n".join(line for line in text.splitlines() if not MID_RE.match(line.strip()))
 
 
-def _word_length_problems(label: str, word: str) -> list[str]:
-    """One or two words, 8 to 13 characters in total (the space counts)."""
-    if WORD_MIN_CHARS <= len(word) <= WORD_MAX_CHARS:
-        return []
-    return [f"has {label} {word!r} of {len(word)} characters; it must be {WORD_MIN_CHARS} to {WORD_MAX_CHARS} in total"]
-
-
 def shape_problems(text: str) -> list[str]:
     errors: list[str] = []
     if len(text) > MAX_CHARS:
@@ -130,14 +122,14 @@ def shape_problems(text: str) -> list[str]:
         codeword = match.group(1)
         if text.count(codeword) != 1:
             errors.append(f"names its codeword {codeword!r} more than once; it must appear only on the last line")
-        errors.extend(_word_length_problems("codeword", codeword))
+        errors.extend(word_length_problems("codeword", codeword))
     mids = _mid_matches(text)
     if len(mids) != 1:
         errors.append(f"has {len(mids)} 'Mid-file check word: <WORD>' lines; it must have exactly one")
     else:
         index, mid = mids[0]
         word = mid.group(1)
-        errors.extend(_word_length_problems("mid-file check word", word))
+        errors.extend(word_length_problems("mid-file check word", word))
         total = sum(1 for line in lines if line.strip())
         # A tail read must not reach it, and a head read must not either.
         if not total // 3 <= index < total - total // 3:

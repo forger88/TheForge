@@ -20,17 +20,35 @@ This is the posture `code-review`'s Spec axis takes toward silent requirement br
 
 The first item is the one most often missed, so it comes first.
 
-1. **Every guard can fail.** For every guard, check, validation, exemption, threshold or fallback the diff adds, changes or moves, list its rules from the guard's own code: one line per branch, condition, anchor, list entry and fail-closed path, not from the tests or the ticket. Neuter each rule alone, run its tests, see red, restore it. Also construct each distinct way the guarded invariant can be violated and show the guard fires. Every rule the diff itself adds counts, each removed alone: one mutation of the fix stands in for none of them (`tdd`'s "Guard-removal verification" lists the shapes a rule hides in). Record each rule and its result on the PR's `Evidence:` line; a rule with no red result is a Must before merge.
+1. **Every guard can fail.** For every guard, check, validation, exemption, threshold or fallback the diff adds, changes or moves, list its rules from the guard's own code: one line per branch, condition, anchor, list entry and fail-closed path, not from the tests or the ticket. Compare that list with the PR's recorded `Rule list (before fix):` and cite the record for each rule on it; neuter alone, run its covering test class (`tdd`'s "Guard-removal verification"), see red and restore only the rules the record lacks, adding each to the record marked `(added after fix)`. Also construct each distinct way the guarded invariant can be violated and show the guard fires. Every rule the diff itself adds counts, each removed alone: one mutation of the fix stands in for none of them (`tdd`'s "Guard-removal verification" lists the shapes a rule hides in). Record each rule and its result on the PR's `Evidence:` line; a rule with no red result is a Must before merge.
 2. **Everything that depends on what changed.** Name what the diff changes the meaning of: a function's behaviour, a data shape, a name, path, heading or number, and any fact a sentence states. Grep the whole repo, docs, skills, `.forge/`, the threat model and tests included, for every other caller, builder, reader or sentence that relies on it, check each by name, and fix it in this PR. A sentence that says something always or never holds names the check that enforces it, and that check exists on this branch. Files listed under "Paired files" below are read on `main` and reconciled.
 3. **Old behaviour still holds.** For every cap, threshold, branch or default the diff adds or changes, test the case it was written for and the case where the existing behaviour was already right and must stay unchanged.
+   A premise the ticket or finding supplies (an anchor time, a count, a name) is checked against the code or live system, never trusted from the ticket's text.
+   A fix whose own `Evidence:` or `Tests:` line marks its central assertion unverified is a Should: verify it before merge, or record the risk on the PR and use a non-closing `Ticket:` word, never `Closes`.
 4. **A fix covers its class.** When the diff fixes a finding or claims to close a class or complete a sweep, list the members from the source that defines them (the code that handles the cases, or the list, schema or specification), not from the finding's examples, name each one checked on `Evidence:`, and check each against the fix. A count is not a list. If this adds a member after Spec ran, run a fresh Spec sub-agent on the updated text.
 5. **Reuse over recreation.** Before keeping new logic, check whether something already in the codebase does it, and reuse or extend that; a parallel version is a finding even if it agrees today.
    A copy of a predicate, mapping or rule another module already owns is a parallel version too, even when a comment beside it names the original ("the same definition as X"): call the owner, or move the rule there and call it, unless the site states why a second copy must stay.
+   - List every mapping between two names for one thing (one record's field names to another's), every fallback or default rule, and every text form the diff writes; for each, name the existing helper it calls or now becomes, or give the one-line reason a second copy stays at the site.
+     The same mapping written at a second call site in the same diff is a miss even when no helper exists yet: make one.
+     Record the list on the `5 reuse:` clause.
+     Example shape: a currency rounding rule is written once in a report and again in an export in the same diff, although a helper in another module already owns it; the list shows two copies of one rule and a bypassed owner.
+
+   When the PR builds a slice of a design doc, or touches any module that doc's shared-idioms table or module map governs, also check the diff against the doc's shared-idioms table (`.forge/feature-pipeline.md`, stage 5) and invariants, and record the rows checked, and that each call site of a row's helper goes through it, on the `5 reuse:` clause; a doc with no table (a single-slice design) records `n/a` with that reason:
+   - List the table's rows, and the doc's invariants, whose concern the diff touches.
+   - For each row, find every call site in the diff that meets the row's concern, not only the sites next to the row's named helper, and confirm each one calls the helper. A shell script line or a workflow step is a call site: one that parses, validates, compares or reads what the row's helper owns, instead of calling it, is a miss unless the site gives a one-line reason. A site that never mentions the helper but derives a looser or narrower version of the same predicate, lookup or key is a common miss. Route each through the helper, or give it a one-line reason at the site, as `docs/principles.md`, "Don't repeat yourself", allows. For an invariant, check the diff keeps it.
+   - For each call to a row's helper, confirm it is fed the input the row names, or, where the row names none, the same input as the row's other call sites. A call fed an input scoped more narrowly than another consumer of the same value needs is a miss, as in `improve-codebase-architecture`'s shared-idiom check, which would otherwise find it only after the merge.
+   - Treat the row's rule restated in another form or unit (a byte size restated as a row count, a retry count restated as a deadline) as a re-solution, even when it agrees today: call the helper, or give a one-line reason at the site.
+   - Name any concern the diff solves that another slice also solves with no row naming it. That slice does not solve it locally: per stage 7 it goes back to stage 5 to add the row first, so record on the clause that this was done, or why the concern is not shared.
+   - Grep the diff for a local re-implementation of each helper a touched row names: an inline comparison, sort key, filter or derivation written at any site instead of calling the helper, and a caller that discards the helper's ordering and sorts again with its own key.
+     Example shape: a scheduler re-sorts the queue a shared helper returned using its own priority key, and a retry loop restates the helper's backoff formula inline.
+   - Read a hazard note such as "keep these two copies of the logic in step" as evidence of a duplicate, never as the reason the second copy stays: reuse the helper, or state at the site why the copy must differ.
 
 `.agents/skills/tdd/SKILL.md`'s "Guard-removal verification" states the procedure item 1 runs.
 A claim over a sweep with no authoritative list to enumerate names each member checked, and its stated scope visibly matches the class it claims.
 A grep for a renamed or deleted thing includes `CLAUDE.md`, and a match inside a worked-example quote or a code comment still counts.
 Where a diff is a fix, items 1 and 4 apply together: revert the fix and confirm its guard test goes red, and for a new hook, middleware or helper it introduces, grep for every other consumer that could reach it on a different path.
+
+On a small-fix lane PR (`.forge/review-gate.md`, "The small-fix lane") each core item is scoped to the fix, since the original change had its own self-review, and a trigger the fix does not touch reads `n/a (unchanged since the original PR)`.
 
 ## Triggers: which modules this diff meets
 
@@ -42,7 +60,7 @@ The entry carries one labelled clause per core item (`1 guards:` to `5 reuse:`, 
 | widens what a gate enforces, adds a file to a gate's set, or moves or reorders a guard | Gate scope and guard position |
 | touches connections, pools, background tasks, sockets, locks, slots or claims, per-session cached state, or adds an await between a user's action and its effect | Concurrency and lifecycle |
 | creates or opens a file, directory, lock or socket at a predictable path under a directory other accounts can write | Shared writable path |
-| is for a ticket carrying a design-exit Security part, or a design-doc slice carrying a Threat-model delta | Security delta |
+| edits a file under `docs/security/`, is for a ticket carrying a design-exit Security part, a design-doc slice carrying a Threat-model delta, or touches an identifier (a constant, function, config key or test name) an existing `docs/security/threat-model.md` row names | Security delta |
 | names a domain concept `CONTEXT.md` would define | Domain glossary |
 | touches one file of a pair listed below, or a pair the project names | Paired files |
 | turns a one-off owner instruction into standing skill or instruction wording | Scope generalization |
@@ -83,11 +101,17 @@ A predictable path there lets another account pre-create it, hold its lock, or p
 
 ## Security delta (triggered)
 
-Run this whenever the ticket's Structure guidance carries a **Security** part (`implement-with-merge` step 0a) or the design doc's slice carries a **Threat-model delta** section (`.forge/feature-pipeline.md`, stage 5).
-The two land their doc edit at different points:
+Run this whenever the PR edits a file under `docs/security/`, the ticket's Structure guidance carries a **Security** part (`implement-with-merge` step 0a), the design doc's slice carries a **Threat-model delta** section (`.forge/feature-pipeline.md`, stage 5), or the diff touches an identifier (a constant, function, config key or test name) an existing `docs/security/threat-model.md` row already names.
+Detecting that third case takes one mechanical step, run on every PR whether or not the ticket or design doc carries either of the other two: grep `docs/security/threat-model.md` for every identifier the diff touches; a match fires this module even with no Security part or Threat-model delta, because the diff may have moved behaviour a row already describes out from under it.
+The three land their doc edit, or finding, at different points:
 
 - **A design-exit Structure guidance's Security part** (step 0a): its security-doc delta is a closing step of *this* PR.
 - **A design-doc slice's Threat-model delta**: only the follow-up PR the terminal-slice merge triggers (`implement-with-merge` step 3) folds it into `docs/security/threat-model.md`, never a direct write to `main`, because whether this slice is terminal and every other terminal slice merged is unknowable before the merge; a slice PR, terminal or not, carries its delta only in the design doc's section, so don't flag the threat model as missing from it.
+- **An identifier match with no Security part or Threat-model delta**: check the matched row's description against the diff's new behaviour.
+  A mismatch is this module's own finding, with no provenance in a ticket or design doc; fix it in this PR through `security-docs`' delta mode, its build-PR caller, by a design-tier sub-agent, rather than editing the prose inline, since nothing in this PR's scope established what the row should now say.
+  Record each matched row on the PR's `Security docs:` field either way, as still true or as edited (`scripts/threat_model_match.py` lists the matches by path and by changed identifier).
+  A matched row that is still true is recorded as `still true` on `Security docs:` and needs no design-tier sub-agent; only a row the diff makes untrue, or a design-exit Security part, needs `security-docs`' delta mode.
+  Adding a new guard-test citation to a matched row is not a citation correction (that section covers only stale citations), so it stays at delta mode, whether or not the PR is test-only.
 
 1. **On a design-exit ticket's PR only (never a slice PR), each security doc the delta names is edited in this PR**; a missing edit is a finding, as severe as a missing design-doc status line.
 2. **Every named control's guard test goes red with the control removed.**
@@ -95,6 +119,19 @@ The two land their doc edit at different points:
    This applies to every PR introducing the control, whether or not it updates the threat model; record the controls verified on the `Evidence:` line.
 3. **"Security: none" is checked, not trusted.**
    If the Structure guidance or slice says "Security: none", re-read its one-line reason against the diff as actually built; a ticket whose scope grew during implementation can leave a stale "none" behind.
+4. **A security-doc hunk names the pass it transcribes.**
+   When the PR edits `docs/security/threat-model.md` or another file under `docs/security/`, the `Self-review:` entry's `triggers met:` clause records `security-doc hunks transcribe <source>; extras: <none, or each hunk beyond it>`.
+   The `<source>` is the design-exit pass id from the ticket's Structure guidance record line, or the design-tier sub-agent that wrote the hunk (a delta on this build PR, a terminal-slice fold, a reconcile PR, or a small-fix lane delta), or `citation correction` for a hunk inside `security-docs`' "Citation corrections (no mode)".
+   The post-merge review looks for that source in the PR's `Security docs:` field and in this clause.
+   An extra is a hunk the source does not name: say why it is accurate against the code, and flag it for design-tier sign-off or a `security-docs` reconcile pass.
+   A hunk left with no source that the post-merge review finds is graded a Must there, even when accurate (`post-merge-review`, Security axis).
+   A security-doc hunk with no source and no extras entry is a finding.
+5. **A build-tier thread never originates a control or threat-row change.**
+   Naming this module as met is not the step: a hunk that changes a control, a threat or gap row, an accepted set (such as the file extensions an upload check allows) or the mechanism a row cites needs a design-tier `<source>` that wrote its content.
+   Where no design-tier pass has written it yet, send it to a design-tier sub-agent running `security-docs` before the first edit to `docs/security/`, and its id becomes the hunk's `<source>`.
+   Where one already has (a design-exit pass id, or a terminal-slice fold or reconcile sub-agent, as in items 1 and 4), the build-tier thread may make the edit by transcribing that content and names that pass as `<source>`; it starts no second sub-agent.
+   Only a hunk inside `security-docs`' "Citation corrections (no mode)" needs no design-tier source, and then names itself `citation correction`.
+   A control or threat-row hunk written at build-tier with no design-tier source is a Must at the post-merge review, even when the wording is accurate.
 
 ## Domain glossary (triggered)
 
@@ -140,6 +177,7 @@ On the full gate the Standards axis already checks it: confirm its `Review:` ent
 
 1. **Read the governing skill's form rules on this branch**, the sections the map row names, not from memory.
 2. **Check every changed line of each mapped file against them**, and against the file's own Conventions section if it has one; a Conventions line that contradicts the skill is itself a finding.
+   For a hunk in `docs/security/threat-model.md` claimed as a citation correction, check it against `security-docs`' "Citation corrections (no mode)" section; a hunk outside that definition is a Must.
 3. **Fix any break in this PR** before it merges.
 4. **Record it**: the self-review entry on the `Review:` line names each mapped file and its governing skill.
 

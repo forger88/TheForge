@@ -1,6 +1,6 @@
 # ADR-0010: Main Health TheForge watches drift and the post-merge review; its no-CI scope is interim
 
-**Status:** accepted
+**Status:** accepted; pending-note backstop superseded by ADR-0017
 
 ## Context
 

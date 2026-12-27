@@ -105,6 +105,9 @@ Publish the approved tickets. **How** depends on the tracker `docs/agents/issue-
 
   On a real issue tracker, once every ticket is filed, start a mechanical-tier sub-agent to re-read every newly filed ticket's labels back and confirm each carries the one state label this step just decided for it, rather than trusting the filing write uncorroborated (`docs/agents/triage-labels.md`, "Mechanical label sync after design-type work"); fix any mismatch it reports before moving on. Local files need no such check: writing the file and the label into it is the same action.
 
+  In a multi-repo project, a slice may be a ticket in another registered repo (a row of `forge-companions.json`, or the primary).
+  File it in the repo that holds its files, and link it to the feature's tracker as a sub-issue, which GitHub allows across repos; write each blocking edge that crosses repos as `owner/name#N`.
+
 Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom.
 
 Do NOT close or modify any parent issue.

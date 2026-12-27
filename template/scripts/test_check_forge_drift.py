@@ -44,6 +44,21 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text)
 
 
+def _write_loaded_rules(project: Path) -> None:
+    """A project whose entrypoint, rule files and `CLAUDE.md` pass the entrypoint guard, canary included."""
+    _write(
+        project / ".forge" / "entrypoint.md",
+        "The entrypoint.\n\n@first-rule.md\n@mid-rule.md\n@last-rule.md\n",
+    )
+    _write(project / ".forge" / "first-rule.md", "A first rule.\n")
+    _write(project / ".forge" / "mid-rule.md", "A middle rule.\nForge rules mid-check word: COPPER WREN.\n")
+    _write(project / ".forge" / "last-rule.md", "A last rule.\nEnd of forge rules — codeword: SALT HARBOUR.\n")
+    _write(
+        project / "CLAUDE.md",
+        "State the lines labelled `Forge rules mid-check word:` and `End of forge rules — codeword:`.\n\n@.forge/entrypoint.md\n",
+    )
+
+
 class RepoFixture(unittest.TestCase):
     """A local, non-bare upstream repo plus a consumer project directory.
     `_src_path` is the upstream's local filesystem path, so `source_url()`
@@ -93,10 +108,8 @@ class RepoFixture(unittest.TestCase):
             self.project / ".copier-answers.yml",
             f"_src_path: '{self.upstream}'\n_commit: '{commit}'\n",
         )
-        _write(self.project / ".forge" / "entrypoint.md", "The entrypoint.\n")
-        if entrypoint_ok:
-            _write(self.project / "CLAUDE.md", "@.forge/entrypoint.md\n")
-        else:
+        _write_loaded_rules(self.project)
+        if not entrypoint_ok:
             _write(self.project / "CLAUDE.md", "No entrypoint import here.\n")
 
     def run_drift(self, **kwargs: int) -> check_forge_drift.Drift:
@@ -372,8 +385,7 @@ class CredentialNeverLeaks(RepoFixture):
             self.project / ".copier-answers.yml",
             f"_src_path: '{unreachable_url}'\n_commit: 'abc1234'\n",
         )
-        _write(self.project / ".forge" / "entrypoint.md", "The entrypoint.\n")
-        _write(self.project / "CLAUDE.md", "@.forge/entrypoint.md\n")
+        _write_loaded_rules(self.project)
 
         os.chdir(self.project)
         result = check_forge_drift.drift()
@@ -392,8 +404,7 @@ class CredentialNeverLeaks(RepoFixture):
             self.project / ".copier-answers.yml",
             f"_src_path: 'https://u:{secret}@127.0.0.1:9/x'\n_commit: 'release-1'\n",
         )
-        _write(self.project / ".forge" / "entrypoint.md", "The entrypoint.\n")
-        _write(self.project / "CLAUDE.md", "@.forge/entrypoint.md\n")
+        _write_loaded_rules(self.project)
 
         def fake_run_git(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
             self.assertEqual(args[1], "ls-remote", f"only the tag-resolution call site should run: {args}")
@@ -414,8 +425,7 @@ class CredentialNeverLeaks(RepoFixture):
             self.project / ".copier-answers.yml",
             f"_src_path: 'https://u:{secret}@127.0.0.1:9/x'\n_commit: '{sha}'\n",
         )
-        _write(self.project / ".forge" / "entrypoint.md", "The entrypoint.\n")
-        _write(self.project / "CLAUDE.md", "@.forge/entrypoint.md\n")
+        _write_loaded_rules(self.project)
 
         def fake_run_git(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
             if args[1] == "ls-remote":
@@ -439,8 +449,7 @@ class CredentialNeverLeaks(RepoFixture):
             self.project / ".copier-answers.yml",
             f"_src_path: 'https://u:{secret}@127.0.0.1:9/x'\n_commit: '{sha}'\n",
         )
-        _write(self.project / ".forge" / "entrypoint.md", "The entrypoint.\n")
-        _write(self.project / "CLAUDE.md", "@.forge/entrypoint.md\n")
+        _write_loaded_rules(self.project)
 
         def fake_run_git(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
             if args[1] == "ls-remote":
@@ -490,8 +499,7 @@ class MalformedUrlDisplayIsTotal(unittest.TestCase):
 
 class NonUtf8AnswersFileReportsUnknownNotACrash(RepoFixture):
     def test_a_non_utf8_copier_answers_yml_is_caught_not_raised(self) -> None:
-        _write(self.project / ".forge" / "entrypoint.md", "The entrypoint.\n")
-        _write(self.project / "CLAUDE.md", "@.forge/entrypoint.md\n")
+        _write_loaded_rules(self.project)
         (self.project / ".copier-answers.yml").write_bytes(b"_src_path: '\xff\xfe invalid utf-8'\n")
 
         os.chdir(self.project)
@@ -680,8 +688,7 @@ class MissingGitBinaryReportsUnknown(RepoFixture):
 class MissingAnswersFileReportsUnknown(RepoFixture):
     def test_no_copier_answers_yml_is_caught_not_raised(self) -> None:
         # No write_project(): the project directory has no .copier-answers.yml at all.
-        _write(self.project / ".forge" / "entrypoint.md", "The entrypoint.\n")
-        _write(self.project / "CLAUDE.md", "@.forge/entrypoint.md\n")
+        _write_loaded_rules(self.project)
         result = self.run_drift()
         self.assertIsNone(result.behind)
         self.assertIsNotNone(result.error)

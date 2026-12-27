@@ -41,6 +41,7 @@ Modules grown past what anyone can safely change in one sitting are expensive to
 
 The guard is `scripts/check_module_size.py` against `scripts/module_size_allowlist.json`, run as a pre-commit hook; each project points it at its own language's function boundaries at stage 0.
 Both caps render from the `max_module_lines` and `max_function_code_lines` answers in `.copier-answers.yml`, so a cap changes by changing its answer, and changing it (for example `copier update --trust --defaults --skip-tasks --vcs-ref <_commit> --data max_function_code_lines=<n>`, with `_commit` from `.copier-answers.yml` so the TheForge version does not move) moves this rule and the guard together.
+A change of answer that leaves `_commit` where it is also rebuilds the manifest, with `python3 scripts/bootstrap.py --refresh-manifest` under a `### `forge-manifest.json`` entry in `docs/forge-overrides.md`, because the overrides-log check fails a manifest that records other answers.
 `--defaults` is required non-interactively, as for the coverage-floor command in `.forge/ci-and-checks.md`: without it Copier re-asks every other question and dies with `EOFError` with no TTY to answer them.
 Vendored skill files under `.agents/skills/` are third-party code the project does not split, so the guard skips them.
 
@@ -97,3 +98,4 @@ Language runtimes and the package manager's own self-upgrade are toolchain, held
 A rebuild from a release tag must get exactly what was tested, and a floating tag can change between builds with no record.
 The guard is `scripts/check_pins.py`, which the `pinned-dependencies` pre-commit hook runs on every commit, because a commit that only deletes a lock file passes no file a trigger could match.
 It ships with one check, a download piped into an interpreter in a Dockerfile `RUN` or a workflow `run:` step, and stage 0 adds checks that fail on any unpinned manifest line, missing lock file, image reference without a digest, or action reference without a full commit SHA.
+A project's manifest check reads every manifest the project lists and every `overrides`-style pin map, nested entries included, because a range in a second manifest or an override map floats as much as one in the first.

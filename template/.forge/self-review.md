@@ -28,12 +28,13 @@ Treat the diff as a suspect, not innocent until proven otherwise: this is "fix t
 
 The skill opens with a trigger table; the builder writes down which triggers the diff meets, runs those modules, and names the rest as not triggered on the `Self-review:` entry.
 That entry carries one labelled clause per core item and a `triggers met:` clause, which the review-gate check enforces from its switch-on date.
+On a small-fix lane PR (`.forge/review-gate.md`, "The small-fix lane") each core item is scoped to the fix, since the original change already had its own self-review.
 The modules are:
 
 - **Gate scope and guard position**, when the diff widens what a gate enforces, adds a file to a gate's set, or moves or reorders a guard.
 - **Concurrency and lifecycle**, when the diff touches connections, pools, background tasks, sockets, locks, slots or claims, cached per-session state, or adds an await between a user's action and its effect.
 - **Shared writable path**, when the diff creates a predictable path under a directory other accounts can write.
-- **Security delta**, when the ticket carries a design-exit Security part or the design-doc slice a threat-model delta.
+- **Security delta**, when the diff edits a file under `docs/security/`, the ticket carries a design-exit Security part or the design-doc slice a threat-model delta, or the diff touches an identifier an existing threat-model row names.
 - **Domain glossary**, when the diff names a domain concept `CONTEXT.md` would define.
 - **Paired files**, when the diff touches one file of a pair the skill names, or one a project names in its own project-owned doc.
 - **Scope generalization**, when the diff turns a one-off owner instruction into standing skill or instruction wording for future tickets.

@@ -1,0 +1,4 @@
+# Direct development dependencies for this repository's own use; requirements-dev.txt
+# is compiled from this file and is what a sandbox installs.
+# Recompile: uv pip compile --universal --python-version 3.12 requirements-dev.in -o requirements-dev.txt
+copier==9.19.2

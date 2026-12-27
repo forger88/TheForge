@@ -1,3 +1,4 @@
+{% from 'template/.forge/_macros.jinja' import repo_value with context -%}
 ---
 name: release-notes
 description: "Draft the next release's section of docs/release-notes.md from the PRs merged since the last tag, open its PR, then hand over the tag and GitHub Release text. Run by hand before tagging a release; also governs the form of any edit to docs/release-notes.md."
@@ -26,10 +27,10 @@ Where the project has none yet, say so to the person, treat it as an open gap, a
 The `gh api` calls below use these shell variables; the epic numbers come from `.copier-answers.yml`, filled by `scripts/bootstrap.py`:
 
 ```bash
-R=repos/{{ repo_owner }}/{{ repo_name }}
-PMR={{ post_merge_review_tracker or "<post_merge_review_tracker in .copier-answers.yml>" }}
-HANGING={{ hanging_epic or "<hanging_epic in .copier-answers.yml>" }}
-ARCH={{ arch_findings_epic or "<arch_findings_epic in .copier-answers.yml>" }}
+R=repos/{{ repo_value('repo_owner') }}/{{ repo_value('repo_name') }}
+PMR={{ repo_value('post_merge_review_tracker') }}
+HANGING={{ repo_value('hanging_epic') }}
+ARCH={{ repo_value('arch_findings_epic') }}
 ```
 
 ## Ledger
@@ -71,8 +72,20 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
 
     Done when the threat model's reconciled sha is at or after the previous release tag.
 
+0c. **Gate on current screenshots** (only when the project sets a screenshot refresh command; `.forge/ci-and-checks.md`).
+    Run `python3 scripts/markers.py screenshots-current`.
+    `SCREENSHOTS-NOT-CAPTURED` or `SCREENSHOTS-CURRENT` passes.
+    Any other verdict stops the release prep: let Main Health refresh them (`.agents/skills/watch-main-ci/SKILL.md`, "Refreshing screenshots") and merge that PR before continuing, then re-read `origin/main`'s head before step 1.
+    The verdict clears only once a full run after that merge has reported the screenshots unchanged, so wait for that report rather than for the merge alone.
+    Done when `screenshots-current` prints a passing verdict.
+    This early run reads the newest report without tying it to a commit; step 9 ties it to the commit to tag.
+
+    **Gate ordering.** Everything that can still move the commit to be tagged lands before step 7 writes the section: a red `main` fixed (`.agents/skills/watch-main-ci/SKILL.md`), the project's own self-sync, this step's reconcile, and step 0c's screenshot refresh.
+    **Freeze.** Once the gates above have landed and the owner decides to release, the coordinator holds merging to `main`; only this release's notes PR (merged last) and fixes to findings or to a failed full-suite run on the window merge until the tag exists, so the head can no longer move under the notes (SDLC-074, SDLC-111).
+    Once step 7 has written the section, a change to what the tag would cover means re-running steps 2 to 7 over the new range, not tagging over notes written for the old one.
+
 1. **Fix the range.**
-   The base is the newest release tag (`git tag --sort=-v:refname | head -1`); the head is the commit this release will be cut from, after `git fetch origin main green`: `green`'s current tip by default, or a newer `origin/main` commit the owner chooses (SDLC-111).
+   The base is the newest release tag (`git tag --sort=-v:refname | head -1`); the head is the commit this release will be cut from, after `git fetch origin main`: `origin/main`'s head once the freeze above is in place.
    For the first tagged release, the range runs from the repository's first commit (`git rev-list --max-parents=0 HEAD`) to that head.
    When backfilling a release that is already tagged, the head is that tag and the base the tag before it.
    Counts and blame need full history: if `git rev-parse --is-shallow-repository` says `true`, run `git fetch --unshallow origin` first.
@@ -80,7 +93,7 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
    Done when the person has agreed the range.
 
 2. **List every PR in the range.**
-   Walk `git log --first-parent --format=%H <base>..<head>` and resolve each commit to its PR with `scripts/detect_pr_for_commit.py {{ repo_owner }}/{{ repo_name }} <sha>`, never by parsing its subject (a custom squash title can carry another number, or none): the PR numbers are in the printed JSON's `pr_numbers`; exit 1 means a direct commit, which gets its own ledger row keyed by SHA; exit 3 is unresolved, so look the PR up by hand and never assume a direct commit; exit 2 is an error, so stop and fix it.
+   Walk `git log --first-parent --format=%H <base>..<head>` and resolve each commit to its PR with `scripts/detect_pr_for_commit.py {{ repo_value('repo_owner') }}/{{ repo_value('repo_name') }} <sha>`, never by parsing its subject (a custom squash title can carry another number, or none): the PR numbers are in the printed JSON's `pr_numbers`; exit 1 means a direct commit, which gets its own ledger row keyed by SHA; exit 3 is unresolved, so look the PR up by hand and never assume a direct commit; exit 2 is an error, so stop and fix it.
    Read each PR's title and body with `gh api "$R/pulls/<N>"` (REST works everywhere, including sessions where `gh pr` and its GraphQL calls are blocked).
    The body's template fields are the primary source: Before/After, `Ticket:`, `Requirements:`, `Door:` and blast radius. Where a field is missing (older PRs that predate the template), read the ticket and the diff's file list instead.
    Record whether each row is labelled or legacy, and for a labelled PR one row per `Release note:` entry ("Labelled PRs and legacy PRs").
@@ -100,10 +113,14 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
 
    Everything else is *internal*: `Requirements: none (internal)` work, refactors, tests, CI, docs, agent skills, and fixes to bugs no user could reach.
    Internal rows collapse into one closing count ("plus N internal changes").
+   Take N from `python3 scripts/release_internal_count.py --from <previous tag> --to origin/main --version <X.Y.Z>`, run after `git fetch origin main` once the section's other lines are written (it reads the numbers the section cites), never by subtracting from the range's size.
+   The release commit, the merge of that pull request, does not exist yet, so `--to origin/main` is the nearest merged commit, and the notes pull request itself, being on no merged commit, is not counted (a draft commit on the branch would show as unmapped or fail its pull-request lookup); if `main` moves before it merges, fetch, run the count again and update N, because the pre-tag check compares the section's bytes, not the count.
+   The count walks the range's history, so `git rev-parse --is-shallow-repository` must say `false` first; a shallow clone undercounts, so run `git fetch --unshallow origin` if it says `true`.
+   It lists any first-parent commit that maps to no pull request; decide those by hand.
    A row whose `Requirements:` line says internal but whose Before/After describes something a user sees is user-visible: the Before/After wins.
 
    Then **fold features**: PRs that build one feature (a design doc's slices, a feature and its follow-up fixes, the PRs under one epic that ship one capability) become a single line, referenced by the feature's issue or epic.
-   A review pass's fixes (the post-merge review tracker {{ pmr_ref }}, or a stage 8 architecture pass) to a feature first shipped in this same range fold into that feature's line rather than appearing as bug fixes.
+   A review pass's fixes (the post-merge review tracker {{ repo_value('pmr_ref') }}, or a stage 8 architecture pass) to a feature first shipped in this same range fold into that feature's line rather than appearing as bug fixes.
    Done when every row has a verdict.
 
 4. **Net out what cancels.**
@@ -152,42 +169,45 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
    - **the previous release's Known issues, and any `## Unreleased` Known issues, as candidates only.**
      Never copy one forward unverified: look up its cited issue's state and close reason (`gh api "$R/issues/<N>" --jq '{state,state_reason}'`; `state` alone can't tell a fixed issue from a declined one).
      Closed `completed` with its fix inside the range: move it to Bug fixes (subject to step 4's netting).
-     Closed `not_planned` (declined): drop it, or keep it only as a deliberate limitation citing the ADR or decisions-log entry that records it.
+     Closed `not_planned` (declined): drop it; a declined item is a scope boundary, not a known issue (SDLC-078).
      Now covered by a Satisfied requirement: drop it;
    - open issues labelled `bug` that a user could hit (`gh api --paginate "$R/issues?labels=bug&state=open&per_page=100"`, skipping pull requests).
      `bug` is not a canonical triage label (`docs/agents/triage-labels.md`), so it is usually sparse: most post-merge review sub-issues carry `ready-for-build` or `ready-for-structure`, and some bug-shaped issues carry no label. Treat its result as a partial list, never as "done";
    - to compensate, open issues labelled `ready-for-build`, `ready-for-structure` and `needs-triage` (`gh api --paginate "$R/issues?labels=ready-for-build&state=open&per_page=100"`, likewise for the other two), and the post-merge review tracker's open sub-issues.
-     `sub_issues` with no `per_page` returns only the oldest 30 and has no state filter, so paginate and filter: `gh api --paginate "$R/issues/$PMR/sub_issues?per_page=100" --jq '.[] | select(.state=="open")'`.
+     `sub_issues` with no `per_page` returns only the oldest 30 and has no state filter, and a parent past the sub-issue cap continues in a linked parent, so list through the script: `python3 scripts/standing_parent.py children $PMR --state open`.
      Read titles for a user-reachable bug; most are process or review findings and will be judged not user-facing;
-   - **hanging and accepted-risk items**, treated per `docs/agents/triage-labels.md`, "Parking labels": each open issue a user or integrator could hit becomes a Known issues entry, and the rest are noted as not user-facing.
+   - **hanging and accepted-risk items**, treated per `docs/agents/triage-labels.md`, "Parking labels": each open `hanging` issue a user or integrator could hit becomes a Known issues entry, and the rest are noted as not user-facing.
+     Every open `deferred-accepted-risk` issue is a revisitable accepted risk and becomes one with no user-reach filter, so an open ticket is never omitted.
+     A scope-boundary accepted risk has no open ticket and is never a Known issues entry (SDLC-078); an agent unsure which grade applies asks the owner and never infers it.
      Union three queries, since the `hanging` label, the `deferred-accepted-risk` label and the hanging epic's sub-issues can disagree (a label on a non-child, or a child with neither label):
      `gh api --paginate "$R/issues?labels=hanging&state=open&per_page=100" --jq ".[] | select(.pull_request | not) | select(.number != $HANGING)"`
      and
      `gh api --paginate "$R/issues?labels=deferred-accepted-risk&state=open&per_page=100" --jq ".[] | select(.pull_request | not) | select(.number != $HANGING)"`
      and
-     `gh api --paginate "$R/issues/$HANGING/sub_issues?per_page=100" --jq '.[] | select(.state=="open")'`
+     `python3 scripts/standing_parent.py children $HANGING --state open`
      (without `per_page`, the default page size silently truncates). Dedupe by issue number before drafting; several items can fold into one known-issue sentence;
-   - **count of deferred architecture findings**, treated per `docs/agents/triage-labels.md`, "Parking labels": the open `deferred-arch-finding` issues make one summary line, "N further architecture findings are deferred rather than scheduled (epic {{ arch_ref }}). …", plus a one-sentence theme drawn from their titles.
+   - **count of deferred architecture findings**, treated per `docs/agents/triage-labels.md`, "Parking labels": the open `deferred-arch-finding` issues make one summary line, "N further architecture findings are deferred rather than scheduled (epic {{ repo_value('arch_ref') }}). …", plus a one-sentence theme drawn from their titles.
      An issue listed individually elsewhere in this section stays listed, and also stays in this count; don't subtract it:
      `gh api --paginate "$R/issues?labels=deferred-arch-finding&state=open&per_page=100" --jq '.[] | select(.pull_request | not) | .number' | wc -l`
      (don't combine `--paginate` with `--jq '... | length'`, which counts **per page** and undercounts past one page; emit one number per issue and count lines, or use `--slurp`).
-     Cross-check against `gh api --paginate "$R/issues/$ARCH/sub_issues?per_page=100" --jq '.[] | select(.state=="open")'`; the two should agree, and a child missing `deferred-arch-finding` is a labelling bug to flag, not to reconcile silently.
+     Cross-check against `python3 scripts/standing_parent.py children $ARCH --state open`; the two should agree, and a child missing `deferred-arch-finding` is a labelling bug to flag, not to reconcile silently.
      Take this count as close to tagging as practical, since an issue filed between taking the count and cutting the tag makes the published number stale: re-take it if anything was filed in between;
-   - for a backfilled release, the same queries with `state=all`, keeping issues created before the tag and closed after it (or still open); for the hanging and deferred-findings queries above, `sub_issues` has no state or date filter, so filter its `created_at`/`closed_at` in `--jq`;
-   - accepted risks recorded on `main` and still true at the head: ADRs' Consequences sections, the architecture description's open gaps, the requirements specification's "Known gaps" section, and `docs/security/threat-model.md`'s "Accepted risks" section;
+   - for a backfilled release, the same queries with `state=all`, keeping issues created before the tag and closed after it (or still open); for the hanging and deferred-findings queries above, use `--state all` and filter the `created_at`/`closed_at` each line carries;
+   - accepted risks recorded on `main` and still true at the head: the architecture description's open gaps and the requirements specification's "Known gaps" section, plus any ADR Consequences entry or `docs/security/threat-model.md` "Accepted risks" row whose tracking names an open issue (a scope boundary is not listed: an ADR's own Consequences entry, or a threat-model row whose Tracking cell reads `Scope boundary` or cites only an accepted ADR's Consequences; a threat-model row with neither an open issue nor one of these marks is put to the owner to grade, never left out on an agent's inference);
    - **every open row in `docs/security/threat-model.md`'s "Known gaps" table** (current as of this release, by step 0b's gate).
      List each Must/Should row individually, naming its tracking issue; fold Could rows into one summary line (count plus a one-sentence theme), like the deferred-architecture-findings count, unless they are few enough to list.
 
-   **What a bullet cites.** Every Known issues bullet ends with an **open** issue or, for a deliberate accepted limitation, the ADR or decisions-log entry that records it; a closed issue is never the citation.
-   A candidate with neither is not drafted until the person decides: either a ticket is filed for it (the person chooses its state) or it is dropped.
+   **What a bullet cites.** Every Known issues bullet ends with an **open** issue; a closed issue is never the citation, and an ADR or decisions-log entry alone is not one.
+   A candidate with no open issue is not drafted until the person decides: either a ticket is filed for it (the person chooses its state) or it is dropped.
 
    Write each as one plain sentence about what a user or integrator may see, not about the code. The person curates this list; offer it as a draft.
    Done when every source above has been read and each candidate is drafted or noted as not user-facing.
 
 7. **Write the section and show it.**
-   First check every Known issues bullet against step 6's citation rule: for each `(#N)`, confirm `gh api "$R/issues/<N>" --jq .state` reads `open` (the ADR/decisions-log form needs no lookup).
+   First check every Known issues bullet against step 6's citation rule: for each `(#N)`, confirm `gh api "$R/issues/<N>" --jq .state` reads `open`.
    Fix any failure (a closed issue, a missing citation) before writing, and list it in chat if the person must decide it.
    Write the section into `docs/release-notes.md` above the previous release, in the shape below.
+   After writing, run `python3 scripts/check_known_issues.py --version X.Y.Z` over the written section: it reads each bullet's `(#N)` from the tracker and stops on a closed issue or a bullet citing no open issue, which the lookup above can miss by hand.
    Before showing it, re-read the written section once against this self-check, and fix every miss:
    - the summary paragraph tells a reader with no context what changes for them, and names each check, process or stage it mentions in full, saying which earlier step feeds a step where that matters;
    - every Enhancement bullet leads with its effect on the user, and no bullet relies on a name or number the section does not explain;
@@ -214,18 +234,63 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
 
 8. **Open the PR.**
    Every merge to `main` needs a ticket: use step 0's release ticket (`Refs`, since it covers the whole release, not just this PR).
-   Cut a branch named for the change (`release-notes-vX-Y-Z`) from `origin/main`, commit only `docs/release-notes.md` (the new section and the removed `## Unreleased`, if there was one), and open the PR with the repository's template: `Requirements: none (internal)`, `Door: two-way`.
-   The person merges it after review. Once you see it merged, post the merge's pending post-merge-review note on the tracker, in the form `.agents/skills/post-merge-review/SKILL.md`, "Pending reviews", gives.
+   Before cutting the branch, `git status --short` must print nothing: commit or `git stash push -u` what it shows first, because `git checkout -b` carries a dirty tree into the new branch.
+   Before pushing, read the new commits' messages (`git log origin/main..HEAD --format=%B`) for anything this project's rules keep out of public text, such as a harness session link or a personal email address: a pushed message cannot be rewritten, so reword a commit while it is still local.
+   Cut a branch (`release-notes-vX-Y-Z`) from `origin/main`, commit only `docs/release-notes.md` (the new section and the removed `## Unreleased`, if there was one), and open the PR with the repository's template: `Requirements: none (internal)`, `Door: two-way`.
+   The person merges it after review.
+   The merge text is exact: the title is the PR title with ` (#<PR number>)` appended, the body is the PR body, and the merge passes both explicitly (`-f commit_title=... -f commit_message=...`, never the platform's default message).
+   Write that title and body to a file and, where the project has a merge-text scan, run it over that file before merging and over the squash commit after the merge, so the text that reaches `main` is the text that was checked.
+   Hand the person the exact merge command with the PR link, since the person merges; whoever merges runs these scans.
    Done when the PR is open and its link is with the person.
 
 9. **Hand over the tag and the GitHub Release text.**
+   First re-run `python3 scripts/check_known_issues.py --version X.Y.Z` against the merged notes, because an issue a bullet cites can have closed since step 7; on a STOP, fix the bullet through a notes PR before printing anything below.
    The tag goes on the merge commit of step 8's PR, so the tagged tree carries its own notes.
-   A release tags `green`'s tip by default (SDLC-111), so either wait until `green` reaches that merge commit, or the owner chooses to dispatch CI against it and tag it ahead of `green`.
-   `green` can lag `main`, so before waiting, ask the owner whether the Main Health thread should run a fresh local full-suite pass now (`.agents/skills/watch-main-ci/SKILL.md`, "Routine 2") rather than at the next scheduled run; the owner decides (SDLC-074).
+   A release tags `clean-green`'s tip (SDLC-111), so `clean-green` must reach that merge commit first.
+   Ask Main Health to run post-merge review passes out of schedule (`.agents/skills/post-merge-review/SKILL.md`) until `review-clean` reaches that merge commit, then `python3 scripts/markers.py advance-clean-green --release-prep`, which carries the suite pass over only the changes the recorded allowlist covers (SDLC-123).
+   If `clean-green` is not at the merge commit after that, don't tag.
+   Either the suite has not yet run on the commit (ask Main Health to run it now, `.agents/skills/watch-main-ci/SKILL.md`, Routine 2, then advance again), or a failed suite or an open Must or Should finding needs a fix, which merges through the freeze; a fix changes what the tag covers, so re-run steps 2 to 7 and land a fresh notes PR last.
+   When the project sets a screenshot refresh command, then run `python3 scripts/markers.py screenshots-current --commit <that merge commit's full sha>`.
+   `SCREENSHOTS-NOT-CAPTURED` or `SCREENSHOTS-CURRENT` passes; any other verdict stops the hand-over.
+   `SCREENSHOTS-STALE` means no full run on that commit, or on an earlier one with only allowlisted changes since, has reported the screenshots unchanged: ask Main Health to run the suite on it (`.agents/skills/watch-main-ci/SKILL.md`, Routine 2) and repeat.
+   The pre-tag check stops unless the commit is `clean-green`'s tip; once the tag exists, the coordinator lifts the freeze.
    Print, for the person to run or approve:
-   - the annotated tag command from the release-process document (or `git tag -a vX.Y.Z <sha> -m "<summary>"` where it has none), with a two-to-three-sentence summary of the release and its breaking-changes line;
+   - the pre-tag check, as its own block immediately before the tag command: `python3 scripts/check_release_tag.py --version X.Y.Z --commit <sha> --message-file <file>`, with `<sha>` the full sha, never a branch or tag name that can move, adding `--approved-ref <sha>` (the commit whose section the owner approved, also a full sha) and, once the owner has seen the commits it lists, `--accept-behind <the tip it printed>`;
+     the tag command runs only after it prints `PRE-TAG CHECK: OK`, and the annotation text is written to that file first so the check and `git tag -F` read the same bytes;
+     a hand-off can sit for hours while `main` moves and the notes change, so the check fetches `main` when it runs, not when the hand-off was drafted, and `scripts/check_release_tag.py`'s docstring lists what it stops on;
+   - the annotated tag command from the release-process document (or `git tag -a --cleanup=verbatim -F <file> vX.Y.Z <sha>` where it has none); the annotation is the new section verbatim, which already carries the release summary and the breaking-changes line, and `--cleanup=verbatim` keeps its `#` headings, which git's default cleanup would strip;
    - the new section, verbatim, as the body of the GitHub Release for that tag, replacing whatever body a backfilled release already has;
    - if step 5 generated an SBOM, the `gh release upload vX.Y.Z <sbom file>` command for it, beside the tag and Release commands (SDLC-106).
+
+   **Every command block is written to run as pasted, as multi-line input, in the owner's shell, and to stop at its first failure.**
+   A pasted block runs line by line, so a `throw` in the middle does not stop the lines after it.
+   For PowerShell, the case this skill's worked example covers, wrap each block in one script block, `& { ... }`, so the paste is a single statement and a `throw` ends it.
+   Start the block with `$ErrorActionPreference = 'Stop'`, and after every native command (`git`, `gh`) check `$LASTEXITCODE` and `throw` on a non-zero value, because a native command's failure is not an exception on its own.
+   For a POSIX shell, run the block in a subshell, `( set -e; ... )`, which has the same effect.
+   Pass multi-line or Markdown text (a tag message, say) with `-F <file>`, never inside double quotes, where a backtick or `$` is rewritten.
+   Never put a step the owner must judge (a check whose output decides whether to go on) inside a block with the commands that act on it: end the block at the check and give the next block separately.
+   Worked example, with the placeholders replaced before pasting, the check first and the tag block only after `PRE-TAG CHECK: OK`:
+
+   ```powershell
+   & {
+     $ErrorActionPreference = 'Stop'
+     python3 scripts/check_release_tag.py --version X.Y.Z --commit SHA --message-file tag-message.txt
+     if ($LASTEXITCODE -ne 0) { throw 'pre-tag check stopped' }
+   }
+   ```
+
+   ```powershell
+   & {
+     $ErrorActionPreference = 'Stop'
+     git fetch origin main --tags
+     if ($LASTEXITCODE -ne 0) { throw 'git fetch failed' }
+     git tag -a --cleanup=verbatim -F tag-message.txt vX.Y.Z SHA
+     if ($LASTEXITCODE -ne 0) { throw 'git tag failed' }
+     if (-not (git cat-file tag vX.Y.Z | Select-String -Pattern '^#' -Quiet)) { throw 'the tag lost its headings' }
+     git push origin vX.Y.Z
+     if ($LASTEXITCODE -ne 0) { throw 'git push failed' }
+   }
+   ```
 
    A backfilled release is already tagged, so only the Release body applies.
    Done when all of these are printed. Setting the tag, publishing the Release and attaching the SBOM are the person's actions (SDLC-074).
@@ -271,6 +336,7 @@ For labelled rows, "considered and left out" (step 7) lists only the exceptions:
 Plus N internal changes.
 ```
 
+- In a multi-repo project, a companion repo's release carries one "For integrators" line naming the primary repo commit in force at the tag, in the form of its PRs' `Policy:` line (`owner/name@sha`), so the release records which shared rules governed it (SDLC-124).
 - Headings: release, then the three user subsections, then "For integrators". Enhancements alone splits into its two ordered headings, each grouped by area (`#####`); the project's `CLAUDE.md` may name the two headings, and an empty one is omitted. Bug fixes group by area directly (`####`); Known issues are one flat list.
   Order Enhancements by what users need to know first: changes that alter what a user sees, does or has to do come first; changes users benefit from without having to know about them (internal quality, behind-the-scenes accuracy) come after, under their own heading. Inside each, and inside Bug fixes, group by product area, from the project's list of user-facing areas (stage 0 writes it into `CLAUDE.md`'s "This project's own rules" section; the `Release note:` field's `<area>` uses the same list), plus another area only when a release's changes fit none of these.
   Omit an empty area; an empty user subsection says "None."

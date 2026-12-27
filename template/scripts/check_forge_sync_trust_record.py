@@ -6,7 +6,7 @@
 for explicit review on a changed `copier.yml` or executable-content path.
 This script is the mechanical backstop for that step: it re-checks the
 sync PR's "Trust diff" record against the PR's own `_commit` change
-(`docs/security/threat-model.md`, T14).
+(`docs/security/threat-model.md`, the sync trust-diff control).
 
 Usage:
     check_forge_sync_trust_record.py BODY_FILE OLD_ANSWERS NEW_ANSWERS

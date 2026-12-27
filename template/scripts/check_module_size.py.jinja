@@ -38,8 +38,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _git_subprocess import clean_git_env  # noqa: E402
 
+{% if repo_mode == 'multi' -%}
+import forge_values  # noqa: E402
+
+# This file is donated to every repo of the project, so each repo's caps come from its own forge-values.yml.
+_VALUES = forge_values.read_values(Path(__file__).resolve().parent.parent, required=True)
+MAX_MODULE_LINES = int(_VALUES["max_module_lines"])
+MAX_FUNCTION_CODE_LINES = int(_VALUES["max_function_code_lines"])
+{% else -%}
 MAX_MODULE_LINES = {{ max_module_lines }}
 MAX_FUNCTION_CODE_LINES = {{ max_function_code_lines }}
+{% endif -%}
 SOURCE_EXTENSIONS = {".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".go", ".rs", ".java", ".kt", ".rb", ".cs"}
 VENDORED_PREFIXES = (".agents/skills/",)
 ALLOWLIST = Path(__file__).with_name("module_size_allowlist.json")

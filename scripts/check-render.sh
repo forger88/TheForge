@@ -8,7 +8,7 @@
 #
 # Usage: scripts/check-render.sh   (run from the repo root; pre-commit runs
 # it the same way, with no file arguments -- see .pre-commit-config.yaml's
-# always_run/pass_filenames).
+# files:/pass_filenames).
 set -euo pipefail
 
 repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -154,10 +154,22 @@ fi
 # template's shipped doc skeletons -- the document-build.json manifest's
 # own `documents` plus the rendered ADRs -- so a broken cross-reference or
 # D2 block in what every consumer gets is still caught before it merges.
-echo "check-render: running check_document_consistency.py against the render's doc skeletons"
-if ! (cd "$tmpdir" && python3 docs/tools/check_document_consistency.py --also 'docs/adr/*.md') >"$logdir/doc-consistency.log" 2>&1; then
-  cat "$logdir/doc-consistency.log" >&2
-  fail "check_document_consistency.py failed against the render -- see output above"
+# A host without the doc toolchain skips this step with a note, since Main Health's run and the tag
+# gate set FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS=1 to keep proving it; only absence skips, so a wrong
+# version or a missing font still fails here.
+missing_tools="$(python3 "$repo_root/scripts/check_render_gate.py" missing-doc-tools "$tmpdir")" \
+  || fail "scripts/check_render_gate.py could not list the doc toolchain"
+if [ -n "$missing_tools" ] && [ "${FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS:-}" = "1" ]; then
+  fail "the doc toolchain is required here (FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS=1) but not on PATH: $(echo "$missing_tools" | tr '\n' ' ')"
+fi
+if [ -n "$missing_tools" ]; then
+  echo "check-render: skipping check_document_consistency.py: $(echo "$missing_tools" | tr '\n' ' ')not on PATH"
+else
+  echo "check-render: running check_document_consistency.py against the render's doc skeletons"
+  if ! (cd "$tmpdir" && python3 docs/tools/check_document_consistency.py --also 'docs/adr/*.md') >"$logdir/doc-consistency.log" 2>&1; then
+    cat "$logdir/doc-consistency.log" >&2
+    fail "check_document_consistency.py failed against the render -- see output above"
+  fi
 fi
 
 echo "check-render: a freshly rendered project passes its own guards"

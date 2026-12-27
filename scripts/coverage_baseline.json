@@ -4,6 +4,10 @@
     "template/docs/tools/build_errors.py": 100,
     "template/docs/tools/render_diagrams.py": 100,
     "template/docs/tools/document_build.py": 73,
-    "scripts/guard_rules.py": 99
+    "scripts/guard_rules.py": 99,
+    "scripts/check_integrator_history.py": 98,
+    "template/scripts/check_known_issues.py": 99,
+    "template/scripts/markers.py": 96,
+    "template/scripts/draft_pr_body.py": 99
   }
 }

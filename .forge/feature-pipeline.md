@@ -123,7 +123,7 @@ The design doc has these parts:
 
 - the invariants every slice keeps;
 - a module map: new modules, and the one named hook in each touched module;
-- for a design with more than one slice, a shared-idioms table, written before the slices are cut: one row per cross-cutting concern two or more slices will meet (how a key is built, how a write is made, where a shared query is defined, how a "still current" check is made, a classification or predicate an existing module already defines that a slice will apply again, a mapping between two names for one thing, a fact two layers each derive to show or sort by, and similarly), naming the one module and helper every slice uses for it and the slices that meet it;
+- for a design with more than one slice, a shared-idioms table, written before the slices are cut: one row per cross-cutting concern two or more slices will meet (how a key is built, how a write is made, where a shared query is defined, how a "still current" check is made, a classification or predicate an existing module already defines that a slice will apply again, a mapping between two names for one thing, a fact two layers each derive to show or sort by, and similarly), naming the one module and helper every slice uses for it, the one input the helper takes when that input has more than one plausible source (which configuration, which stored or derived form, which subject) so every slice passes the same one, and the slices that meet it;
 - the data model and configuration keys;
 - a build-versus-buy line for every new module: the library considered and why it was rejected, or the library chosen instead of hand-rolling (`.forge/code-shape-rules.md`, "Adopt the abstraction early, then stay on it");
 - when that line depends on facts about an external library or API, the design thread delegates the reading to `research` and cites its findings in the line;
@@ -131,15 +131,19 @@ The design doc has these parts:
 - one section per implementation slice, each with its purpose, module and interface (signatures, error modes), behaviour, the seam it is tested through, and the guard test that must go red when the check is removed;
 - in each slice section, a threat-model delta: the proposed rows for `docs/security/threat-model.md` and any runbook needed, carrying forward stage 3's security section, or "Security: none" with a one-line reason;
 - in each slice section, a UI check against the `impeccable` skill when the slice introduces or changes a user interface, or "UI: none" with a one-line reason;
+- in each slice section, for every effect the slice's output is claimed to have on a downstream consumer (a reader, a parser, a later slice), the check that tests the claim against the real consumer, at the earliest slice able to run it;
+- a claim no slice can check before its consumer exists is marked unverified in the doc, and the first slice able to check it carries the check as a guard test;
 - in each slice section, its file scope, blocking edges and requirement IDs;
 - a test matrix;
 - open items the implementer must re-verify.
 
 File paths and signatures belong here, unlike a ticket body, because this document constrains the implementation.
 Before the doc PR opens, the design thread applies `codebase-design`'s own tests to its module map: the deletion test on every new module, and "one adapter is a hypothetical seam, two adapters make a real one" on every new protocol or adapter, with a one-line justification for each seam it keeps.
-For a multi-slice design, it also checks the shared-idioms table against the slice sections: every concern two or more slices meet has exactly one row, including a classification, mapping or derived fact an existing module already owns, each row names one module and one helper, and no slice section describes its own way of solving a concern a row names.
+For a multi-slice design, it also checks the shared-idioms table against the slice sections: every concern two or more slices meet has exactly one row, including a classification, mapping or derived fact an existing module already owns, each row names one module and one helper (and, where the helper's input has more than one plausible source, the one input to feed it), and no slice section describes its own way of solving a concern a row names.
 A row's helper that does not exist yet appears in the module map and is built by one slice, which every other slice in that row blocks on.
 The doc PR does not open while a cross-cutting concern is unsettled; leaving it for each slice to answer is what this check prevents (`docs/principles.md`, "Don't repeat yourself").
+The design thread also lists every claimed downstream effect across the slice sections and confirms that each names its check or is marked unverified, since a claim stated as expected behaviour with no check is believed until a later slice runs the real consumer and finds it wrong.
+The doc PR does not open while a claim has neither.
 Every module-map and build-vs-buy row must be claimed by some slice; `to-tickets` checks this at stage 6, and the design thread can run the same cross-check early to self-check cheaply.
 Tick checklist item 5 in the same action as the design doc PR's merge.
 Stage 5 applies no label of its own to the tracker, which stays an `epic` until stage 6 labels its slice tickets (its `ready-for-feature-design` was removed at the start of stage 3).
@@ -217,6 +221,7 @@ Otherwise, before any other work, the fresh design-tier thread briefed for this 
 
 That thread, briefed with the design doc and the feature issue's design comments, runs `improve-codebase-architecture` scoped to the files the design doc's slices named or touched, never the whole codebase, once per feature.
 For any user interface in that scope it also checks for drift from stage 3 and 5's UI check against the `impeccable` skill.
+It also lists every claimed downstream effect the design doc marked unverified, and confirms the guard test that was to check it exists and passes on `main`; a claim still unchecked is a finding, graded Strong by default.
 For a multi-slice design, it also runs that skill's shared-idiom check against the design doc's shared-idioms table: a named idiom a slice bypassed without a reason stated at the site, or a concern two slices each solved with no row naming it, is graded Strong by default, the first departing from the approved design and the second being the duplicate the table exists to prevent.
 
 The same thread triages every finding into exactly one of four outcomes, with no fifth:
@@ -233,6 +238,8 @@ If two or more findings share a shape, the thread also asks the owner "is there 
 This gate is routine, not optional: a per-PR review cannot see what only the whole feature shows, such as a seam two slices each patched around, a helper added twice, or a hook that drifted from the doc.
 The architecture-pass ticket closes once the triage is posted and every finding is filed, without waiting on any filed ticket's fix to merge.
 The feature's checklist item for this stage is ticked only once the architecture-pass ticket and every Strong-finding and `needs-decision` ticket it filed are resolved, never when the triage is merely posted or the pass ticket alone closes.
+Whoever resolves the last of those tickets ticks item 9 and then runs "Closing the tracker" below, closing the tracker when its checks pass: the stage 8 thread itself, in the same action that closes its pass ticket, when its triage files no Strong-finding or `needs-decision` ticket; otherwise the build thread whose merge resolves the last of them (`implement-with-merge` step 3).
+When the last to resolve is a `needs-decision` ticket the owner parks, so no thread merges anything, the coordinator does both at its next unblock check.
 A ticket is resolved when closed, or when it is a `needs-decision` ticket the owner has settled by parking it (for example as `hanging`, `deferred-accepted-risk` or `deferred-arch-finding`), with the owner's decision recorded on it and the ticket detached from the tracker.
 
 ## Closing the tracker
@@ -242,6 +249,7 @@ Checklist items 8 and 9 are both ticked, meaning the passes actually ran rather 
 Every Must finding the post-merge review filed, and every Strong finding the architecture pass fixed now, has its fix PR merged, not merely filed.
 Any owner-facing question either pass raised (a themed-bundle decision card, an "is there a principle here?" question) has been answered.
 An open themed Should bundle or open `deferred-arch-finding` ticket does not block closing, but the closing comment says so and names those tickets so they keep their provenance.
+The tracker is closed by whoever completes the last of these conditions, in that same action, and the coordinator closes it at its next unblock check when nobody did.
 
 ## Every approval request links to the wording it asks about (Default)
 
@@ -269,6 +277,6 @@ Cost follows capability: the tier that can get the judgement right once does the
 | 7 Build and close | build-tier | One slice at a time, scoped tests, self-review, merge. |
 | 7 Threat-model fold-in at the terminal merge | design-tier | `security-docs` never runs below design-tier. |
 | 8 Architecture pass and its triage | design-tier, a fresh thread briefed with the design doc | Judging whether a seam is shallow across several merged slices is design judgement; the fixes it queues are built at build-tier. |
-| Post-merge review pass | review-tier reviewers, orchestrated by a build-tier thread | A real review of every PR merged since the watermark. |
+| Post-merge review pass | review-tier reviewers, orchestrated by a build-tier thread | A real review of every PR merged since the `reviewed` marker. |
 | Main Health | build-tier | Watching and reporting; design-tier only if a failure needs a root cause the slice owner cannot find. |
 | Read-only sweeps, audits, listings, status checks, ticket housekeeping | mechanical-tier sub-agent | One obviously correct answer per check, and nothing is changed. |

@@ -9,6 +9,8 @@ is not an exact version, a missing lock file, an image reference without an
 `FROM`), a workflow `uses:` or pre-commit `rev:` not at a full commit SHA, and
 an install pinned to no version. Pinned installs (`pip install pkg==X`,
 `apt-get install pkg=X`) are not inspected here.
+A project's manifest check reads every manifest the project lists and every
+`overrides`-style pin map, nested entries included.
 The pipe check does not see `bash <(curl ...)`, `sh -c "$(curl ...)"`, or a pipe whose interpreter
 takes `-c` (stdin is then data), and it reads every line of a Dockerfile or workflow, not only `RUN` and `run:`.
 

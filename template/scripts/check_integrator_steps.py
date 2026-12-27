@@ -6,7 +6,7 @@ project to act on.
 `forge-sync` ("Walk the integrator steps") runs this script against a full
 clone of `.copier-answers.yml`'s `_src_path` (the same clone "Hold SDLC
 wording changes for the owner" already needs) to find every release in
-`(OLD, NEW]` and every "For integrators" bullet each one carries, so the
+range and every "For integrators" bullet each one carries, so the
 sync PR can address each one explicitly instead of leaving it for the
 integrator to notice by reading `docs/release-notes.md` themselves.
 
@@ -20,9 +20,23 @@ bullet under its "For integrators" heading that ends `(#N)` or
 `item.refs`), flagged `breaking` when it falls inside that section's
 "**Breaking changes:**" run (never for "**Breaking changes: none**").
 
+A release is in range when it is merged into NEW and not into OLD's frontier:
+the tag OLD's `git describe` string names (`v1.2.0-5-gabc` -> `v1.2.0`), or OLD
+itself when it is a tag; a bare-hex OLD has none, so every tag merged into NEW
+is in range. This lists a release tagged after the previous sync on a commit it
+already held. A missing frontier tag falls back to `--no-merged OLD` with a stderr warning.
+
+The tags counted are the ones that exist when the check runs, so a pre-merge
+caller never passes `--as-of`. A post-merge grader passes the graded PR's merge
+time (Unix seconds), which is what the flag is for; only a tag created by then
+counts, so a release tagged later cannot change that PR's verdict. An annotated tag's date is its tagger date, a
+lightweight tag's is its commit's. The filter runs over the final set, after
+the frontier difference.
+
 Usage:
     check_integrator_steps.py --template DIR --old REV --new REV
     check_integrator_steps.py --template DIR --old REV --new REV --pr-body FILE
+    either form also takes [--as-of EPOCH]
 
 Both forms read `docs/release-notes.md` and
 `docs/release-notes/*.integrator-steps.json` at repo root in DIR (an
@@ -81,6 +95,10 @@ INTEGRATOR_STEPS_MARKER_RE = re.compile(
     r"^[ \t]*(?:#{1,6}[ \t]+|\*\*)?Integrator steps\b", re.IGNORECASE | re.MULTILINE
 )
 HEADING_LINE_RE = re.compile(r"^#{1,6}\s")
+# `git describe --tags --always` output, which is what Copier records as `_commit`.
+DESCRIBE_RE = re.compile(r"(?P<tag>.+)-\d+-g[0-9a-f]+")
+HEX_RE = re.compile(r"[0-9a-f]{7,40}")
+FRONTIER_TAG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+/-]*")
 
 
 class IntegratorStepsError(ValueError):
@@ -110,16 +128,67 @@ def _show(template: Path, rev: str, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def _release_tags_in_range(template: Path, old: str, new: str) -> list[str]:
-    """Every tag that is an ancestor of `new` but not of `old` -- the
-    releases a sync from `old` to `new` actually crosses -- oldest first."""
+def _tag_exists(template: Path, tag: str) -> bool:
+    if not FRONTIER_TAG_RE.fullmatch(tag):
+        return False
+    # show-ref matches the ref exactly; rev-parse would also resolve a `<tag>-<n>-g<sha>` describe string.
+    cmd = ["git", "-C", str(template), "show-ref", "--verify", "--end-of-options", f"refs/tags/{tag}"]
+    result = run_git(cmd, GIT_TIMEOUT)
+    return result.returncode == 0
+
+
+def _frontier(template: Path, old: str) -> str | None:
+    """The bound for `--no-merged`: `refs/tags/<tag>` for the frontier tag, `old` itself when the
+    frontier tag is not in the clone or `old` names no tag, and `None` for a bare-hex `old` (no
+    frontier: every tag merged into the new revision is in range). Only a `refs/tags/` name or the
+    caller-validated `old` reaches git; `tag --no-merged` takes no `--end-of-options`."""
+    if _tag_exists(template, old):
+        return f"refs/tags/{old}"
+    described = DESCRIBE_RE.fullmatch(old)
+    if described:
+        tag = described["tag"]
+        if _tag_exists(template, tag):
+            return f"refs/tags/{tag}"
+        print(f"warning: frontier tag {tag!r} named by {old!r} is not in {template}; using {old!r} as the bound", file=sys.stderr)
+        return old
+    return None if HEX_RE.fullmatch(old) else old
+
+
+def _created_by(template: Path, tags: set[str], as_of: int) -> set[str]:
+    """The tags among `tags` created at or before `as_of` (Unix seconds); fails closed on a tag with no date."""
+    listing = run_git(
+        ["git", "-C", str(template), "for-each-ref", "--format=%(refname:strip=2) %(creatordate:unix)", "refs/tags"],
+        GIT_TIMEOUT,
+    )
+    if listing.returncode != 0:
+        raise IntegratorStepsError(f"could not read tag creation dates in {template}")
+    dates = {name: date for name, _, date in (line.rpartition(" ") for line in listing.stdout.splitlines())}
+    missing = sorted(tags - dates.keys())
+    if missing:
+        raise IntegratorStepsError(f"no creation date for tag {missing[0]!r} in {template}")
+    try:
+        return {tag for tag in tags if int(dates[tag]) <= as_of}
+    except ValueError as exc:
+        raise IntegratorStepsError(f"unreadable tag creation date in {template}: {exc}") from exc
+
+
+def _release_tags_in_range(template: Path, old: str, new: str, as_of: int | None = None) -> list[str]:
+    """Every tag merged into `new` and not into `old`'s frontier (see the module docstring) -- the
+    releases a sync from `old` to `new` crosses, a late-tagged one included -- oldest first."""
     merged = run_git(["git", "-C", str(template), "tag", "--merged", new], GIT_TIMEOUT)
-    not_merged = run_git(["git", "-C", str(template), "tag", "--no-merged", old], GIT_TIMEOUT)
-    if merged.returncode != 0 or not_merged.returncode != 0:
-        raise IntegratorStepsError(f"could not list tags in {template} merged into {new} / not merged into {old}")
-    in_range = set(merged.stdout.split()) & set(not_merged.stdout.split())
+    frontier = _frontier(template, old)
+    not_merged = None
+    if frontier is not None:
+        not_merged = run_git(["git", "-C", str(template), "tag", "--no-merged", frontier], GIT_TIMEOUT)
+    if merged.returncode != 0 or (not_merged is not None and not_merged.returncode != 0):
+        raise IntegratorStepsError(f"could not list tags in {template} merged into {new} / not merged into {frontier}")
+    in_range = set(merged.stdout.split())
+    if not_merged is not None:
+        in_range &= set(not_merged.stdout.split())
     if not in_range:
         return []
+    if as_of is not None:
+        in_range = _created_by(template, in_range, as_of)
 
     def _sort_key(tag: str) -> tuple:
         result = run_git(["git", "-C", str(template), "log", "-1", "--format=%ct", "--end-of-options", tag], GIT_TIMEOUT)
@@ -215,15 +284,15 @@ def items_from_notes(notes: str, version: str) -> list[Item]:
     return items
 
 
-def collect(template: Path, old: str, new: str) -> list[Item]:
-    """Every "For integrators" item from every release in `(old, new]`,
+def collect(template: Path, old: str, new: str, as_of: int | None = None) -> list[Item]:
+    """Every "For integrators" item from every release in range (see the module docstring),
     oldest release first. An id already seen in an earlier release is dropped
     (first release wins); two items of one release are both kept."""
     _require_commit(template, old)
     _require_commit(template, new)
     items: list[Item] = []
     seen: set[str] = set()
-    for tag in _release_tags_in_range(template, old, new):
+    for tag in _release_tags_in_range(template, old, new, as_of):
         version = tag.lstrip("v")
         release_items = _sidecar_items(template, tag, version)
         if release_items is None:
@@ -277,6 +346,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--old", required=True)
     parser.add_argument("--new", required=True)
     parser.add_argument("--pr-body", type=Path, default=None)
+    parser.add_argument("--as-of", type=int, default=None, metavar="EPOCH")
     try:
         args = parser.parse_args(argv)
     except SystemExit:
@@ -288,7 +358,7 @@ def main(argv: list[str]) -> int:
             return 2
 
     try:
-        items = collect(args.template, args.old, args.new)
+        items = collect(args.template, args.old, args.new, args.as_of)
     except IntegratorStepsError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2

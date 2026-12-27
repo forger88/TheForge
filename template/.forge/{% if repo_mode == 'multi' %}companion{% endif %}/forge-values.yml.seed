@@ -1,0 +1,23 @@
+# This repository's own values, written once when the primary repo registers it; this repository owns the file afterwards.
+# The primary repo fills each placeholder below: the four identity keys from the registry row, the rest from its own values as a starting point.
+# The five *_ref keys start empty: this repository's own trackers are not the primary's, and `python3 scripts/bootstrap.py` records their numbers here.
+role: 'companion'
+primary_repo: '{{ primary_repo }}'
+# primary_path is relative to this repository's main working tree, so a linked or harness worktree resolves the same primary.
+primary_path: '{{ primary_path }}'
+repo_owner: '{{ repo_owner }}'
+repo_name: '{{ repo_name }}'
+pmr_ref: ''
+arch_ref: ''
+ideas_ref: ''
+hanging_ref: ''
+lfs_ref: ''
+setup_command: '{{ setup_command }}'
+test_command: '{{ test_command }}'
+lint_command: '{{ lint_command }}'
+coverage_floor: '{{ coverage_floor }}'
+max_module_lines: '{{ max_module_lines }}'
+max_function_code_lines: '{{ max_function_code_lines }}'
+local_full_suite_script: '{{ local_full_suite_script }}'
+local_full_suite_publish_var: '{{ local_full_suite_publish_var }}'
+lfs_status_context: '{{ lfs_status_context }}'

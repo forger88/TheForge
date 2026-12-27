@@ -1,0 +1,155 @@
+{
+  "version": "0.5.0",
+  "items": [
+    {
+      "id": "1061",
+      "refs": [],
+      "breaking": false,
+      "summary": "Reword `AGENTS.md` step 2 to name the entrypoint's `@<name>.md` lines (the new seed's wording), and if you hand-edited `.forge/entrypoint.md`, re-check that override against the new import shape; the old imports resolved to paths that do not exist."
+    },
+    {
+      "id": "846",
+      "refs": [],
+      "breaking": false,
+      "summary": "A new `threat-model-citations` pre-commit hook fails a citation of a threat-model ID the model does not define; after syncing, run it once and move any numbers your model skipped into `scripts/threat_model_retired_ids.json`."
+    },
+    {
+      "id": "797",
+      "refs": [],
+      "breaking": false,
+      "summary": "Add an \"Artefacts this project adds to the artefact map (Default)\" subsection to your `CLAUDE.md` and map your test-file glob(s) to `tdd` and `tests.md`; new projects get it from the seed, existing ones do not."
+    },
+    {
+      "id": "1149",
+      "refs": [],
+      "breaking": false,
+      "summary": "After syncing, paste the new \"Forge rules load check\" section into `CLAUDE.md` above its `@.forge/entrypoint.md` line and the matching two lines into `AGENTS.md`; the `forge-entrypoint` hook fails until you do, and `forge-sync`'s \"Load check migration\" lists the steps."
+    },
+    {
+      "id": "1078",
+      "refs": [],
+      "breaking": false,
+      "summary": "A project gains `scripts/markers.py`, the seeded `scripts/clean_green_allowlist.txt` and `green`'s new advance rule on its next sync; the post-merge review tracker loses its pending notes and body watermark, so label open findings `post-merge-finding` and run the first marker push once when migrating; the release procedure tags `clean-green`'s tip under a merge freeze, and `scripts/check_release_tag.py` gains a marker check."
+    },
+    {
+      "id": "1200",
+      "refs": [],
+      "breaking": false,
+      "summary": "A project that keeps its own copy of the lifecycle document replaces SDLC-095, SDLC-110 and SDLC-111, adds SDLC-120 to SDLC-123 in their reworded outcome form, adds SDLC-124 with its exception clauses on SDLC-104 and SDLC-106, adds SDLC-125 and the SDLC-042 addition for the small-fix lane, and takes the rewordings of SDLC-036 and SDLC-040; `forge-sync` holds the sync pull request at these changes until you approve the new wording (SDLC-117)."
+    },
+    {
+      "id": "1198",
+      "refs": [],
+      "breaking": false,
+      "summary": "The hold step's `check_held_sdlc_prose.py` now also prints every synced line that cites a held SDLC ID, so such lines are reverted and listed under \"Dependent lines held\"."
+    },
+    {
+      "id": "1176",
+      "refs": [],
+      "breaking": false,
+      "summary": "A fix is recorded for a finding ticket only when the pull request's `Ticket:` line closes it, and Main Health records a closed-but-unrecorded finding against a pull request a person names."
+    },
+    {
+      "id": "1207",
+      "refs": [],
+      "breaking": false,
+      "summary": "A manifest rebuild that leaves `_commit` unchanged (`bootstrap.py --refresh-manifest` after a recopy, or a `copier update --data` re-answer) must be committed with a `forge-manifest.json` entry in `docs/forge-overrides.md`; the overrides-log check now fails it otherwise."
+    },
+    {
+      "id": "1723",
+      "refs": [],
+      "breaking": false,
+      "summary": "The overrides-log check now fails a commit whose `forge-manifest.json` records answers other than the committed `.copier-answers.yml`, on a sync as well as between syncs; rebuild it with `python3 scripts/bootstrap.py --refresh-manifest`, or the `forge-sync` \"Check the result\" step 1 after a sync, and `build` now refuses a render made from other answers."
+    },
+    {
+      "id": "1267",
+      "refs": [],
+      "breaking": false,
+      "summary": "A Self-review entry in a pull request's `Review:` field that records both `builder's own` and `clean-context` fails the review-gate check from 2026-12-13; record exactly one context."
+    },
+    {
+      "id": "1501",
+      "refs": [],
+      "breaking": false,
+      "summary": "The review-gate check fails a pull request body from fixed dates: a missing or wrong `Security docs:` line and a guard claim without its neutering record from 2026-12-20, and a clean-context review entry that does not name `sub-agent <id> of <session>` from 2026-12-27; a pull request template synced earlier lacks the `Security docs:` field, so sync before those dates."
+    },
+    {
+      "id": "1116",
+      "refs": [],
+      "breaking": false,
+      "summary": "`copier update` now asks a `repo_mode` question; answer `single` (the default) for a project of one repository, and a single-repo project also gains an inert `check_donated_files.py` and a silent session-start hook that runs it."
+    },
+    {
+      "id": "1118",
+      "refs": [],
+      "breaking": false,
+      "summary": "A multi-repo primary repository can register companion repositories and donate its shared files to them by pull request with `scripts/donate.py`, and the donated list in `.forge/donated-files.txt` is checked against upstream's: a shrunk list is flagged unless the dropped path has a logged entry."
+    },
+    {
+      "id": "1119",
+      "refs": [],
+      "breaking": false,
+      "summary": "In a multi-repo project, every pull request to the primary or a companion repository now needs a `Policy: <owner>/<name>@<sha>` line, which the pull request template provides, and a repository reference holding `..` or a leading `.` or `-` is refused."
+    },
+    {
+      "id": "1214",
+      "refs": [],
+      "breaking": false,
+      "summary": "A companion of a private primary repository adds a `PRIMARY_READ_TOKEN` repository secret (read-only on the primary) so its `review-gate-check` workflow can read the primary's rules; without it that check fails."
+    },
+    {
+      "id": "1366",
+      "refs": [],
+      "breaking": false,
+      "summary": "A project with a companion repository checks that its `PRIMARY_READ_TOKEN` secret is a fine-grained token with read-only contents access to the primary repository alone, and replaces it if not."
+    },
+    {
+      "id": "1329",
+      "refs": [],
+      "breaking": false,
+      "summary": "A multi-repo donation now refuses a symlinked or `.git` destination in a companion clone."
+    },
+    {
+      "id": "1413",
+      "refs": [],
+      "breaking": false,
+      "summary": "An existing multi-repo project's companion `CLAUDE.md` was generated before this change, so its path-resolution sentence does not yet name `docs/tools/`; hand-add the clause \", and the shared doc tooling under `docs/tools/`\" to that sentence in each companion's `CLAUDE.md`, since the seed is push-once and project-owned after `donate.py init`."
+    },
+    {
+      "id": "1286",
+      "refs": [],
+      "breaking": false,
+      "summary": "A parent that fills toward GitHub's 100 sub-issue cap now continues in a linked \"Continuation of #<parent>\" epic; list, link and detach a parent's sub-issues through `python3 scripts/standing_parent.py`, which the shipped skills now do."
+    },
+    {
+      "id": "1593",
+      "refs": [],
+      "breaking": false,
+      "summary": "When a sync brings in the small-fix lane, check the project's own rules and review-gate scripts for one that refuses a resumed reviewer, and add the lane exemption where one exists; a sync never changes a project-owned file."
+    },
+    {
+      "id": "1644",
+      "refs": [],
+      "breaking": false,
+      "summary": "`forge-sync` deletes `scripts/check_branch_name.sh` and its test and drops the `check-branch-name` hook; a companion repository keeps an inert orphan copy of the script, and a project-owned departure from the branch rule becomes redundant."
+    },
+    {
+      "id": "1564",
+      "refs": [],
+      "breaking": false,
+      "summary": "A project that commits screenshots sets the answer with `copier update --trust --defaults --skip-tasks --vcs-ref <_commit> --data screenshot_refresh_command='<command>'` and makes its local full-suite script write the `local-full-suite-screenshots` marker line into its evidence comment; a project rule that has build threads regenerate screenshots per ticket is retired."
+    },
+    {
+      "id": "1708",
+      "refs": [],
+      "breaking": false,
+      "summary": "Guard-test runs now execute in parallel worker processes by default (`--jobs` or `GUARD_TEST_JOBS` sets the count, `1` keeps the serial path), and a scoped run passes all chosen files to one runner call."
+    },
+    {
+      "id": "1014",
+      "refs": [],
+      "breaking": false,
+      "summary": "A project's own seeded threat model keeps the old section 10 sentence about scope-boundary accepted risks (the file is never overwritten by a sync), so replace it by hand; also re-paste the coordinator-core snippet if the project instructions carry it."
+    }
+  ]
+}

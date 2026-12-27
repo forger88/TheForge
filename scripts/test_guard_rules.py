@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -21,8 +22,8 @@ from _git_env import clean_git_env  # noqa: E402
 GUARD = '''\
 import re
 
-LIMIT = 5
 SKIP = ("health", "ping", "ready")
+LIMIT = int("5")
 PATTERN = re.compile(r"^(?:alpha|beta|gamma)-[0-9a-f]$")
 
 
@@ -49,6 +50,10 @@ class GuardTests(unittest.TestCase):
 
     def test_under_limit_passes(self):
         self.assertTrue(guard.allow(1, "zzz"))
+
+    def test_limit_is_exclusive(self):
+        self.assertTrue(guard.allow(4, "zzz"))
+        self.assertFalse(guard.allow(5, "zzz"))
 
     def test_pattern(self):
         self.assertTrue(guard.allow(9, "alpha-1"))
@@ -152,7 +157,7 @@ class EnumerationTests(RepoCase):
         self.assertTrue(any("computed or f-string" in ln for ln in self.kinds("manual")))
 
     def test_rules_outside_changed_lines_are_not_enumerated(self):
-        self.write("scripts/guard.py", GUARD.replace("LIMIT = 5", "LIMIT = 6"))
+        self.write("scripts/guard.py", GUARD.replace("int(\"5\")", "int(\"6\")"))
         self.commit("tweak")
         lines = self.listing("--base", "HEAD~1", "scripts/guard.py")
         self.assertEqual(lines, [])
@@ -281,12 +286,12 @@ class RunTests(RepoCase):
 
         calls = {"n": 0}
 
-        def second_run_times_out(cmd, cwd, timeout):
+        def second_run_times_out(cmd, cwd, timeout, sandbox=None):
             if "unittest" in cmd:
                 calls["n"] += 1
-                if calls["n"] == 2:
+                if calls["n"] == 3:  # baseline, the one module's timing run, then the first rule
                     return "timeout"
-            return real(cmd, cwd, timeout)
+            return real(cmd, cwd, timeout, sandbox)
 
         with mock.patch.object(guard_rules, "_run", side_effect=second_run_times_out):
             code, out, _ = self.run_cli("--all", "scripts/guard.py")
@@ -312,7 +317,116 @@ class RunTests(RepoCase):
         self.write("scripts/test_guard.py", TESTS + "\n")
         self.write("docs/notes.py", "X = 1\n")
         self.commit("tweak")
-        self.assertEqual(guard_rules.default_targets(self.root, "HEAD~1"), ["scripts/guard.py"])
+        self.assertEqual(guard_rules.default_targets(self.root, "HEAD~1"), [("scripts/guard.py", None)])
+
+    def test_a_renamed_and_edited_guard_script_is_targeted_with_only_its_edited_line(self):
+        git(self.root, "config", "diff.renames", "false")  # the explicit -M must not depend on git's default
+        self.write("scripts/old_name.py", GUARD)
+        self.commit("add old_name")
+        git(self.root, "mv", "scripts/old_name.py", "scripts/new_name.py")
+        (self.root / "scripts/new_name.py").write_text(GUARD + "# one more line\n", encoding="utf-8")
+        self.commit("rename and edit")
+        targets = guard_rules.default_targets(self.root, "HEAD~1")
+        self.assertEqual(targets, [("scripts/new_name.py", "scripts/old_name.py")])
+        new, old = targets[0]
+        self.assertEqual(guard_rules.changed_lines(self.root, "HEAD~1", new, old), {len(GUARD.splitlines()) + 1})
+
+
+class RenameThroughTheCliTests(RepoCase):
+    def test_a_renamed_and_edited_guard_script_lists_only_the_rules_on_its_edited_line(self):
+        """Guard: red if `main` stopped passing the rename's old path to `changed_lines`."""
+        git(self.root, "config", "diff.renames", "false")  # the explicit -M must not depend on git's default
+        self.write("scripts/old_name.py", GUARD)
+        self.commit("add old_name")
+        git(self.root, "mv", "scripts/old_name.py", "scripts/new_name.py")
+        edited = GUARD + "FLAG = 1 if allow(1, 'q') else 0\n"
+        (self.root / "scripts/new_name.py").write_text(edited, encoding="utf-8")
+        self.commit("rename and edit")
+        every_rule = self.listing("--all", "scripts/new_name.py")
+        listed = self.listing("--base", "HEAD~1")
+        self.assertGreater(len(every_rule), 1)
+        self.assertEqual(len(listed), 1, listed)
+        self.assertRegex(listed[0], rf"scripts/new_name\.py:{len(GUARD.splitlines()) + 1} ")
+
+
+class SandboxTests(RepoCase):
+    def test_sandbox_env_only_passes_allow_listed_names(self):
+        extra = {
+            "PATH": "/usr/bin",
+            "LANG": "en_US.UTF-8",
+            "LC_ALL": "C",
+            "LC_CTYPE": "C.UTF-8",
+            "TZ": "UTC",
+            "TMPDIR": "/tmp/forge-test",
+            "SYSTEMROOT": "C:\\Windows",
+            "FORGE_TEST_SECRET": "leaked",
+            "GH_TOKEN": "leaked",
+            "GITHUB_TOKEN": "leaked",
+        }
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as cfg, mock.patch.dict(os.environ, extra):
+            env = guard_rules.sandbox_env(Path(home), Path(cfg))
+        self.assertNotIn("FORGE_TEST_SECRET", env)
+        self.assertNotIn("GH_TOKEN", env)
+        self.assertNotIn("GITHUB_TOKEN", env)
+        self.assertEqual(env["PATH"], "/usr/bin")
+        # Each allow-listed name, not just PATH, must be passed through when set.
+        self.assertEqual(env["LANG"], "en_US.UTF-8")
+        self.assertEqual(env["LC_ALL"], "C")
+        self.assertEqual(env["LC_CTYPE"], "C.UTF-8")
+        self.assertEqual(env["TZ"], "UTC")
+        self.assertEqual(env["TMPDIR"], "/tmp/forge-test")
+        self.assertEqual(env["SYSTEMROOT"], "C:\\Windows")
+        self.assertEqual(env["HOME"], home)
+
+    def test_pr_head_code_runs_without_the_mergers_credential_or_the_real_home(self):
+        # No `if`/`and`/`or`/tuple/list/dict literal here: this fixture has no rules of its
+        # own to enumerate, so `--all` tests only the sandboxed environment, not rule mechanics.
+        self.write(
+            "scripts/guard.py",
+            "import os\n\n"
+            "GH_TOKEN = os.environ.get('GH_TOKEN')\n"
+            "GITHUB_TOKEN = os.environ.get('GITHUB_TOKEN')\n"
+            "FORGE_TEST_SECRET = os.environ.get('FORGE_TEST_SECRET')\n"
+            "HOME_VALUE = os.environ.get('HOME', '')\n",
+        )
+        self.write(
+            "scripts/test_guard.py",
+            "import unittest\nfrom pathlib import Path\n\nimport guard\n\n\n"
+            "class GuardTests(unittest.TestCase):\n"
+            "    def test_no_credential_and_empty_home(self):\n"
+            "        self.assertIsNone(guard.GH_TOKEN)\n"
+            "        self.assertIsNone(guard.GITHUB_TOKEN)\n"
+            "        self.assertIsNone(guard.FORGE_TEST_SECRET)\n"
+            "        home = Path(guard.HOME_VALUE)\n"
+            "        self.assertTrue(home.is_dir())\n"
+            "        self.assertEqual(list(home.iterdir()), [])\n",
+        )
+        self.commit("sandbox fixture")
+        extra = {"GH_TOKEN": "leaked", "GITHUB_TOKEN": "leaked", "FORGE_TEST_SECRET": "leaked"}
+        with mock.patch.dict(os.environ, extra):
+            code, out, _ = self.run_cli("--all", "scripts/guard.py")
+        self.assertEqual(code, 0, out)
+
+    def test_git_still_works_under_the_sandboxed_environment(self):
+        self.write("scripts/guard.py", "X = 1 if True else 2\n")
+        self.write(
+            "scripts/test_guard.py",
+            "import subprocess\nimport unittest\nfrom pathlib import Path\n\nimport guard\n\n\n"
+            "class GuardTests(unittest.TestCase):\n"
+            "    def test_git_commit_succeeds_with_no_credential_helper(self):\n"
+            "        repo = Path(__file__).resolve().parent / 'fixture-repo'\n"
+            "        repo.mkdir()\n"
+            "        run = lambda *a: subprocess.run(['git', *a], cwd=repo, capture_output=True, text=True, check=True)\n"
+            "        run('init', '-q')\n"
+            "        helper = subprocess.run(['git', 'config', '--global', 'credential.helper'], capture_output=True, text=True)\n"
+            "        self.assertEqual(helper.stdout.strip(), '')\n"
+            "        (repo / 'f.txt').write_text('x')\n"
+            "        run('add', '-A')\n"
+            "        run('commit', '-q', '-m', 'x')\n",
+        )
+        self.commit("git fixture")
+        code, out, _ = self.run_cli("--all", "scripts/guard.py")
+        self.assertEqual(code, 0, out)
 
 
 def neutered(pattern: str, kind: str) -> list[str]:
@@ -420,7 +534,7 @@ class PythonRuleTests(unittest.TestCase):
         self.assertEqual(len(self.descs("import re\nP = 'a|b'\nre.compile(Q)\n", "alt")), 0)
 
     def test_a_constant_not_used_as_a_pattern_is_not_one(self):
-        self.assertEqual(self.rules("P = 'a|b'\nprint(P)\n"), [])
+        self.assertEqual(self.rules("P = len('a|b')\nprint(P)\n"), [])
 
     def test_non_string_pattern_is_manual(self):
         reasons = [r.manual for r in self.rules("import re\nre.compile(b'a')\n")]
@@ -595,7 +709,7 @@ class DriverEdgeTests(RepoCase):
         self.commit("add")
         git(self.root, "rm", "-q", "scripts/e.py")
         self.commit("remove")
-        self.assertEqual(guard_rules.default_targets(self.root, "HEAD~2"), ["template/scripts/a.py"])
+        self.assertEqual(guard_rules.default_targets(self.root, "HEAD~2"), [("template/scripts/a.py", None)])
 
     def test_a_deleted_file_is_not_a_default_target(self):
         self.write("scripts/e.py", "X = 1\n")
@@ -669,9 +783,9 @@ class DriverEdgeTests(RepoCase):
         seen = []
         real = guard_rules._run
 
-        def spy(cmd, cwd, timeout):
+        def spy(cmd, cwd, timeout, sandbox=None):
             seen.append(cmd)
-            return real(cmd, cwd, timeout)
+            return real(cmd, cwd, timeout, sandbox)
 
         with mock.patch.object(guard_rules, "_run", side_effect=spy):
             self.run_cli("--all", "scripts/guard.py")
@@ -713,6 +827,275 @@ class DriverEdgeTests(RepoCase):
         self.assertEqual(guard_rules.find_tests(self.root / "scripts", "guard"), ["test_guard"])
 
 
+def rules_of(source: str, kind: str) -> list[guard_rules.Rule]:
+    return [r for r in guard_rules.enumerate_rules(source, None) if r.kind == kind]
+
+
+def source_of(source: str, kind: str, sub: int) -> str:
+    rule = next(r for r in rules_of(source, kind) if r.sub == sub)
+    return guard_rules.neuter(source, rule)
+
+
+class BoundAndStripRuleTests(unittest.TestCase):
+    def test_each_ordering_operator_of_a_comparison_is_a_bound_rule(self):
+        rules = rules_of("def f(a, b, c):\n    return a < b <= c\n", "bound")
+        self.assertEqual([r.desc for r in rules], ["`a < b <= c`: < -> <=", "`a < b <= c`: <= -> <"])
+
+    def test_every_ordering_operator_has_a_neighbour(self):
+        for old, new in (("<", "<="), ("<=", "<"), (">", ">="), (">=", ">")):
+            with self.subTest(op=old):
+                out = source_of(f"def f(a, b):\n    return a {old} b\n", "bound", 0)
+                self.assertIn(f"a {new} b", out)
+
+    def test_only_the_named_operator_changes(self):
+        out = source_of("def f(a, b, c):\n    return a < b <= c\n", "bound", 1)
+        self.assertIn("a < b < c", out)
+
+    def test_equality_membership_and_identity_are_not_bounds(self):
+        self.assertEqual(rules_of("def f(a, b):\n    return a == b or a in b or a is b or a != b\n", "bound"), [])
+
+    def test_a_comparison_in_an_annotation_is_not_a_rule(self):
+        self.assertEqual(rules_of("def f(a: 1 < 2):\n    return a\n", "bound"), [])
+
+    def test_each_character_of_a_literal_strip_argument_is_a_rule(self):
+        for method in ("strip", "lstrip", "rstrip"):
+            with self.subTest(method=method):
+                rules = rules_of(f"def f(s):\n    return s.{method}('ab;')\n", "strip")
+                self.assertEqual([r.desc for r in rules], [f"`.{method}` drops character {c!r}" for c in "ab;"])
+
+    def test_dropping_one_strip_character_leaves_the_others(self):
+        out = source_of("def f(s):\n    return s.strip('ab;')\n", "strip", 1)
+        self.assertIn("s.strip('a;')", out)
+
+    def test_a_strip_with_no_argument_has_no_rule(self):
+        self.assertEqual(guard_rules.enumerate_rules("def f(s):\n    return s.strip()\n", None), [])
+
+    def test_a_computed_strip_argument_is_manual(self):
+        (rule,) = guard_rules.enumerate_rules("def f(s, c):\n    return s.strip(c)\n", None)
+        self.assertEqual((rule.kind, rule.manual), ("manual", "computed strip set"))
+
+    def test_a_non_strip_method_with_a_string_is_not_a_rule(self):
+        self.assertEqual(guard_rules.enumerate_rules("def f(s):\n    return s.split('ab')\n", None), [])
+
+
+class ManualListingTests(unittest.TestCase):
+    def quantifiers(self, pattern: str) -> list[str]:
+        return [d for k, d, _ in guard_rules.regex_rules(pattern)[0] if k == "quant"]
+
+    def test_each_quantifier_form_is_listed(self):
+        self.assertEqual(
+            self.quantifiers(r"a+b*c?d{2,3}e{,2}f{3}g{4,}"),
+            ["quantifier +", "quantifier *", "quantifier ?", "quantifier {2,3}", "quantifier {,2}", "quantifier {3}", "quantifier {4,}"],
+        )
+
+    def test_multi_digit_brace_bounds_are_one_quantifier(self):
+        self.assertEqual(self.quantifiers("a{12}b{3,45}c{,67}"), ["quantifier {12}", "quantifier {3,45}", "quantifier {,67}"])
+
+    def test_a_lazy_marker_is_not_a_second_quantifier(self):
+        self.assertEqual(self.quantifiers("a+?b*?c{1,2}?"), ["quantifier +", "quantifier *", "quantifier {1,2}"])
+
+    def test_an_optional_quantifier_after_a_non_quantifier_is_listed(self):
+        self.assertEqual(self.quantifiers("a?"), ["quantifier ?"])
+
+    def test_group_prefixes_escapes_classes_and_literal_braces_are_not_quantifiers(self):
+        for pattern in (r"(?:a)(?P<n>b)(?=c)(?<!d)(?i)", r"\+\*\?", r"[+*?{2}]", r"a{b", r"a{}", r"a{,}"):
+            with self.subTest(pattern=pattern):
+                self.assertEqual(self.quantifiers(pattern), [])
+
+    def test_a_quantifier_in_a_pattern_is_a_manual_rule_on_its_line(self):
+        rules = rules_of("import re\nP = re.compile(r'a+')\n", "quant")
+        self.assertEqual([(r.line, r.manual) for r in rules], [(2, "quantifier: neuter by hand")])
+
+    def test_a_literal_module_constant_is_a_manual_rule(self):
+        rules = rules_of("LIMIT = 5\nRATIO = 0.5\nTYPED: int = 3\nNAME = 'x'\nRAW = b'y'\n", "constant")
+        self.assertEqual(
+            [(r.line, r.desc) for r in rules],
+            [(1, "module constant LIMIT"), (2, "module constant RATIO"), (3, "module constant TYPED"), (4, "module constant NAME"), (5, "module constant RAW")],
+        )
+        self.assertTrue(all(r.manual for r in rules))
+
+    def test_other_assignments_are_not_constants(self):
+        source = "A = True\nB = None\nC, D = 1, 2\nE = F = 3\nG = len('x')\nT = (1, 2)\n\ndef f():\n    H = 5\n    return H\n"
+        self.assertEqual(rules_of(source, "constant"), [])
+
+    def test_a_regex_pattern_constant_is_covered_by_its_own_rules_not_listed_twice(self):
+        self.assertEqual(rules_of("import re\nP = r'a|b'\nQ = re.compile(P)\n", "constant"), [])
+
+    def test_a_constant_off_the_changed_lines_is_not_listed(self):
+        self.assertEqual([r for r in guard_rules.enumerate_rules("A = 1\nB = 2\n", {2}) if r.kind == "constant"][0].line, 2)
+        self.assertEqual(len(rules_of("A = 1\nB = 2\n", "constant")), 2)
+
+
+class MirrorTests(unittest.TestCase):
+    def test_the_help_text_names_every_rule_kind(self):
+        for kind in ("test", "operand", "element", "except", "alt", "anchor", "lookaround", "member", "bound", "strip"):
+            with self.subTest(kind=kind):
+                self.assertRegex(guard_rules.KINDS_HELP, rf"(?m)^  {kind}\b")
+
+    def test_the_red_pair_pattern_and_placeholder_ids_mirror_the_shipped_checker(self):
+        import check_review_gate
+
+        self.assertEqual(guard_rules.RED_PAIR_RE.pattern, check_review_gate.RULE_ENTRY_RED_RE.pattern)
+        self.assertEqual(guard_rules.RED_PAIR_RE.flags, check_review_gate.RULE_ENTRY_RED_RE.flags)
+        self.assertEqual(guard_rules.PLACEHOLDER_TEST_IDS, check_review_gate.RULE_ENTRY_PLACEHOLDER_IDS)
+
+
+class EdgeShapeTests(unittest.TestCase):
+    def test_a_possessive_or_doubled_quantifier_marker_is_its_own_rule(self):
+        self.assertEqual(len(rules_of("import re\nre.compile('a*+')\n", "quant")), 2)
+        self.assertEqual(len(rules_of("import re\nre.compile('a+?')\n", "quant")), 1)
+
+    def test_a_non_string_strip_argument_is_a_manual_rule_not_a_crash(self):
+        rules = guard_rules.enumerate_rules("x = y.strip(None)\n", None)
+        self.assertEqual([r.kind for r in rules if r.kind in ("strip", "manual")], ["manual"])
+
+    def test_an_attribute_assignment_is_not_a_constant(self):
+        self.assertEqual(rules_of("import m\nm.X = 5\n", "constant"), [])
+
+
+class EvidencePairingTests(RepoCase):
+    PAIR = "scripts/guard.py:{n} constant \u2192 red: test_limit"
+
+    def manual_guard(self) -> int:
+        """Change guard.py so one manual rule (a numeric constant) sits on a changed line; returns its line."""
+        self.write("scripts/guard.py", GUARD + "\nCAP = 9\n")
+        self.commit("add cap")
+        return GUARD.count("\n") + 2
+
+    def evidence(self, text: str) -> str:
+        self.write("evidence.txt", text)
+        return str(self.root / "evidence.txt")
+
+    def run_with(self, text: str) -> tuple[int, str, str]:
+        return self.run_cli("--base", "HEAD~1", "--evidence", self.evidence(text), "scripts/guard.py")
+
+    def test_an_unpaired_manual_rule_exits_1_and_names_the_line(self):
+        line = self.manual_guard()
+        code, out, _ = self.run_with("Evidence: nothing\n")
+        self.assertEqual(code, 1)
+        self.assertIn(f"scripts/guard.py:{line} manual rule has no", out)
+        self.assertIn("0 of 1 manual paired", out)
+
+    def test_a_paired_manual_rule_exits_0(self):
+        line = self.manual_guard()
+        code, out, _ = self.run_with(self.PAIR.format(n=line) + "\n")
+        self.assertEqual(code, 0, out)
+        self.assertIn("1 of 1 manual paired", out)
+
+    def test_the_ascii_arrow_pairs_too(self):
+        line = self.manual_guard()
+        code, _, _ = self.run_with(f"scripts/guard.py:{line} -> red: test_limit\n")
+        self.assertEqual(code, 0)
+
+    def test_spacing_around_the_arrow_red_and_colon_is_free(self):
+        line = self.manual_guard()
+        for tail in ("\u2192red:t", "\u2192  red  :  t", "\u2192 red :t", "->red: t"):
+            with self.subTest(tail=tail):
+                self.assertEqual(self.run_with(f"scripts/guard.py:{line} {tail}\n")[0], 0)
+
+    def test_a_test_id_may_follow_dressing_of_any_length(self):
+        line = self.manual_guard()
+        self.assertEqual(self.run_with(f"scripts/guard.py:{line} \u2192 red: **`t`**\n")[0], 0)
+
+    def test_each_placeholder_test_id_is_refused(self):
+        line = self.manual_guard()
+        for token in ("n/a", "N/A", "na", "none", "NONE", "tbd", "todo", "-", "?"):
+            with self.subTest(token=token):
+                self.assertEqual(self.run_with(f"scripts/guard.py:{line} \u2192 red: {token}\n")[0], 1)
+
+    def test_the_word_red_is_case_insensitive(self):
+        line = self.manual_guard()
+        self.assertEqual(self.run_with(f"scripts/guard.py:{line} \u2192 RED: t\n")[0], 0)
+
+    def test_list_mode_never_reads_evidence_pairings(self):
+        self.manual_guard()
+        code, out, _ = self.run_cli("--list", "--base", "HEAD~1", "--evidence", self.evidence("x\n"), "scripts/guard.py")
+        self.assertEqual(code, 0)
+        self.assertNotIn("manual paired", out)
+
+    def test_a_placeholder_id_is_refused_however_it_is_dressed_or_followed(self):
+        line = self.manual_guard()
+        for text in ("`n/a`", "*n/a*", "_n/a_", "n/a,", "n/a;", "n/a because", "n/a`"):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_with(f"scripts/guard.py:{line} \u2192 red: {text}\n")[0], 1)
+
+    def test_a_real_id_wrapped_in_each_marker_pairs(self):
+        line = self.manual_guard()
+        for text in ("`t1`", "*t1*", "_t1_"):
+            with self.subTest(text=text):
+                self.assertEqual(self.run_with(f"scripts/guard.py:{line} \u2192 red: {text}\n")[0], 0)
+
+    def test_an_entry_without_red_does_not_pair(self):
+        line = self.manual_guard()
+        code, _, _ = self.run_with(f"scripts/guard.py:{line} constant \u2192 green: test_limit\n")
+        self.assertEqual(code, 1)
+
+    def test_an_entry_without_a_test_id_does_not_pair(self):
+        line = self.manual_guard()
+        for tail in ("", " n/a", " none"):
+            with self.subTest(tail=tail):
+                code, _, _ = self.run_with(f"scripts/guard.py:{line} constant \u2192 red:{tail}\n")
+                self.assertEqual(code, 1)
+
+    def test_a_pair_for_another_line_does_not_pair(self):
+        line = self.manual_guard()
+        code, _, _ = self.run_with(self.PAIR.format(n=line + 1) + "\n")
+        self.assertEqual(code, 1)
+
+    def test_a_longer_line_number_does_not_pair_a_shorter_one(self):
+        line = self.manual_guard()
+        code, _, _ = self.run_with(self.PAIR.format(n=f"{line}0") + "\n")
+        self.assertEqual(code, 1)
+
+    def test_a_path_that_merely_ends_with_the_file_does_not_pair(self):
+        line = self.manual_guard()
+        code, _, _ = self.run_with(f"other/scripts/guard.py:{line} constant \u2192 red: test_limit\n")
+        self.assertEqual(code, 1)
+
+    def test_without_evidence_manual_rules_do_not_fail_the_run(self):
+        self.manual_guard()
+        code, out, _ = self.run_cli("--base", "HEAD~1", "scripts/guard.py")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("manual paired", out)
+
+    def test_an_unreadable_evidence_file_is_refused(self):
+        self.manual_guard()
+        code, _, err = self.run_cli("--base", "HEAD~1", "--evidence", str(self.root / "missing.txt"), "scripts/guard.py")
+        self.assertEqual(code, 2)
+        self.assertIn("--evidence", err)
+
+    def test_a_green_rule_still_fails_when_every_manual_rule_is_paired(self):
+        self.write("scripts/test_guard.py", TESTS.replace('        self.assertTrue(guard.allow(9, "gamma-f"))\n', ""))
+        self.commit("drop a case")
+        code, out, _ = self.run_cli("--all", "--evidence", self.evidence("x\n"), "scripts/guard.py")
+        self.assertEqual(code, 1)
+        self.assertIn("alternative 'gamma': green", out)
+        self.assertIn("0 of 0 manual paired", out)
+
+    def test_a_pair_among_other_text_is_found(self):
+        line = self.manual_guard()
+        text = "Evidence: ran it.\nRule list (before fix):\n- " + self.PAIR.format(n=line) + " (added after fix)\n\nTests: x\n"
+        self.assertEqual(self.run_with(text)[0], 0)
+
+
+class RunRuleKindTests(RepoCase):
+    def test_a_boundary_test_turns_a_bound_rule_red_and_its_absence_green(self):
+        self.write("scripts/test_guard.py", TESTS.replace('        self.assertFalse(guard.allow(5, "zzz"))\n', ""))
+        self.commit("drop the boundary case")
+        code, out, _ = self.run_cli("--all", "scripts/guard.py")
+        self.assertEqual(code, 1)
+        self.assertIn("`count < LIMIT`: < -> <=: green", out)
+
+    def test_a_strip_character_no_test_needs_reports_green(self):
+        self.write("scripts/guard.py", "def clean(s):\n    return s.strip('ab')\n")
+        self.write("scripts/test_guard.py", "import unittest\nimport guard\n\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.assertEqual(guard.clean('aXa'), 'X')\n")
+        self.commit("strip")
+        code, out, _ = self.run_cli("--all", "scripts/guard.py")
+        self.assertEqual(code, 1)
+        self.assertIn("drops character 'a': red", out)
+        self.assertIn("drops character 'b': green", out)
+
+
 class NeuterTests(unittest.TestCase):
     def test_a_neutered_assert_no_longer_fails(self):
         source = "def f(x):\n    assert x > 1\n    return x\n"
@@ -736,6 +1119,190 @@ class NeuterTests(unittest.TestCase):
             if rule.manual:
                 continue
             self.assertNotEqual(guard_rules.neuter(GUARD, rule), base, rule.desc)
+
+
+class FastestFirstTests(RepoCase):
+    def test_every_rule_runs_the_fast_module_before_the_slow_one(self):
+        """Guard: red if the rules ran the modules in the given order, not the measured one."""
+        self.write("scripts/test_a_slow.py", "import time\nimport unittest\n\n\nclass S(unittest.TestCase):\n    def test_wait(self):\n        time.sleep(0.6)\n")
+        self.commit("add a slow module")
+        calls: list[list[str]] = []
+        timing: list[str] = []
+        real = guard_rules._run
+
+        def spy(cmd, cwd, timeout, sandbox=None):
+            if "-f" in cmd and len(cmd[cmd.index("-f") + 1 :]) > 1:
+                calls.append(cmd[cmd.index("-f") + 1 :])
+            elif "-f" in cmd:
+                timing.extend(cmd[cmd.index("-f") + 1 :])
+            return real(cmd, cwd, timeout, sandbox)
+
+        guard_rules._run = spy
+        self.addCleanup(setattr, guard_rules, "_run", real)
+        code, out, _ = self.run_cli("--all", "scripts/guard.py", "--tests", "test_a_slow", "test_guard")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(calls)
+        self.assertEqual({tuple(c) for c in calls[1:]}, {("test_guard", "test_a_slow")})
+        self.assertEqual(sorted(timing), ["test_a_slow", "test_guard"])
+
+    def test_the_set_of_modules_is_unchanged(self):
+        """Guard: red if ordering dropped or added a module."""
+        self.write("scripts/test_other.py", "import unittest\n\n\nclass O(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n")
+        self.commit("add a module")
+        ordered = guard_rules.fastest_first(self.root, "scripts/guard.py", ["test_other", "test_guard"], 60)
+        self.assertEqual(sorted(ordered), ["test_guard", "test_other"])
+
+    def test_a_module_that_does_not_pass_alone_goes_last(self):
+        """Guard: red if a module failing or timing out alone kept its elapsed time and so could sort first."""
+        results = {"test_bad": "fail", "test_hang": "timeout", "test_slow": "pass", "test_fast": "pass"}
+        delays = {"test_slow": 0.3, "test_fast": 0.02}
+        real = guard_rules._run
+
+        def fake(cmd, cwd, timeout, sandbox=None):
+            name = cmd[-1]
+            time.sleep(delays.get(name, 0))
+            return results[name]
+
+        guard_rules._run = fake
+        self.addCleanup(setattr, guard_rules, "_run", real)
+        ordered = guard_rules.fastest_first(self.root, "scripts/guard.py", ["test_bad", "test_hang", "test_slow", "test_fast"], 60)
+        self.assertEqual(ordered, ["test_fast", "test_slow", "test_bad", "test_hang"])
+
+
+class CoveringClassTests(RepoCase):
+    GATE = "def gate(x):\n    if x < 0:\n        raise ValueError(x)\n    return x\n\n\ndef entry(x):\n    return gate(x)\n"
+
+    def setup_pair(self, guard: str, tests: str) -> list[list[str]]:
+        self.write("scripts/guard.py", guard)
+        self.write("scripts/test_guard.py", tests)
+        self.commit("covering fixtures")
+        runs: list[list[str]] = []
+        real = guard_rules._run
+
+        def spy(cmd, cwd, timeout, sandbox=None):
+            if "-f" in cmd:
+                runs.append(cmd[cmd.index("-f") + 1 :])
+            return real(cmd, cwd, timeout, sandbox)
+
+        guard_rules._run = spy
+        self.addCleanup(setattr, guard_rules, "_run", real)
+        return runs
+
+    def if_rule(self, out: str) -> str:
+        return next(ln for ln in out.splitlines() if " test " in ln and ln.startswith("scripts/guard.py:2"))
+
+    def test_a_rule_runs_the_class_that_names_its_function(self):
+        """Guard: red if every rule still ran the whole module, not the covering class."""
+        tests = (
+            "import unittest\n\nimport guard\n\n\nclass TA(unittest.TestCase):\n    def test_neg(self):\n        self.assertRaises(ValueError, guard.gate, -1)\n\n\n"
+            "class TB(unittest.TestCase):\n    def test_entry(self):\n        self.assertEqual(guard.entry(1), 1)\n"
+        )
+        runs = self.setup_pair(self.GATE, tests)
+        code, out, _ = self.run_cli("--all", "scripts/guard.py")
+        self.assertIn(": red", self.if_rule(out), out)
+        self.assertGreaterEqual(runs.count(["test_guard.TA"]), 2, runs)
+
+    def test_a_rule_no_class_names_runs_the_whole_module(self):
+        """Guard: red if the fallback to the module list was removed (an empty id list runs nothing and reports green)."""
+        tests = (
+            "import unittest\n\nimport guard\n\n\nclass TB(unittest.TestCase):\n    def test_entry(self):\n        self.assertRaises(ValueError, guard.entry, -1)\n"
+        )
+        runs = self.setup_pair(self.GATE, tests)
+        _, out, _ = self.run_cli("--all", "scripts/guard.py")
+        self.assertIn(": red", self.if_rule(out), out)
+        self.assertEqual(runs[-1], ["test_guard"])
+
+    def test_a_green_at_class_scope_is_confirmed_at_module_scope(self):
+        """Guard: red if the module-scope confirm was removed; the class passes, another class catches the rule."""
+        tests = (
+            "import unittest\n\nimport guard\n\n\nclass TA(unittest.TestCase):\n    def test_ok(self):\n        self.assertEqual(guard.gate(1), 1)\n\n\n"
+            "class TB(unittest.TestCase):\n    def test_entry(self):\n        self.assertRaises(ValueError, guard.entry, -1)\n"
+        )
+        runs = self.setup_pair(self.GATE, tests)
+        _, out, _ = self.run_cli("--all", "scripts/guard.py")
+        self.assertIn(": red", self.if_rule(out), out)
+        self.assertIn(["test_guard.TA"], runs)
+        self.assertEqual(runs[-1][0], "test_guard")
+
+    def test_a_class_that_fails_alone_at_baseline_is_not_used(self):
+        """Guard: red if the class baseline was removed; a class needing another's setup would report a false red."""
+        tests = (
+            "import unittest\n\nimport guard\n\nREADY = []\n\n\nclass TASetup(unittest.TestCase):\n    def test_setup(self):\n        READY.append(1)\n\n\n"
+            "class TBUses(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(READY)\n        self.assertEqual(guard.gate(1), 1)\n"
+        )
+        self.setup_pair(self.GATE, tests)
+        _, out, _ = self.run_cli("--all", "scripts/guard.py")
+        self.assertIn(": green", self.if_rule(out), out)
+
+    def test_explicit_tests_are_used_verbatim(self):
+        """Guard: red if an explicit --tests list was narrowed to classes."""
+        tests = (
+            "import unittest\n\nimport guard\n\n\nclass TA(unittest.TestCase):\n    def test_neg(self):\n        self.assertRaises(ValueError, guard.gate, -1)\n"
+        )
+        runs = self.setup_pair(self.GATE, tests)
+        _, out, _ = self.run_cli("--all", "scripts/guard.py", "--tests", "test_guard")
+        self.assertIn(": red", self.if_rule(out), out)
+        self.assertTrue(all(r == ["test_guard"] for r in runs), runs)
+
+    def test_covering_classes_selection_rules(self):
+        """Guard: red if an empty name set, prefix or suffix substring names, non-test methods, async tests, or class attributes were mishandled."""
+        text = (
+            "import unittest\n\n\nclass TA(unittest.TestCase):\n    X = 1\n\n    def helper(self):\n        gate()\n\n    def test_x(self):\n        pass\n\n\n"
+            "class TB(unittest.TestCase):\n    def test_y(self):\n        gate_extra()\n\n\nclass TC(unittest.IsolatedAsyncioTestCase):\n    async def test_z(self):\n        gate()\n\n\nclass TD(unittest.TestCase):\n    def test_w(self):\n        ungate()\n"
+        )
+        self.write("scripts/test_cc.py", text)
+        directory = self.root / "scripts"
+        self.assertEqual(guard_rules.covering_classes(directory, ["test_cc"], set()), [])
+        self.assertEqual(guard_rules.covering_classes(directory, ["test_cc"], {"gate"}), ["test_cc.TC"])
+        (directory / "test_cc.py").unlink()
+        self.assertEqual(guard_rules.covering_classes(directory, ["test_cc"], {"gate"}), ["test_cc.TC"])
+
+    def test_a_red_class_run_is_not_rerun_at_module_scope(self):
+        """Guard: red if a red verdict at class scope was still confirmed over the whole module."""
+        tests = (
+            "import unittest\n\nimport guard\n\n\nclass TA(unittest.TestCase):\n    def test_neg(self):\n        self.assertRaises(ValueError, guard.gate, -1)\n"
+        )
+        runs = self.setup_pair(self.GATE, tests)
+        rule = next(r for r in guard_rules.enumerate_rules(self.GATE, None) if r.kind == "test")
+        status = guard_rules.run_scoped(self.root, self.root / "scripts", "scripts/guard.py", self.GATE, rule, ["test_guard"], {}, 60)
+        self.assertEqual(status, "red")
+        self.assertEqual(runs, [["test_guard.TA"], ["test_guard.TA"]])
+
+    def test_rule_names_cover_a_def_a_nested_def_a_class_and_module_assignments(self):
+        """Guard: red if the enclosing-name lookup picked the outer def, skipped async defs or classes, or ignored module-level assignments."""
+        source = (
+            "LIMIT = 5 if __name__ else 6\nTYPED: int = 7 if __name__ else 8\n\n\ndef outer(x):\n    def inner(y):\n        return y > 1\n    return inner(x)\n\n\n"
+            "async def waiter(x):\n    return x > 1\n\n\nclass Holder:\n    FLAG = 1 if __name__ else 2\n"
+        )
+        rules = {r.line: r for r in guard_rules.enumerate_rules(source, None)}
+        names = lambda line: guard_rules.rule_names(source, rules[line])  # noqa: E731
+        self.assertEqual(names(1), {"LIMIT"})
+        self.assertEqual(names(2), {"TYPED"})
+        self.assertEqual(names(7), {"inner"})
+        self.assertEqual(names(12), {"waiter"})
+        self.assertEqual(names(16), {"Holder"})
+
+
+class SandboxReachesEveryRunTests(RepoCase):
+    def test_every_subprocess_that_runs_pr_head_code_gets_the_sandbox(self):
+        """Guard: red if any import, timing or unittest run (baseline or per-rule) lost its `sandbox` argument."""
+        self.write("scripts/test_other.py", "import unittest\n\n\nclass O(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n")
+        self.commit("add a second module")
+        seen: list[tuple[str, object]] = []
+        real = guard_rules._run
+
+        def spy(cmd, cwd, timeout, sandbox=None):
+            kind = "import" if "-c" in cmd else "timing" if len(cmd) == cmd.index("-f") + 2 else "tests"
+            seen.append((kind, sandbox))
+            return real(cmd, cwd, timeout, sandbox)
+
+        guard_rules._run = spy
+        self.addCleanup(setattr, guard_rules, "_run", real)
+        code, out, _ = self.run_cli("--all", "scripts/guard.py", "--tests", "test_guard", "test_other")
+        self.assertEqual(code, 0, out)
+        self.assertEqual({kind for kind, _ in seen}, {"import", "timing", "tests"})
+        self.assertGreater(len(seen), 6)  # import, baseline, two timing runs and several rules
+        self.assertEqual([kind for kind, sandbox in seen if sandbox is None], [])
 
 
 if __name__ == "__main__":
