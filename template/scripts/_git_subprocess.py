@@ -71,18 +71,29 @@ _DANGEROUS_GIT_ENV_NAMES = frozenset(
 _DANGEROUS_GIT_ENV_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
 
 
-def clean_git_env() -> dict[str, str]:
+def clean_git_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     """A copy of this process's environment with every repository-
     identity-redirecting GIT_* variable removed, so a nested git
     command (this module's own `run_git`, or a test fixture's own
     throwaway repo) is never silently redirected at an unrelated
-    repository by a leaked pre-commit-hook environment."""
-    return {
+    repository by a leaked pre-commit-hook environment.
+
+    `keep` names path-valued variables to leave in, for a caller that must read the
+    invoking commit's own state: `GIT_INDEX_FILE` is how a `git commit -a`
+    or `git commit <path>` hook is pointed at the temporary index holding
+    what will be committed, which the real `.git/index` does not yet hold.
+    A kept path is made absolute, so a nested `git -C <dir>` reads the
+    same file the hook was pointed at."""
+    env = {
         name: value
         for name, value in os.environ.items()
         if name not in _DANGEROUS_GIT_ENV_NAMES
         and not name.startswith(_DANGEROUS_GIT_ENV_PREFIXES)
     }
+    for name in keep:
+        if name in os.environ:
+            env[name] = os.path.abspath(os.environ[name])
+    return env
 
 
 # Where every rewritten remote URL points: a path that cannot exist, so a
@@ -134,11 +145,12 @@ def looks_like_flag(value: str) -> bool:
     return value.startswith("-")
 
 
-def run_git(args: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+def run_git(args: list[str], timeout: int, keep_env: tuple[str, ...] = ()) -> subprocess.CompletedProcess[str]:
     """`args` is a full command including the leading `"git"`. A
     credential prompt from a misconfigured remote would otherwise hang
-    the run past its own timeout instead of failing it cleanly."""
-    env = {**clean_git_env(), "GIT_TERMINAL_PROMPT": "0"}
+    the run past its own timeout instead of failing it cleanly.
+    `keep_env` is passed to `clean_git_env`."""
+    env = {**clean_git_env(keep_env), "GIT_TERMINAL_PROMPT": "0"}
     return subprocess.run(
         args,
         capture_output=True,
@@ -223,7 +235,7 @@ def authenticated_url(url: str, token: str) -> str:
     """`url` with `token` embedded as HTTPS Basic-auth userinfo
     (`x-access-token:<token>@host`), the credential shape `display_url`
     above already redacts; lets a caller read a private `_src_path`
-    (docs/security/threat-model.md, T15) without changing `source_url`'s
+    (docs/security/threat-model.md, the private-source credential control) without changing `source_url`'s
     own output, which stays public-shaped. Returns `url` unchanged for an
     empty token, a non-http(s) scheme (an SSH URL or local path can't
     take a token this way), or a URL that already carries userinfo. The

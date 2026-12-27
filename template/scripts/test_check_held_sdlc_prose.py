@@ -157,6 +157,189 @@ class Leaks(Fixture):
         self.assertIn("added by held commit", leaks[0])
 
 
+class CitedHeld(unittest.TestCase):
+    def cited(self, line: str, held: set[int] | None = None) -> set[int]:
+        return check_held_sdlc_prose.cited_held(line, held or {2})
+
+    def test_direct_citation_matches_by_number(self) -> None:
+        self.assertEqual(self.cited('"SDLC-002",'), {2})
+        self.assertEqual(self.cited("see SDLC-2"), {2})
+
+    def test_word_boundaries(self) -> None:
+        for line in ("SDLC-0020", "SDLC-0021", "XSDLC-002", "pre-SDLC-002", "SDLC-0020 to SDLC-0021"):
+            self.assertEqual(self.cited(line), set(), line)
+
+    def test_ranges_expand_by_membership(self) -> None:
+        for line in ("SDLC-001 to SDLC-003", "SDLC-001..003", "SDLC-001..SDLC-003", "SDLC-1\u2013003", "SDLC-1\u20143"):
+            self.assertEqual(self.cited(line), {2}, line)
+        self.assertEqual(self.cited("SDLC-003 to SDLC-001"), set())
+        self.assertEqual(self.cited("SDLC-003 to SDLC-001", {1, 2, 3}), {1, 3})
+        self.assertEqual(self.cited("SDLC-010 to SDLC-012", {11}), {11})
+        self.assertEqual(self.cited("SDLC-3..1", {1, 2, 3}), {1, 3})
+        self.assertEqual(self.cited("XSDLC-001..003"), set())
+        self.assertEqual(self.cited("SDLC-001..003x"), {2})
+        self.assertEqual(self.cited("pre-SDLC-001..003"), set())
+
+    def test_a_range_includes_both_of_its_endpoints(self) -> None:
+        """Guard: red if the upper bound becomes exclusive (the lower one is always cited directly by its own ID)."""
+        for line in ("SDLC-010..012", "SDLC-010 to SDLC-012", "SDLC-010 \u2013 012"):
+            with self.subTest(line=line):
+                self.assertEqual(self.cited(line, {10}), {10})
+                self.assertEqual(self.cited(line, {12}), {12})
+                self.assertEqual(self.cited(line, {11}), {11})
+                self.assertEqual(self.cited(line, {9, 13}), set())
+
+    def test_a_range_separator_may_be_spaced(self) -> None:
+        """Guard: red if the spaces around a separator, or the space inside `to`, stop being matched."""
+        for line in ("SDLC-010 \u2013 012", "SDLC-010 .. 012", "SDLC-010 \u2014 SDLC-012", "SDLC-010   ..   SDLC-012", "SDLC-010  to  SDLC-012"):
+            with self.subTest(line=line):
+                self.assertEqual(self.cited(line, {11}), {11})
+
+    def test_only_the_listed_separators_make_a_range(self) -> None:
+        """Guard: red if the separator class is widened to other characters."""
+        for line in ("SDLC-010 - 012", "SDLC-010 xx 012", "SDLC-010 toSDLC-012", "SDLC-010 and SDLC-012", "SDLC-010...012x SDLC-9"):
+            with self.subTest(line=line):
+                self.assertEqual(self.cited(line, {11}), set())
+
+    def test_huge_range_is_not_materialised(self) -> None:
+        self.assertEqual(self.cited("SDLC-1 to SDLC-999999999999"), {2})
+
+
+class Citations(Fixture):
+    """Citations are found in files changed by commits that held nothing."""
+
+    def add(self, files: dict[str, str | None]) -> None:
+        self.new = _commit(self.template, files, "cite")
+
+    def cites(self, held: set[str] | None = None) -> list[str]:
+        return [x for x in self.leaks(held) if "cites held" in x]
+
+    def test_new_file_with_short_citation_is_reported_and_exits_one(self) -> None:
+        self.add({"template/policy.json": '"SDLC-002",\n'})
+        _write(self.project / "policy.json", '"SDLC-002",\n')
+        self.assertEqual(self.cites(), ['policy.json: cites held SDLC-002 (added by this sync): "SDLC-002",'])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            code = check_held_sdlc_prose.main(
+                ["--template", str(self.template), "--old", self.old, "--new", self.new, "--base", self.base, "SDLC-002"]
+            )
+        self.assertEqual(code, 1)
+
+    def test_non_held_citation_is_not_reported(self) -> None:
+        self.add({"template/policy.json": '"SDLC-001",\n'})
+        _write(self.project / "policy.json", '"SDLC-001",\n')
+        self.assertEqual(self.cites(), [])
+
+    def test_existing_file_gaining_a_citation_is_reported_and_reverting_clears_it(self) -> None:
+        self.add({"template/notes.md": "Intro.\nSee SDLC-002 here.\n"})
+        _commit(self.project, {"notes.md": "Intro.\n"}, "project has notes")
+        self.base = _git(self.project, "rev-parse", "HEAD")
+        _write(self.project / "notes.md", "Intro.\nSee SDLC-002 here.\n")
+        self.assertEqual(self.cites(), ["notes.md: cites held SDLC-002 (added by this sync): See SDLC-002 here."])
+        _write(self.project / "notes.md", "Intro.\n")
+        self.assertEqual(self.cites(), [])
+
+    def test_citation_the_project_already_had_is_not_reported(self) -> None:
+        self.add({"template/notes.md": "See SDLC-002 here.\nMore.\n"})
+        _commit(self.project, {"notes.md": "See SDLC-002 here.\n"}, "project has it")
+        self.base = _git(self.project, "rev-parse", "HEAD")
+        _write(self.project / "notes.md", "See SDLC-002 here.\nMore.\n")
+        self.assertEqual(self.cites(), [])
+
+    def test_ranges_report_the_held_id_inside(self) -> None:
+        for text in ("SDLC-001 to SDLC-003", "SDLC-001..003"):
+            self.add({"template/r.md": text + "\n"})
+            _write(self.project / "r.md", text + "\n")
+            self.assertEqual(self.cites(), [f"r.md: cites held SDLC-002 (added by this sync): {text}"])
+
+    def test_zero_padded_lookalikes_are_not_reported(self) -> None:
+        self.add({"template/r.md": "SDLC-0020\nSDLC-0021\n"})
+        _write(self.project / "r.md", "SDLC-0020\nSDLC-0021\n")
+        self.assertEqual(self.cites(), [])
+
+    def test_lifecycle_doc_is_not_reported_by_either_pass(self) -> None:
+        self.add({f"template/{DOC}": NEW_STATEMENTS + "\nSee SDLC-002.\n"})
+        _write(self.project / DOC, NEW_STATEMENTS + "\nSee SDLC-002.\n")
+        self.assertNotIn(DOC, "\n".join(self.leaks()))
+
+    def test_citation_removed_by_the_sync_is_reported(self) -> None:
+        _commit(self.project, {"old.md": "Cites SDLC-002 once.\n"}, "project cites")
+        self.base = _git(self.project, "rev-parse", "HEAD")
+        self.add({"template/old.md": "Cites SDLC-002 once.\n"})
+        _write(self.project / "old.md", "Nothing now.\n")
+        self.old = self.new
+        self.new = _commit(self.template, {"template/old.md": "Nothing now.\n"}, "drop cite")
+        self.assertEqual(self.cites(), ["old.md: cites held SDLC-002 (removed by this sync): Cites SDLC-002 once."])
+
+    def test_a_citing_file_the_sync_deletes_reports_its_removed_lines(self) -> None:
+        """Guard: red if a file absent from the working tree is read as an error or as unchanged."""
+        _commit(self.project, {"gone.md": "Cites SDLC-002 in a file the sync deletes.\n"}, "project has it")
+        self.base = _git(self.project, "rev-parse", "HEAD")
+        self.old = _commit(self.template, {"template/gone.md": "Cites SDLC-002 in a file the sync deletes.\n"}, "add it")
+        self.new = _commit(self.template, {"template/gone.md": None}, "delete it")
+        (self.project / "gone.md").unlink()
+        self.assertEqual(self.cites(), ["gone.md: cites held SDLC-002 (removed by this sync): Cites SDLC-002 in a file the sync deletes."])
+
+    def test_a_renamed_citing_file_reports_the_lines_removed_from_its_old_path(self) -> None:
+        """Guard: red if the upstream path listing detects renames, which hides the old path."""
+        body = "".join(f"Shared context line number {i} stays put.\n" for i in range(6)) + "Cites SDLC-002 in a renamed file.\n"
+        _commit(self.project, {"a.md": body}, "project has a.md")
+        self.base = _git(self.project, "rev-parse", "HEAD")
+        self.old = _commit(self.template, {"template/a.md": body}, "add a.md")
+        _git(self.template, "mv", "template/a.md", "template/b.md")
+        self.new = _commit(self.template, {}, "rename it")
+        (self.project / "a.md").unlink()
+        _write(self.project / "b.md", body)
+        self.assertIn("a.md: cites held SDLC-002 (removed by this sync): Cites SDLC-002 in a renamed file.", self.cites())
+
+    def test_a_whitespace_only_difference_is_not_a_change(self) -> None:
+        """Guard: red if the whole-line comparison stops collapsing whitespace runs."""
+        _commit(self.project, {"w.md": "Cites  SDLC-002   with odd spacing.\n"}, "project has it")
+        self.base = _git(self.project, "rev-parse", "HEAD")
+        self.old = _commit(self.template, {"template/w.md": "Cites  SDLC-002   with odd spacing.\n"}, "add it")
+        self.new = _commit(self.template, {"template/w.md": "Cites SDLC-002 with odd spacing.\n"}, "respace it")
+        _write(self.project / "w.md", "Cites SDLC-002 with odd spacing.\n")
+        self.assertEqual(self.cites(), [])
+
+    def test_a_spaced_line_both_passes_match_is_printed_once(self) -> None:
+        """Guard: red if the citation pass keys its lines differently from the held-commit pass."""
+        line = "  This  rule line   leans on SDLC-002 and its newer wording.  \n"
+        self.held = _commit(self.template, {f"template/{DOC}": NEW_STATEMENTS.replace("new thing", "newer thing"), f"template/{RULE}": KEPT + line}, "reword again")
+        self.new = self.held
+        _write(self.project / RULE, KEPT + line)
+        report = [x for x in self.leaks() if "leans on SDLC-002" in x]
+        self.assertEqual(len(report), 1, report)
+
+    def test_file_outside_the_subdir_is_not_reported(self) -> None:
+        self.add({"elsewhere/x.md": "Cites SDLC-002 outside the template.\n"})
+        _write(self.project / "elsewhere/x.md", "Cites SDLC-002 outside the template.\n")
+        self.assertEqual(self.cites(), [])
+
+    def test_failed_diff_raises_value_error(self) -> None:
+        with mock.patch.object(check_held_sdlc_prose, "_git", return_value=None), self.assertRaises(ValueError):
+            check_held_sdlc_prose._sync_paths(self.template, "template", self.old, self.new)
+
+    def test_removed_line_both_passes_match_is_printed_once(self) -> None:
+        line = "This rule line leans on SDLC-002 and its old wording.\n"
+        _commit(self.project, {RULE: KEPT + line}, "project has it")
+        self.base = _git(self.project, "rev-parse", "HEAD")
+        self.old = _commit(self.template, {f"template/{RULE}": KEPT + line}, "has it")
+        self.new = _commit(self.template, {f"template/{DOC}": NEW_STATEMENTS.replace("new thing", "newer thing"), f"template/{RULE}": KEPT}, "drop it and reword")
+        _write(self.project / RULE, KEPT)
+        report = [x for x in self.leaks() if "leans on SDLC-002" in x]
+        self.assertEqual(len(report), 1, report)
+        self.assertIn("removed by held commit", report[0])
+
+    def test_a_line_both_passes_match_is_printed_once(self) -> None:
+        line = "This rule line leans on SDLC-002 and its new wording.\n"
+        self.held = _commit(self.template, {f"template/{DOC}": NEW_STATEMENTS.replace("new thing", "newer thing"), f"template/{RULE}": KEPT + line}, "reword again")
+        self.new = self.held
+        _write(self.project / RULE, KEPT + line)
+        report = [x for x in self.leaks() if "leans on SDLC-002" in x]
+        self.assertEqual(len(report), 1, report)
+        self.assertIn("added by held commit", report[0])
+
+
 class GitConfigDoesNotHideHeaders(Fixture):
     def test_color_and_noprefix_config_still_report(self) -> None:
         for key, value in (("color.ui", "always"), ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true")):
@@ -201,6 +384,24 @@ class PathHandling(Fixture):
         (self.project / "gone.md").unlink()
         leaks = self.leaks()
         self.assertIn(f"gone.md: removed by held commit {self.new[:12]}: {OLD_DEPENDENT.strip()}", leaks)
+
+    def test_a_held_commit_that_renames_a_file_reports_the_lines_removed_from_the_old_path(self) -> None:
+        """Guard: red if the held commit's diff detects renames, which files the removed lines under the new path."""
+        shared = "".join(f"Shared context line number {i} stays put.\n" for i in range(6))
+        _commit(self.project, {"a.md": shared + OLD_DEPENDENT}, "project has a.md")
+        self.base = _git(self.project, "rev-parse", "HEAD")
+        self.old = _commit(self.template, {"template/a.md": shared + OLD_DEPENDENT}, "add a.md")
+        _git(self.template, "mv", "template/a.md", "template/b.md")
+        self.new = _commit(
+            self.template,
+            {f"template/{DOC}": NEW_STATEMENTS.replace("new thing", "newer thing"), "template/b.md": shared + NEW_DEPENDENT},
+            "rename a.md and reword SDLC-002",
+        )
+        (self.project / "a.md").unlink()
+        _write(self.project / "b.md", shared + NEW_DEPENDENT)
+        leaks = self.leaks()
+        self.assertIn(f"a.md: removed by held commit {self.new[:12]}: {OLD_DEPENDENT.strip()}", leaks)
+        self.assertIn(f"b.md: added by held commit {self.new[:12]}: {NEW_DEPENDENT.strip()}", leaks)
 
     def test_short_markup_and_jinja_lines_are_ignored(self) -> None:
         for line in ("Too short to match.", "-------------------------------------", "A long line with {{ a_variable }} in it, rendered differently."):
@@ -285,9 +486,11 @@ class SeparatorPrecedesEveryRevision(Fixture):
         for args in calls:
             for index, arg in enumerate(args):
                 if any(arg.startswith(rev) for rev in revisions) and arg not in ("--", "-C"):
-                    self.assertEqual(args[index - 1], "--end-of-options", args)
+                    # A two-revision call (diff OLD NEW) has the separator before the first only.
+                    self.assertIn("--end-of-options", args[:index], args)
+                    self.assertTrue(all(a == "--end-of-options" or any(a.startswith(r) for r in revisions) for a in args[args.index("--end-of-options") + 1 : index]), args)
                     checked += 1
-        self.assertGreaterEqual(checked, 5)
+        self.assertGreaterEqual(checked, 6)
 
 
 if __name__ == "__main__":

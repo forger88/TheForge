@@ -37,6 +37,7 @@ Stage 0 is also when the project chooses its real tools for the generic guards (
 
 If one coordinator serves several of your repositories, add a line reading `Lead repo: <owner>/<name>` to your scope section, naming which one.
 The coordinator takes the project's instructions snippet from that repository's checkout, so without the line it has to ask you which one before it can update or audit anything.
+A companion repo of a multi-repo project is never the lead, because it holds no coordinator core; name the project's primary repo.
 
 ## Asking for work
 
@@ -66,6 +67,12 @@ When you don't say, the agent picks one and records `Path: direct|pipeline — <
 On entry to either path, a soft sanity check may propose moving the ticket to the other one — staying on the current path is always the default, and a move happens only if you agree, asked once and recorded on the ticket (`Path check: <stayed|moved> <path> — owner, <date>`) so it isn't asked again.
 A slice ticket, a finding filed by a review or architecture pass, and a Main Health ticket are exempt: they're already the output of a path.
 
+### Refining a UI live with an agent
+
+To change a running UI by asking and watching, say "Start an interactive UI refinement session".
+The agent sets up a hot-reloading app, files one session ticket, and makes each change you ask for as its own commit, marked `keep:` (a presentation change that lands as it is) or `proto:` (a change that needs a proper rebuild, with its own ticket).
+When you say to land, the keep commits merge through the normal gate, and each prototype is rebuilt through the process above, keeping the look you approved (`.agents/skills/interactive-ui-refinement-session/SKILL.md`).
+
 ## Checking on progress
 
 At any time, post "progress report" in a coordinator thread to get an update covering everything since the last time a report was requested.
@@ -85,6 +92,8 @@ Your project follows those changes only when you ask for a sync; nothing pulls t
 - **How to ask for a sync.** Tell the coordinator "sync the forge," or release the held sync ticket if one is open: comment your decision on it, and whichever thread sees that comment removes its `needs-decision` label and routes it to `forge-sync`, never the ordinary build queue.
   Either way, nothing syncs until you ask.
 - **What the sync PR shows you.** The PR names the TheForge version before and after, every conflict and how `docs/forge-overrides.md` decided it, every line added to or removed from your entrypoint's imports, and any line a one-time migration kept from your project's own `CLAUDE.md` or `AGENTS.md` for you to confirm.
+- **The load check.** Each agent's first message of a session states two words from the rule files it loaded, so the first line of a reply names those two words.
+  If an agent opens instead with `FORGE RULES DID NOT LOAD`, your harness did not load the forge rules (a changed import rule, a size cap, a harness that ignores imports): the agent reads the rule files by hand so work can go on, and repeats the warning in every reply until you tell it the load is fixed; the coordinator relays the warning to you in its own chat.
 - **Why `CLAUDE.md` keeps its one-line `@.forge/entrypoint.md` import.** That line is how every forge rule, including the review gate that would catch a change to this line, reaches your agents.
   The `forge-entrypoint` hook refuses a commit that drops it, so losing it takes an explicit, reviewed act, not a slip.
 
@@ -98,13 +107,23 @@ The parking labels behind them are described in `docs/agents/triage-labels.md`, 
   A feature on the pipeline path starts from whichever stage it has reached.
   A small, already-clear change on the direct path is triaged and built.
 - **Hanging**: a real, agreed gap that is deliberately not being worked on now because it is deferred until a named point.
-  An accepted risk (one you decide to live with rather than fix) is parked the same way under its own label, `deferred-accepted-risk`.
+  An accepted risk (one you decide to live with rather than fix) is parked the same way under its own label, `deferred-accepted-risk`, unless you accept it as a permanent boundary of the system's scope, which is recorded instead and its ticket closed.
   Only you can park something this way.
-  Hanging and accepted-risk items a user could hit are reported as known issues in the release notes, so they are never silently forgotten.
+  Hanging and revisitable accepted-risk items a user could hit are reported as known issues in the release notes, so they are never silently forgotten.
 - **Future**: an idea worth keeping, not yet scheduled or scoped.
   It waits under the deferred-ideas epic until you ask for its scoping pass, at which point it enters the feature pipeline.
 
 There is a fourth parked population you will see but never create yourself: **deferred architecture findings**, filed by the review passes when a finding is a genuine open design question rather than a quick fix.
+
+## Limits to know about
+
+- **Nothing server-side enforces the review gate.**
+  The gate and its checks are rules your agents follow; a push credential can skip them.
+  `main` and release tags are not protected unless you set that up in your hosting settings (`scripts/project_init_checklist.md`).
+  If you decide to accept this limit rather than set up branch protection, record that decision in your project's `docs/security/threat-model.md` section 10.
+- **The coordinator's reload proof is self-reported.**
+  The short `origin/main` sha an agent quotes when it reloads the coordinator core is not verified by anything.
+  It shows the agent read a fresh copy only as far as you trust the agent's own account; if you decide to accept that, record it in `docs/security/threat-model.md` section 10.
 
 ## Expect a lot of questions
 

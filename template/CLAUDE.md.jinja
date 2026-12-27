@@ -3,6 +3,14 @@
 This file is project-owned: it is yours to edit, and `copier update` never overwrites it.
 See `instructing-agents.md` for how to work with the agents on this project and keep it current.
 
+## Forge rules load check (Never)
+
+In your first message of a session (a sub-agent: its first report), state in one line the two words from your loaded instructions on the lines labelled `Forge rules mid-check word:` and `End of forge rules — codeword:`.
+If you cannot find both lines in your loaded instructions, other than here, the forge rules did not load, whatever the harness is and whatever it says about imports.
+Then open that message with `FORGE RULES DID NOT LOAD` and name the missing line, send the same shout to the coordinator where one exists, and read `.forge/entrypoint.md` and every file it lists by hand so the work can go on.
+Repeat the shout's first line in every later reply until the owner says the load is fixed.
+Never guess the words, and never read them from the files in order to state them as if loaded.
+
 @.forge/entrypoint.md
 
 ## This project's own rules
@@ -12,6 +20,17 @@ See `instructing-agents.md` for how to work with the agents on this project and 
      and say why it holds. Stage 0 (project inception) usually adds the first ones,
      including the project's list of user-facing areas that `docs/agents/
      triage-labels.md`'s release-note labels and `release-notes` group by. -->
+
+### Artefacts this project adds to the artefact map (Default)
+
+<!-- `.forge/agent-skills-and-reference.md`, "Artefacts and the skills that govern them", says
+     what this table is for. Stage 0 (or a retrofit) replaces the placeholder row with this
+     project's real test-file glob(s), for example `test/**/*_test.*`, and adds any other
+     artefact the owner wants governed. -->
+
+| Artefact (glob) | Governing skill | Form rules |
+|---|---|---|
+| `<this project's test-file glob(s)>` | `tdd` | `tests.md` |
 
 ## Lessons this project has paid for
 

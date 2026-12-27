@@ -26,6 +26,9 @@ _exclude:
   - "!scripts/test_check_module_size.py"
   - "!scripts/test_coverage_floor_answer.py"
   - "docs/tools/tests/test_*.py"
+  # The macro file, as a source and as the suffix-stripped name Copier would render it under.
+  - ".forge/_macros.jinja"
+  - ".forge/_macros"
 
 # Project-owned seeds: written once at creation, never touched by `copier update`
 # (ADR-0002). A new project-owned file joins this list in the same change.
@@ -56,6 +59,10 @@ _skip_if_exists:
 _tasks:
   - command: ["python3", "scripts/bootstrap.py", "--from-copier"]
     when: "{{ _copier_operation == 'copy' }}"
+  # Refuses a switch from multi to single while companions are registered (design doc, Slice 2); `--skip-tasks` skips it.
+  # Hazard: it reads the project's registry, which the update's re-render must leave in place (the tests in scripts/test_multi_repo_render.py).
+  - command: ["python3", "scripts/forge_values.py", "check-mode-switch"]
+    when: "{{ _copier_operation == 'update' and repo_mode == 'single' }}"
 
 _message_after_copy: |
   Project "{{ project_name }}" generated.
@@ -68,6 +75,14 @@ project_name:
   type: str
   help: Human-readable project name (used in prose, e.g. "Acme Billing").
   validator: "{% if not project_name.strip() %}A project name is required.{% endif %}"
+
+repo_mode:
+  type: str
+  help: Is this one repository, or the primary repository of a project made of several?
+  choices:
+    One repository: single
+    The primary repository of several: multi
+  default: single
 
 project_slug:
   type: str
@@ -133,6 +148,12 @@ local_full_suite_script:
   help: Path to the project's own local-full-suite stand-in script (stage 0 confirms or changes it); watch-main-ci's Routine 2 names and runs it.
   default: scripts/local-full-suite.sh
   validator: "{% if not (local_full_suite_script | regex_search('^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$')) %}local_full_suite_script must be a relative path with no leading '/' and no '..' segment (letters, digits, '.', '_', '/', '-' only, each segment starting with a letter, digit or '_').{% endif %}"
+
+screenshot_refresh_command:
+  type: str
+  help: The command that regenerates the project's committed screenshots in place; empty when the project captures none (watch-main-ci's Routine 2 and release preparation read it).
+  default: ""
+  validator: "{% if screenshot_refresh_command and not (screenshot_refresh_command | regex_search('^[A-Za-z0-9_./ =:,@%+-]+$')) %}screenshot_refresh_command must be one line of letters, digits and . _ / space = : , @ % + - only (no quotes, backticks, braces or shell operators); put a longer command in a project script and name that.{% endif %}"
 
 local_full_suite_publish_var:
   type: str

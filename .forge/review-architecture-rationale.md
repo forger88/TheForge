@@ -4,7 +4,7 @@ Every change is reviewed in layers, each catching a class of problem the others 
 
 1. **Standards and Spec at merge**: two clean-context sub-agents compare the diff with the repo's documented conventions and with the ticket and requirements.
 2. **Self-review at merge**: the builder searches the rest of the codebase for everything the diff could break.
-3. **The post-merge review**: review-tier agents re-review every merged PR since a watermark, across PRs, including a security axis.
+3. **The post-merge review**: review-tier agents re-review every merged PR since the `reviewed` marker, across PRs, including a security axis.
 4. **The architecture pass**: a design-tier agent judges a whole feature's seams once all its slices have merged.
 
 Combining any of these to save a pass is periodically proposed, and the answer is no, for a different reason per pairing.

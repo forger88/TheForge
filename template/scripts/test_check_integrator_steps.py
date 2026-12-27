@@ -4,6 +4,8 @@ python3 scripts/test_check_integrator_steps.py
 
 from __future__ import annotations
 
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -17,6 +19,14 @@ from _git_subprocess import clean_git_env  # noqa: E402
 
 def _git(repo: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True, env=clean_git_env())
+
+
+def _tag(repo: Path, name: str, epoch: int, rev: str = "HEAD") -> None:
+    """An annotated tag whose tagger date is `epoch`, so `--as-of` has a fixed date to compare."""
+    env = {**clean_git_env(), "GIT_COMMITTER_DATE": f"{epoch} +0000"}
+    subprocess.run(
+        ["git", "tag", "-a", "-m", name, name, rev], cwd=repo, check=True, capture_output=True, text=True, env=env
+    )
 
 
 def _write(path: Path, text: str) -> None:
@@ -272,6 +282,284 @@ class TestCollect(RepoFixture):
         self.commit("base")
         with self.assertRaises(guard.IntegratorStepsError):
             guard.collect(self.repo, "not-a-real-rev", "HEAD")
+
+
+class TestLateRelease(RepoFixture):
+    """A release tagged after a sync, on a commit that sync already held."""
+
+    def _late_tagged(self) -> tuple[str, str]:
+        """v1.0.0 on the first commit; `old` (what Copier records) is the second; v2.0.0 is tagged on
+        `old` afterwards; the third commit is `new`. Returns (old as `git describe` writes it, new)."""
+        _write(self.repo / "docs/release-notes.md", RELEASE_NOTES_V1)
+        self.commit("v1")
+        _git(self.repo, "tag", "v1.0.0")
+        _write(self.repo / "docs/release-notes.md", RELEASE_NOTES_V2)
+        old_sha = self.commit("v2 notes")
+        described = subprocess.run(
+            ["git", "-C", str(self.repo), "describe", "--tags", "--always", old_sha],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=clean_git_env(),
+        ).stdout.strip()
+        _git(self.repo, "tag", "v2.0.0", old_sha)
+        _write(self.repo / "README.md", "later\n")
+        return described, self.commit("later")
+
+    def test_a_release_tagged_after_the_sync_on_an_already_held_commit_is_listed(self) -> None:
+        old, new = self._late_tagged()
+        self.assertRegex(old, r"^v1\.0\.0-1-g[0-9a-f]+$")
+        items = guard.collect(self.repo, old, new)
+        self.assertEqual([(item.id, item.version) for item in items], [("3", "2.0.0")])
+
+    def test_the_frontier_tag_and_older_tags_are_not_listed_again(self) -> None:
+        old, new = self._late_tagged()
+        self.assertNotIn("1.0.0", [item.version for item in guard.collect(self.repo, old, new)])
+
+    def test_an_exact_tag_name_as_old_lists_the_late_tag_too(self) -> None:
+        _, new = self._late_tagged()
+        self.assertEqual([item.id for item in guard.collect(self.repo, "v1.0.0", new)], ["3"])
+
+    def test_a_bare_hex_old_has_no_frontier_so_every_tag_in_new_is_listed(self) -> None:
+        _, new = self._late_tagged()
+        old_sha = subprocess.run(
+            ["git", "-C", str(self.repo), "rev-parse", "--short", "v2.0.0"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=clean_git_env(),
+        ).stdout.strip()
+        self.assertEqual(sorted(item.id for item in guard.collect(self.repo, old_sha, new)), ["1", "2", "3"])
+
+    def test_a_frontier_tag_missing_from_the_clone_falls_back_with_a_warning(self) -> None:
+        _, new = self._late_tagged()
+        sha = subprocess.run(
+            ["git", "-C", str(self.repo), "rev-parse", "--short", "v2.0.0"],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=clean_git_env(),
+        ).stdout.strip()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            tags = guard._release_tags_in_range(self.repo, f"v9.9.9-4-g{sha}", new)
+        self.assertIn("v9.9.9", err.getvalue())
+        self.assertEqual(tags, [], "the fallback bound is old itself, so nothing at or below it is listed")
+
+    def test_the_frontier_reaches_git_only_as_a_refs_tags_argument(self) -> None:
+        old, new = self._late_tagged()
+        calls: list[list[str]] = []
+        real = guard.run_git
+
+        def spy(cmd: list[str], timeout: int):  # type: ignore[no-untyped-def]
+            calls.append(cmd)
+            return real(cmd, timeout)
+
+        guard.run_git = spy
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                guard._frontier(self.repo, old)
+                for odd in ("--evil-3-gabcdef1", "a b-3-gabcdef1"):
+                    guard._frontier(self.repo, odd)
+        finally:
+            guard.run_git = real
+        self.assertTrue(calls)
+        self.assertFalse([c for c in calls if any("evil" in arg or "a b" in arg for arg in c)], calls)
+        for cmd in calls:
+            self.assertTrue(any(arg.startswith("refs/tags/") for arg in cmd), cmd)
+        self.assertEqual(guard._frontier(self.repo, old), "refs/tags/v1.0.0")
+
+    def test_a_describe_string_with_trailing_text_is_not_a_frontier(self) -> None:
+        old, _ = self._late_tagged()
+        self.assertEqual(guard._frontier(self.repo, old), "refs/tags/v1.0.0")
+        for odd in (f"{old}-extra", f"{old}z"):
+            with self.subTest(old=odd), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(guard._frontier(self.repo, odd), odd)
+
+    def test_only_a_seven_to_forty_digit_hex_string_is_a_bare_sha(self) -> None:
+        for old in ("abcdef1", "a" * 40):
+            with self.subTest(old=old):
+                self.assertIsNone(guard._frontier(self.repo, old))
+        for old in ("abcdef", "a" * 41, "abc1234-x", "abc1234z"):
+            with self.subTest(old=old):
+                self.assertEqual(guard._frontier(self.repo, old), old)
+
+    def test_a_describe_string_needs_digits_between_the_dashes(self) -> None:
+        self._late_tagged()
+        _git(self.repo, "tag", "v1")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(guard._frontier(self.repo, "v1--gabc1234"), "v1--gabc1234")
+            self.assertEqual(guard._frontier(self.repo, "v1-x-gabc1234"), "v1-x-gabc1234")
+            self.assertEqual(guard._frontier(self.repo, "v1-2-gabc1234"), "refs/tags/v1")
+
+    def test_tag_names_with_every_allowed_character_are_found(self) -> None:
+        self._late_tagged()
+        for name in ("A0_B+b/c-d.e", "9z"):
+            _git(self.repo, "tag", name)
+            with self.subTest(tag=name):
+                self.assertTrue(guard._tag_exists(self.repo, name))
+        for name in ("-lead", "has space", "_lead", "nope"):
+            with self.subTest(tag=name):
+                self.assertFalse(guard._tag_exists(self.repo, name))
+
+    def test_a_hex_looking_tag_name_as_old_is_the_frontier_not_a_bare_sha(self) -> None:
+        _, new = self._late_tagged()
+        _git(self.repo, "tag", "abcdef1", "v2.0.0")
+        self.assertEqual(guard.collect(self.repo, "abcdef1", new), [])
+
+    def test_a_failed_tag_listing_raises(self) -> None:
+        _, new = self._late_tagged()
+        real = guard.run_git
+
+        def failing(which: str):  # type: ignore[no-untyped-def]
+            def spy(cmd: list[str], timeout: int):  # type: ignore[no-untyped-def]
+                result = real(cmd, timeout)
+                if cmd[3:5] == ["tag", which]:
+                    result.returncode = 1
+                return result
+
+            return spy
+
+        for which in ("--merged", "--no-merged"):
+            guard.run_git = failing(which)
+            try:
+                with self.subTest(listing=which), self.assertRaises(guard.IntegratorStepsError):
+                    guard._release_tags_in_range(self.repo, "v1.0.0", new)
+            finally:
+                guard.run_git = real
+
+    def test_pr_body_mode_fails_while_the_late_release_item_is_unaddressed(self) -> None:
+        old, new = self._late_tagged()
+        body = Path(self.tmp.name) / "body.txt"
+        body.write_text("Integrator steps: none.\n")
+        args = ["--template", str(self.repo), "--old", old, "--new", new, "--pr-body", str(body)]
+        self.assertEqual(guard.main(args), 1)
+        body.write_text("Integrator steps: #3 done.\n")
+        self.assertEqual(guard.main(args), 0)
+
+
+T1 = 1_700_000_000
+T2 = 1_700_003_000
+
+
+class TestAsOf(RepoFixture):
+    """`--as-of` drops a tag created after the graded sync merged, from either source of drift."""
+
+    def _two_releases(self) -> tuple[str, str]:
+        """base; v1.0.0 (T1) on the commit with its notes; v2.0.0 (T2) on the next. Returns (base, v2 sha)."""
+        _write(self.repo / "README.md", "placeholder\n")
+        base = self.commit("base")
+        _write(self.repo / "docs/release-notes.md", RELEASE_NOTES_V1)
+        self.commit("v1")
+        _tag(self.repo, "v1.0.0", T1)
+        _write(self.repo / "docs/release-notes.md", RELEASE_NOTES_V2)
+        new = self.commit("v2")
+        _tag(self.repo, "v2.0.0", T2)
+        return base, new
+
+    def _ids(self, old: str, new: str, as_of: int | None) -> list[str]:
+        return [item.id for item in guard.collect(self.repo, old, new, as_of)]
+
+    def test_a_tag_created_after_as_of_is_dropped_from_the_current_range(self) -> None:
+        base, new = self._two_releases()
+        self.assertEqual(self._ids(base, new, None), ["1", "2", "3"])
+        self.assertEqual(self._ids(base, new, T1 + 1000), ["1", "2"])
+
+    def test_a_late_tag_on_an_already_held_commit_is_dropped_too(self) -> None:
+        _write(self.repo / "docs/release-notes.md", RELEASE_NOTES_V1)
+        self.commit("v1")
+        _tag(self.repo, "v1.0.0", T1)
+        _write(self.repo / "docs/release-notes.md", RELEASE_NOTES_V2)
+        old_sha = self.commit("v2 notes")
+        old = subprocess.run(
+            ["git", "-C", str(self.repo), "describe", "--tags", "--always", old_sha],
+            capture_output=True,
+            text=True,
+            check=True,
+            env=clean_git_env(),
+        ).stdout.strip()
+        _tag(self.repo, "v2.0.0", T2, old_sha)
+        _write(self.repo / "README.md", "later\n")
+        new = self.commit("later")
+        self.assertEqual(self._ids(old, new, T1 + 1000), [])
+        self.assertEqual(self._ids(old, new, T2 + 1000), ["3"])
+
+    def test_the_boundary_is_inclusive(self) -> None:
+        base, new = self._two_releases()
+        self.assertEqual(self._ids(base, new, T2), ["1", "2", "3"])
+        self.assertEqual(self._ids(base, new, T2 - 1), ["1", "2"])
+
+    def test_main_passes_while_the_only_unanswered_release_is_after_as_of(self) -> None:
+        base, _ = self._two_releases()
+        body = Path(self.tmp.name) / "body.txt"
+        body.write_text("Integrator steps: #1 done, #2 done.\n")
+        args = ["--template", str(self.repo), "--old", base, "--new", "v2.0.0", "--pr-body", str(body)]
+        self.assertEqual(guard.main(args), 1)
+        self.assertEqual(guard.main([*args, "--as-of", str(T1 + 1000)]), 0)
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(guard.main([*args, "--as-of", "soon"]), 2)
+
+    def test_a_tag_with_no_creation_date_or_an_unreadable_listing_fails_closed(self) -> None:
+        base, new = self._two_releases()
+        real = guard.run_git
+
+        def broken(kind: str):  # type: ignore[no-untyped-def]
+            def spy(cmd: list[str], timeout: int):  # type: ignore[no-untyped-def]
+                result = real(cmd, timeout)
+                if "for-each-ref" in cmd:
+                    if kind == "exit":
+                        result.returncode = 1
+                    else:
+                        result.stdout = ""
+                return result
+
+            return spy
+
+        for kind in ("exit", "empty"):
+            guard.run_git = broken(kind)
+            try:
+                with self.subTest(kind=kind), self.assertRaises(guard.IntegratorStepsError):
+                    guard.collect(self.repo, base, new, T1 + 1000)
+            finally:
+                guard.run_git = real
+
+    def test_a_non_tag_ref_named_like_a_tag_does_not_hide_the_tag_date(self) -> None:
+        base, new = self._two_releases()
+        _git(self.repo, "update-ref", "refs/zzz/v2.0.0", base)
+        self.assertEqual(self._ids(base, new, T2 + 1000), ["1", "2", "3"])
+
+    def test_an_unreadable_creation_date_fails_closed(self) -> None:
+        base, new = self._two_releases()
+        real = guard.run_git
+
+        def spy(cmd: list[str], timeout: int):  # type: ignore[no-untyped-def]
+            result = real(cmd, timeout)
+            if "for-each-ref" in cmd:
+                result.stdout = "v1.0.0 x\nv2.0.0 y\n"
+            return result
+
+        guard.run_git = spy
+        try:
+            with self.assertRaises(guard.IntegratorStepsError):
+                guard.collect(self.repo, base, new, T1)
+        finally:
+            guard.run_git = real
+
+    def test_no_pre_merge_caller_passes_as_of(self) -> None:
+        root = Path(__file__).resolve().parent.parent
+        callers = [root / "scripts" / "check-merge-text.sh", root / ".github" / "workflows" / "review-gate-check.yml"]
+        present = [path for path in callers if path.is_file()]
+        if not present:
+            self.skipTest("no pre-merge caller of check_integrator_steps.py in this tree")
+        invocations = 0
+        for path in present:
+            # Join backslash continuations so a flag on a later line of the command is seen.
+            text = path.read_text(encoding="utf-8").replace("\\\n", " ")
+            for line in text.splitlines():
+                if "check_integrator_steps.py" in line and "--template" in line:
+                    invocations += 1
+                    self.assertNotIn("--as-of", line, f"{path.name}: {line.strip()}")
+        self.assertGreater(invocations, 0, "a pre-merge caller is present but no invocation was found")
 
 
 class TestCheckPrBody(unittest.TestCase):

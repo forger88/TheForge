@@ -1,3 +1,4 @@
+{% from 'template/.forge/_macros.jinja' import repo_value with context -%}
 # Feature pipeline: from idea to "ticket it and queue it"
 
 This file's instructions are duplicated, pithily, into `coordinator-core.md` for a harness that cannot load this file directly.
@@ -17,7 +18,7 @@ A feature's own issue is the pipeline's record.
 ## Stage 0: project inception (once per repo)
 
 Stage 0 is a conversation with the owner, not a silent script: before its first ask, the thread gives a short plain-language orientation: what stage 0 is for, that a handful of one-time setup offers come first and then an interview in rounds, and why the answers matter (they seed `docs/principles.md`, settle the guard tooling, and set the project's lint/test/coverage commands).
-It keeps narrating through stage 0's sub-steps (the tracker/label scaffolding, each setup offer, the grilling interview, writing `{{ local_full_suite_script }}`), saying in a line what it does next and why, rather than previewing once and falling silent until done.
+It keeps narrating through stage 0's sub-steps (the tracker/label scaffolding, each setup offer, the grilling interview, writing `{{ repo_value('local_full_suite_script') }}`), saying in a line what it does next and why, rather than previewing once and falling silent until done.
 
 Before the first feature, scaffold the issue tracker, triage labels and domain-doc layout the other skills assume (the bootstrap script does most of this; `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md` and `docs/agents/domain.md` describe the result).
 Offer to run the `impeccable` skill's setup to capture durable product context for the project's UI work: ask once whether to run it now or skip it, say so plainly if skipped, and offer it again the first time a feature introduces or changes a UI.
@@ -35,13 +36,13 @@ The interview covers what in the domain will change underneath the project, whic
 Each question states in a line why it is asked, on top of `grilling`'s shared round format, which doesn't require a why.
 Each principle whose exact wording the owner approves is written into `docs/principles.md` (the principles part of `domain-modeling`), with its why and enforcement, in one ticketed docs PR quoting the owner's approval of that wording.
 Stage 0 also chooses the project's real tools for the generic guards (linter, dead-code tool, size-cap measurement, test-coverage tool), sets the `coverage_floor` answer from a measured baseline of the project's own suite, and replaces the template's placeholder commands.
-It also writes `{{ local_full_suite_script }}`, the project's local stand-in for the gap between scheduled CI passes (`.forge/ci-and-checks.md`, which also says how stage 0 sets its answers when its name or switch differs from the defaults; `watch-main-ci`'s Routine 2 names its purpose, schedule and evidence format), rather than leaving it for Main Health to discover later.
+It also writes `{{ repo_value('local_full_suite_script') }}`, the project's local stand-in for the gap between scheduled CI passes (`.forge/ci-and-checks.md`, which also says how stage 0 sets its answers when its name or switch differs from the defaults; `watch-main-ci`'s Routine 2 names its purpose, schedule and evidence format), rather than leaving it for Main Health to discover later.
 `docs/principles.md` on `main` holding at least one owner-confirmed principle beyond the forge-seeded ones is the record that stage 0 has run.
 Stage 0 has no line on a feature's checklist.
 
 ## Stage 1: idea
 
-A `future` issue under the deferred-ideas epic {{ ideas_ref }} records the problem, the owner's own words, and the open questions, and carries no design.
+A `future` issue under the deferred-ideas epic {{ repo_value('ideas_ref') }} records the problem, the owner's own words, and the open questions, and carries no design.
 A new idea is parked only when the owner says it is deferred; if the owner's words don't say so, or are unclear, ask whether it is for now or deferred before filing it, and never assume.
 The moment the owner says to start the pipeline, the issue is detached from the deferred-ideas epic and loses the `future` label in that same action.
 
@@ -229,15 +230,17 @@ The same thread triages every finding into exactly one of four outcomes, with no
 - a Strong finding is fixed now;
 - a rejected finding with a load-bearing reason becomes an ADR, so a later pass does not raise it again;
 - a finding worth exploring is raised to the owner as an open question, a `needs-decision` ticket, and the owner decides whether it is fixed, recorded as an ADR or parked;
-- a weak finding becomes a `deferred-arch-finding` issue under the architecture-findings epic {{ arch_ref }} that names the finding and the files.
+- a weak finding becomes a `deferred-arch-finding` issue under the architecture-findings epic {{ repo_value('arch_ref') }} that names the finding and the files.
 
 `deferred-arch-finding` carries both provenance (an automated review pass, not the owner) and status (not actioned right now), keeping pass-sourced ideas out of the deferred-ideas epic, which holds only ideas the owner raised.
 The thread posts the triage on the feature's issue, then hands the coordinator the fixes to queue as tickets, one per finding, each labelled by the routing criteria and built like any other slice.
-Every Strong-finding and `needs-decision` ticket the triage files is added as a sub-issue of the feature's tracker issue in the same action that files it, so the tracker reflects what the pass found; a `deferred-arch-finding` ticket stays under the architecture-findings epic {{ arch_ref }} only, being deliberately parked.
+Every Strong-finding and `needs-decision` ticket the triage files is added as a sub-issue of the feature's tracker issue in the same action that files it, so the tracker reflects what the pass found; a `deferred-arch-finding` ticket stays under the architecture-findings epic {{ repo_value('arch_ref') }} only, being deliberately parked.
 If two or more findings share a shape, the thread also asks the owner "is there a principle here?".
 This gate is routine, not optional: a per-PR review cannot see what only the whole feature shows, such as a seam two slices each patched around, a helper added twice, or a hook that drifted from the doc.
 The architecture-pass ticket closes once the triage is posted and every finding is filed, without waiting on any filed ticket's fix to merge.
 The feature's checklist item for this stage is ticked only once the architecture-pass ticket and every Strong-finding and `needs-decision` ticket it filed are resolved, never when the triage is merely posted or the pass ticket alone closes.
+Whoever resolves the last of those tickets ticks item 9 and then runs "Closing the tracker" below, closing the tracker when its checks pass: the stage 8 thread itself, in the same action that closes its pass ticket, when its triage files no Strong-finding or `needs-decision` ticket; otherwise the build thread whose merge resolves the last of them (`implement-with-merge` step 3).
+When the last to resolve is a `needs-decision` ticket the owner parks, so no thread merges anything, the coordinator does both at its next unblock check.
 A ticket is resolved when closed, or when it is a `needs-decision` ticket the owner has settled by parking it (for example as `hanging`, `deferred-accepted-risk` or `deferred-arch-finding`), with the owner's decision recorded on it and the ticket detached from the tracker.
 
 ## Closing the tracker
@@ -247,6 +250,7 @@ Checklist items 8 and 9 are both ticked, meaning the passes actually ran rather 
 Every Must finding the post-merge review filed, and every Strong finding the architecture pass fixed now, has its fix PR merged, not merely filed.
 Any owner-facing question either pass raised (a themed-bundle decision card, an "is there a principle here?" question) has been answered.
 An open themed Should bundle or open `deferred-arch-finding` ticket does not block closing, but the closing comment says so and names those tickets so they keep their provenance.
+The tracker is closed by whoever completes the last of these conditions, in that same action, and the coordinator closes it at its next unblock check when nobody did.
 
 ## Every approval request links to the wording it asks about (Default)
 
@@ -274,6 +278,6 @@ Cost follows capability: the tier that can get the judgement right once does the
 | 7 Build and close | build-tier | One slice at a time, scoped tests, self-review, merge. |
 | 7 Threat-model fold-in at the terminal merge | design-tier | `security-docs` never runs below design-tier. |
 | 8 Architecture pass and its triage | design-tier, a fresh thread briefed with the design doc | Judging whether a seam is shallow across several merged slices is design judgement; the fixes it queues are built at build-tier. |
-| Post-merge review pass | review-tier reviewers, orchestrated by a build-tier thread | A real review of every PR merged since the watermark. |
+| Post-merge review pass | review-tier reviewers, orchestrated by a build-tier thread | A real review of every PR merged since the `reviewed` marker. |
 | Main Health | build-tier | Watching and reporting; design-tier only if a failure needs a root cause the slice owner cannot find. |
 | Read-only sweeps, audits, listings, status checks, ticket housekeeping | mechanical-tier sub-agent | One obviously correct answer per check, and nothing is changed. |

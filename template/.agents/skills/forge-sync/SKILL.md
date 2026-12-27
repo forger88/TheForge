@@ -55,6 +55,11 @@ With no `--vcs-ref`, Copier syncs to the latest release tag, or upstream's HEAD 
 To sync elsewhere, pass `--vcs-ref <ref>` (a release, or `main` for unreleased commits), and the same ref to `check_forge_sync_trust_diff.py --new <ref>`; it must be newer than the project's `_commit`.
 After syncing past the latest tag, keep passing `--vcs-ref main` (or a commit) until a newer tag exists, because Copier refuses to step back to an older tag ("Downgrades are not supported").
 
+`--skip-tasks` also skips the update-time task that refuses a switch from the multi-repo mode to the single mode while companions are registered.
+So in a multi-repo primary, when the updated `.copier-answers.yml` records `repo_mode: single`, run `python3 scripts/forge_values.py check-mode-switch` right after the update; a non-zero exit means the update switched a primary with registered companions to the single mode, so discard the update and tell the owner rather than carrying on.
+While the answers file still records `repo_mode: multi`, the check does not apply, and a registered companion is expected.
+Only the primary repo runs `forge-sync`; a companion never does.
+
 Copier never touches the project-owned files under `_skip_if_exists` (`CLAUDE.md`, `CONTEXT.md`, `docs/principles.md` and the rest).
 
 ## Entrypoint migration
@@ -79,6 +84,17 @@ Run this section when `CLAUDE.md` has no `@.forge/entrypoint.md` line and still 
 
 **Worked example.** The block's last line is the reference-files sentence, and three lines later, outside the span, the project's "Our conventions" section quotes the same sentence.
 A set-membership match would delete both; the positional match deletes only the one inside the span.
+
+## Load check migration
+
+Run this section when `python3 scripts/check_forge_entrypoint.py` fails after the sync with "does not name the load-check label", because `CLAUDE.md` and `AGENTS.md` are project-owned and `copier update` never delivers the forge rules load check they carry.
+The failing hook is what surfaces the step; the integrator steps list it too.
+
+1. Render the new template with the project's answers file (`copier copy --trust --defaults --skip-tasks --vcs-ref <new _commit> --data-file .copier-answers.yml <_src_path> <tmp>`).
+2. In the project's `CLAUDE.md`, paste the new render's whole "Forge rules load check (Never)" section above the `@.forge/entrypoint.md` line, never below it, because the section has to work when nothing below it loads.
+3. In `AGENTS.md`, paste the new render's two lines about the two labelled words, in its flat shape, with no heading.
+4. Run `python3 scripts/check_forge_entrypoint.py`; it must pass.
+   List both pastes in the PR body under "Migration: kept lines".
 
 ## Resolve each conflict
 
@@ -112,10 +128,12 @@ It recomputes what upstream changed (`check_sdlc_wording_changes.py`'s `account(
 2. Before editing anything, copy each reported statement's exact lines verbatim from the synced file as `copier update` wrote them; the script's printed text joins continuation lines and normalizes whitespace, so it is for comparison only, not a safe source for the second PR below.
    Then find the other synced text that depends on them: run `python3 scripts/check_held_sdlc_prose.py --template <clone> --old <old _commit> --new <new _commit> --base <pre-sync commit> <each reported SDLC-NNN>`, where `<clone>` is a full (not shallow) `git clone` of `.copier-answers.yml`'s `_src_path` into a temporary directory.
    It finds every upstream commit that changed a reported statement and prints each line of that commit's other files that the sync brought in or took out; copy each printed line as the synced file now has it, verbatim, the same way.
-   It matches whole lines only, so also read each file it names, and each other file those commits touched, for reworded dependent text.
+   It also prints every line, in any file the sync changed, that cites a held ID (a range such as `SDLC-010 to SDLC-012` included), whichever upstream commit brought that line in.
+   Both passes match whole lines only, so also read each file it names, and each other file those commits touched, for reworded dependent text that cites no ID.
 3. Edit the synced `docs/software-development-lifecycle.md` back to each reported statement's exact old text (deleting a line the pre-sync copy lacked, and re-inserting one it had at its ascending `SDLC-NNN` position), so this sync PR carries none of it; everything else upstream changed in that file (new prose, a typo fix, a reordering, a new non-statement section) flows through as normal.
    Re-run the check to confirm it reports nothing.
-   Revert each dependent line step 2 found back to its pre-sync text the same way, then re-run `check_held_sdlc_prose.py` to confirm it reports nothing, or say in the PR body why each line it still prints doesn't depend on the held wording.
+   Revert each dependent line step 2 found back to its pre-sync text the same way, including a line that only cites a held ID; for a file the sync adds, that means leaving the file out, and reverting any synced line that calls or lists it, which the read-through finds.
+   Then re-run `check_held_sdlc_prose.py` to confirm it reports nothing, or say in the PR body why each line it still prints doesn't depend on the held wording.
    Log everything this step reverted, statements and dependent lines, as one `docs/forge-overrides.md` entry naming the step 4 ticket, so a later sync's conflict resolution keeps the hold instead of taking upstream's version (`.forge/forge-overrides.md`).
    A conflict hunk touching a held statement is never resolved by picking a side: hold it per this section; both `check_sdlc_wording_changes.py` and `check_sdlc_wording_hold.py` refuse on an unresolved conflict marker.
 4. If anything was held, open a second branch off the pre-sync commit and apply just the held statements' new lines, verbatim as step 2 captured them, not the script's output.
@@ -136,22 +154,47 @@ It recomputes what upstream changed (`check_sdlc_wording_changes.py`'s `account(
 A TheForge release can ask the integrator for more than conflict resolution (create a label, answer a new Copier question, re-paste a snippet, rewrite a file to a new shape, create a secret), recorded only in `docs/release-notes.md`'s "For integrators" section, which `--defaults --conflict inline` never shows.
 
 1. Run `python3 scripts/check_integrator_steps.py --template <clone> --old <old _commit> --new <new _commit>`, against the same clone "Hold SDLC wording changes for the owner" step 2 uses (a full, not shallow, clone of `.copier-answers.yml`'s `_src_path`).
+   Pass `--old` as the `_commit` value exactly as `.copier-answers.yml` records it, never a resolved sha, because the tag in that string bounds the range.
+   The list also includes a release tagged after the previous sync on a commit that sync already contained.
    Its first line, `Integrator steps: <old>..<new> N: <ids or "none">`, is the list to walk; each following line, `- #<id> (<version>): <summary>`, is one item from a release the range crosses, oldest first, taken from the release's `docs/release-notes/<version>.integrator-steps.json` sidecar or, for an older release without one, from each "For integrators" bullet ending `(#N)`.
 2. For each item, do what it asks in this sync branch, or say in the sync PR why it doesn't apply (the project doesn't use the feature, does it another way, or an earlier sync in this range already did it).
    An item needing its own ticket (a non-mechanical rewrite, an owner-only decision) gets one, tracked there and linked from the sync PR.
+   An item that asks for a new or changed answer is applied with `copier update --trust --defaults --skip-tasks --vcs-ref <new _commit> --data <key>=<value>`, so the files that use the answer are re-rendered, never by hand-editing `.copier-answers.yml`.
+   Copier refuses a dirty tree, so commit the sync's work so far on the sync branch first.
+   That commit needs a manifest that matches the new `_commit`, since `forge-overrides-log` refuses one that still names the old one and `--no-verify` is not allowed.
+   So build the manifest once before it, by running "Check the result" step 1 now, and redo step 1 whole after the last answer change.
 3. Paste `check_integrator_steps.py`'s own first line into the sync PR body under "Integrator steps" (see "Review and merge"), then one line per item underneath it: `#<id>: <what was done, why it doesn't apply, or the ticket it's tracked under>`.
 
 `review-gate-check.yml` re-runs `check_integrator_steps.py --pr-body` on every PR whose `.copier-answers.yml` `_commit` changes, failing it when an item in the range has no `#<id>` token inside the body's "Integrator steps" section (from a line that starts with the marker to the next heading); "none" passes with nothing further.
 
+## Check for a rule that forbids a resumed reviewer
+
+Run this section when the sync brings in "The small-fix lane" section of `.forge/review-gate.md`, which the pre-sync `.forge/review-gate.md` (`git show <pre-sync commit>:.forge/review-gate.md`) lacks.
+The lane lets a fix to a recently merged change resume the original PR's Standards and Spec reviewers, so any project rule or local check that refuses a sub-agent id seen on an earlier PR now refuses lane fixes the synced Forge rule allows.
+Only the project knows whether it has one, so the integrator looks; skipping the look leaves every lane fix refused until someone notices.
+
+1. Search the project for a rule or script that forbids reusing a reviewer: its project-owned `CLAUDE.md` rules, any `.forge/` rule it has overridden (`docs/forge-overrides.md` names them), any project-local review-gate check under `scripts/` or in CI configuration, and `.github/pull_request_template.md`.
+   Search on the shape of the rule, not its name, for example `grep -rniE "(reviewer|sub-agent).*(earlier|prior|previous|another)|reuse|repeat" CLAUDE.md docs/forge-overrides.md scripts .github`, and read each hit.
+   Any check that compares reviewer identifiers across changes and refuses a repeat is the shape to find.
+2. Where one exists, add the lane exemption to both the rule's text and the script that enforces it: on a PR with a `Lane: small-fix of #<n>` line, a Standards or Spec id recorded `resumed` is allowed when that id performed the same axis on the original PR the fix fixes, or on an earlier lane PR in the same chain.
+   Every other id keeps the rule, and so does every third lane PR in a chain, which takes fresh sub-agents (`.forge/review-gate.md`, "The small-fix lane").
+   The synced `scripts/check_review_gate.py` already carries the exemption, so only a check of the project's own that compares reviewer ids itself needs the exemption.
+3. Add a test for the exemption beside the script's existing tests, and a test that an id not named on the original still fails.
+4. Log the edit in `docs/forge-overrides.md` where it touches a forge-owned file (`.forge/forge-overrides.md`, "Editing a forge-owned file"), and say in the sync PR what was found and changed, or what was searched and not found, under "Lane exemption check" (see "Review and merge").
+
 ## Check the result
+
+Run step 1 again after the last answer change this sync sets in `.copier-answers.yml`: the manifest records both the answers and the renders made from them, so any answer change redoes step 1 whole (render, `diff -rq`, `build`).
+`forge-overrides-log` fails a manifest that records other answers than the committed file, and `build` refuses a render made from other answers, which is what catches a missed redo.
 
 1. Render the template at the **new** `_commit` with the project's answers file, the same `copier copy … --data-file` command as the migration above but with the new ref, into a temporary directory.
    Run `diff -rq <render> . --exclude=.git`.
    Every "differ" or "Only in" line must trace to a `docs/forge-overrides.md` entry, a seeded file, a `_skip_if_exists` file, a project-owned file the template never ships, or a statement or dependent line held out above (confirm each such line is in fact one of the held statements or dependent lines from "Hold SDLC wording changes for the owner", not a silent reversion of the hold).
    List any that do not, and resolve them before the PR opens.
-   Then run `python3 scripts/check_forge_overrides_log.py build <render dir>` from the project root, which rewrites `forge-manifest.json` from that same render, so the manifest moves with `_commit` (or with a recopy's changed answers, via `scripts/bootstrap.py --refresh-manifest`).
+   Then run `python3 scripts/check_forge_overrides_log.py build <render dir>` from the project root, which rewrites `forge-manifest.json` from that same render, so the manifest moves with `_commit` (or with a recopy's changed answers, via `scripts/bootstrap.py --refresh-manifest`, which needs a `### `forge-manifest.json`` entry in `docs/forge-overrides.md` in the same commit).
    Log every divergence its `check` then reports in `docs/forge-overrides.md` before the PR opens, each under a `### ` heading naming the file's repo-relative path in backticks: the check ignores an entry heading without backticks, a directory, or a label in place of a path.
    The rebuilt manifest also records the seeded files from that render, so a project's own edit to the "Seeded files" list changes nothing for the check.
+   It records upstream's donated list from that render the same way, so a commit that drops a donated path fails unless the log's entry for `.forge/donated-files.txt` names it.
 2. Run `python3 scripts/check_sync_duplicates.py --base <pre-sync commit> --render <render dir>`.
    Fix every reported line, or explain it in the PR body if it is a deliberate duplicate.
 3. Run `pre-commit run --all-files`, which includes `forge-entrypoint` and `forge-overrides-log`.
@@ -169,16 +212,21 @@ The PR body lists:
 - the trust diff's record line from "Check what `--trust` would run, before running it", under "Trust diff";
 - `check_sdlc_wording_changes.py --template`'s first line from step 1 above, verbatim, under "SDLC upstream changes" — `check_sdlc_wording_hold.py` recomputes it and fails the PR if this line is missing or doesn't match;
 - `check_integrator_steps.py`'s own first line from "Walk the integrator steps" step 1, verbatim, under "Integrator steps", followed by one line per item saying what was done, why it doesn't apply, or the ticket it's tracked under — `check_integrator_steps.py --pr-body` re-checks every `#<id>` is present and fails the PR otherwise;
+- "Lane exemption check", from "Check for a rule that forbids a resumed reviewer": each rule or script found and the exemption added to it, what was searched when none was found, or "not needed" when the sync does not bring in the small-fix lane;
 - every line added to or removed from `.forge/entrypoint.md`'s imports, under "Entrypoint import changes", or "none";
 - "Migration: kept lines", or "not needed";
 - every conflict and how it was resolved, and every override entry it removed;
 - every SDLC statement held out, under "SDLC wording held", linking the separate lifecycle-doc PR it was moved to and the owner's accept/hold request (step 5 of that section), or "none";
-- every dependent line reverted with them, by file, under "Dependent lines held", and why each line `check_held_sdlc_prose.py` still prints doesn't depend on the held wording, or "none";
+- every dependent line reverted with them, by file, under "Dependent lines held", citation hits included, and why each line `check_held_sdlc_prose.py` still prints doesn't depend on the held wording; "none" only when it printed nothing before step 3's reverts;
 - "Upstream candidates" (see "Surface and record upstream candidates" below), or "none".
 
 If the coordinator or build-thread brief changed upstream, the harness's project-level copies of those texts change in the same session (`.forge/orchestration.md`, "The coordinator-core snippet is not a source of rules").
 
-Once the PR is open and the candidates below have been asked, report the sync back to the owner before asking for review ("Report the sync back to the owner" below).
+After the sync PR merges in a multi-repo primary, run `python3 scripts/donate.py push --ticket <the sync ticket>` from a clean local `main` fast-forwarded to the merged `origin/main` (`donate.py` refuses any other checkout), so every companion gets the donated files the sync changed, and report each companion's result line in the sync report.
+
+Once the PR is open and the candidates below have been asked, merge it yourself as soon as its review gate is clear and `implement-with-merge` step 3's pre-merge check passes: a sync PR is not on `.forge/process-and-evidence.md`'s list of changes that need the owner's approval before a merge, so it never waits for the owner's go-ahead.
+The owner merges it instead only where `implement-with-merge` already says so, such as a harness-assigned head branch the pre-merge check refuses, or where the owner has said not to merge this sync.
+Then, after any donate push above, report the sync back to the owner ("Report the sync back to the owner" below).
 
 ## Surface and record upstream candidates
 
@@ -201,7 +249,9 @@ This sync PR does not wait on the questions: one still unanswered at merge is re
 ## Report the sync back to the owner
 
 The owner isn't watching the sync step by step, and the PR body is a mechanical record, not a report to them.
-Once the sync PR is open and the candidates asked, post one short summary where the sync was asked for (the owner's project thread or chat, never the PR body alone), before asking the owner to review and merge.
+Once the sync PR has merged, and in a multi-repo primary the donate push has run, post one short summary where the sync was asked for (the owner's project thread or chat, never the PR body alone).
+The report tells the owner what happened; it asks for no approval of the sync PR, which merged on its own review gate.
+Where the owner must merge the sync PR ("Review and merge" above), post the report once the PR is open and the candidates asked instead, and say in its first line that the merge is the owner's.
 
 At minimum, cover:
 
@@ -215,6 +265,6 @@ Also fold in, condensed from what the steps above already produced:
 - **Conflicts resolved.** Which files had conflict markers and how each was resolved (kept the project's override, took upstream, or needed an override-entry decision).
 - **Skipped or held back.** Anything intentionally not synced: SDLC statements held for the owner with the lifecycle-doc PR link, project-owned or `_skip_if_exists` files, and declined upstream candidates.
 - **Upstream candidates.** Each candidate question asked this sync and its answer (proposed, declined, or not yet).
-- **Needs the owner's attention.** Any SDLC wording still awaiting accept or hold, a `needs-decision` ticket filed for an upstream policy this project's lifecycle doc doesn't yet justify, or a drift/trust-diff finding that needed manual review before running `--trust`.
+- **Needs the owner's attention.** Only what is the owner's to decide, each with its link, none of which held the sync PR: held SDLC wording awaiting accept or hold (the lifecycle-doc PR and its request), a `needs-decision` ticket filed for an upstream policy this project's lifecycle doc doesn't yet justify, an upstream-candidate question still unanswered, or a drift/trust-diff finding that needed manual review before running `--trust`; "none" when there is nothing.
 
 Keep it short: a reader who wants the full detail follows the PR link.

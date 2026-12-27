@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import forge_values  # noqa: E402
 from jinja_paths import is_rendered  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -163,8 +164,15 @@ class CapsMatchTheRuleAndTheAnswers(unittest.TestCase):
 
     def test_rule_states_the_guards_caps(self) -> None:
         rule = (ROOT / ".forge" / "code-shape-rules.md").read_text(encoding="utf-8")
-        sentence = re.search(r"(?m)^Keep a module under (\d+) lines and a function under (\d+) code lines", rule)
+        cap = r"(\d+|<\w+ in forge-values\.yml>)"
+        sentence = re.search(rf"(?m)^Keep a module under {cap} lines and a function under {cap} code lines", rule)
         self.assertIsNotNone(sentence)
+        if not all(group.isdigit() for group in sentence.groups()):
+            # A multi-repo render: the rule points at the values file, so it is the values file that must hold the guard's caps.
+            self.assertEqual(sentence.groups(), ("<max_module_lines in forge-values.yml>", "<max_function_code_lines in forge-values.yml>"))
+            values = forge_values.read_values(ROOT, required=True)
+            self.assertEqual((int(values["max_module_lines"]), int(values["max_function_code_lines"])), (MODULE_CAP, FUNCTION_CAP))
+            return
         self.assertEqual((int(sentence.group(1)), int(sentence.group(2))), (MODULE_CAP, FUNCTION_CAP))
 
 

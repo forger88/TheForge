@@ -79,7 +79,9 @@ evidence in the repo, as the opening says. In broad terms:
   branch and merged by PR (SDLC-040), and git records who changed what
   and why. Deployment configuration and operational values live in
   version control with the code (SDLC-105). Third-party dependencies are
-  held at recorded versions (SDLC-104). Published versions are controlled
+  held at recorded versions (SDLC-104). A project spanning several
+  repositories shares one engineering-management system across them
+  (SDLC-124). Published versions are controlled
   by release tags, decided only by the repo owner, so a release can be
   reproduced exactly (SDLC-074, SDLC-106). Documents are under the same
   control as code (SDLC-080).
@@ -90,7 +92,8 @@ evidence in the repo, as the opening says. In broad terms:
   the builder's own, an independent post-merge review, and an
   architecture pass per feature (SDLC-012, SDLC-042, SDLC-064,
   SDLC-032). Findings are triaged and fixed, not left (SDLC-067,
-  SDLC-037).
+  SDLC-037). Marker branches show which commit is reviewed clean and
+  tested (SDLC-120 to SDLC-123).
 - **Verification and validation.** Tests prove requirements and carry
   their IDs as markers (SDLC-060 to SDLC-063). Bugs are reproduced
   before they are fixed (SDLC-034). A sampled audit checks that the tests themselves can fail
@@ -222,8 +225,10 @@ never run by the agent whose work they cover.
   principles, the wording of SDLC statements, what is parked as an
   accepted gap, and releases. Agents propose and record; they do not
   decide these.
-- **SDLC-009**: The coordinator hands out tickets, one at a time per build
-  thread. A thread never picks its own next ticket.
+- **SDLC-009**: The coordinator hands out work to each build thread one
+  unit at a time: a single ticket, or a batch of up to three tickets of
+  the same class that the thread builds as one PR. A thread never picks
+  its own next ticket.
 - **SDLC-010**: Each piece of work runs on the capability tier its
   judgement needs: higher tiers for design, security reasoning and the
   critical reviews, lower tiers for build and mechanical work, so token
@@ -482,11 +487,15 @@ behind it becomes the regression test.
 A prototype answers a question: a library trial, a spike, a UI variation.
 It lives on its own clearly marked prototype branch, the verdict is
 recorded on the issue it serves, and the decision lands on `main` while
-the code does not. A prototype worth keeping is rebuilt through the
-feature pipeline.
+the prototype branch does not. A prototype worth keeping whole, or a
+feature that still needs design, is rebuilt through the feature pipeline.
 
-- **SDLC-036**: Prototype code lives on a prototype branch and never
-  merges to `main`. Its verdict is recorded on the issue it serves.
+- **SDLC-036**: Prototype code lives on a prototype branch, and that
+  branch never merges to `main`. Small, selected hunks of it may be copied
+  into a change that merges to `main`, where they meet the same ticket,
+  test and review rules as any other code. This never carries across a
+  prototype as a whole, or a feature that still needs design. The
+  prototype's verdict is recorded on the issue it serves.
 
 ### 4.5 Remediation
 
@@ -515,10 +524,10 @@ tech-debt items from external reviews are built through the normal queue.
 
 ## 5. Building a ticket
 
-A build thread takes one ticket at a time: it re-verifies the ticket
-against current `main`, builds it test-first on a fresh branch, reviews
-the result, opens a PR and merges it. Every build thread starts from the
-same standing brief for its role.
+A build thread takes one ticket, or one batch (SDLC-009), at a time: it
+re-verifies the ticket against current `main`, builds it test-first on a
+fresh branch, reviews the result, opens a PR and merges it. Every build
+thread starts from the same standing brief for its role.
 
 The PR body follows the repo's PR template. Each line exists because
 self-merge is the gate and the PR is the only record of what was checked:
@@ -550,9 +559,9 @@ builder has no sub-agent tool of its own, counts as one of the builder's
 own sub-agents for this purpose, not a review by another thread; the
 post-merge review (section 7) is the independent second review.
 
-- **SDLC-040**: Each ticket is built on its own branch, cut fresh from
-  `main` unless the ticket or the owner specifies otherwise, and named
-  for what the change does.
+- **SDLC-040**: Each ticket, or each batch of tickets handed out together
+  (SDLC-009), is built on its own branch, cut fresh from `main` unless
+  the ticket or the owner specifies otherwise.
 - **SDLC-041**: Every PR body follows the PR template, with its Ticket,
   Requirements, Release note, Evidence and Door lines filled in, and its
   Process line too where it changes an artefact that enacts this process.
@@ -578,6 +587,10 @@ post-merge review (section 7) is the independent second review.
   on the builder's behalf by the thread that started it, when the
   builder has no sub-agent tool of its own, stands in for the builder's
   own sub-agent and is not a review by another thread.
+  For a change in the small-fix lane (SDLC-125), an axis may instead be
+  run by the reviewer that ran it on the merged change being fixed,
+  resumed with the fix, or by a fresh reviewer briefed with the fix and
+  that change's review record; either is independent of the builder.
 - **SDLC-043**: A build thread self-merges its PR once the merge gate is
   clear and any owner approval the change needs (SDLC-117) is recorded
   (SDLC-102), except where the owner has said to hold it. A recorded
@@ -652,11 +665,12 @@ usually still has the change's context fresh, and the fix is usually
 itself a small, targeted PR — but the price is both halves, not just the
 gap until detection.
 
-The `green` branch is the mitigation: it tracks the newest commit a
-batched pass has actually verified, so anyone who needs a
-correctness-verified point to pin to, rather than tip-of-`main` during
-one of those red periods, has one. Section 9 covers how a release uses
-it.
+The green point is the mitigation: it tracks the newest commit whose
+full suite passed, so anyone who needs a tested point to pin to, rather
+than tip-of-`main` during one of those red periods, has one. It says
+nothing about review: the clean-green point (section 7) is the newest
+commit that is both reviewed clean and tested, and section 9 covers how a
+release uses it.
 
 Tests are how this repo knows a change works and keeps working, and with
 self-merge as the typical gate they carry most of the assurance. A reference file
@@ -721,16 +735,14 @@ dispatch only, and only the Main Health thread dispatches them.
   agent dispatches or re-runs CI unless the owner asks, to control CI
   costs. Raising a workflow's timeout needs the owner's explicit approval
   first, for the same cost reason.
-- **SDLC-109**: A `green` branch (`refs/heads/green`) exists. It is
-  advanced only by an ordinary push — never `--force` — of a commit that
-  the Main Health thread's local-full-suite stand-in or a dispatched CI
-  run has confirmed passes, so it moves forward only through git's own
-  fast-forward-only default push behaviour: never rewritten, never moved
-  backward.
-- **SDLC-110**: `green` is the pin-point for anyone who needs the newest
-  correctness-verified commit instead of tip-of-`main`, insulating them
+- **SDLC-109**: The green point only moves forward: it is never rewritten
+  and never moved backward, and it advances only to a commit that a full
+  suite run, by the Main Health thread's local stand-in or a dispatched CI
+  run, has confirmed passes.
+- **SDLC-110**: The project records the newest commit whose full suite
+  passed (the green point), insulating anyone who needs a tested commit
   from the red periods SDLC-052 and SDLC-059 accept as the cost of merge
-  throughput.
+  throughput. It says nothing about review.
 - **SDLC-060**: Every test that proves a requirement carries that
   requirement's ID as a machine-readable marker, with the literal ID in a
   comment or docstring accepted as a fallback, so the requirement-to-test
@@ -755,12 +767,12 @@ catching a class of problem the others structurally cannot.
    ticket's acceptance criteria, the requirements touched, and every other
    caller of what changed.
 2. **The post-merge review**: higher-tier reviewers, never the builder,
-   re-review every PR merged since a watermark, looking for what a per-PR
-   review cannot see: cross-PR interactions, migrations, resource
+   re-review every PR merged since the reviewed point, looking for
+   what a per-PR review cannot see: cross-PR interactions, migrations, resource
    exhaustion under real execution, and guard tests that cannot fail. Its
    **security axis** reviews every PR through STRIDE against the threat
    model and the other security docs. A standing tracker issue holds its
-   pending notes, watermark and run log.
+   run log.
 3. **The Main Health thread**: a build-tier thread that dispatches the
    scheduled CI pass, runs the full local suite as a stand-in for
    per-merge CI, reports a red `main`, and orchestrates the post-merge
@@ -782,6 +794,30 @@ catching a class of problem the others structurally cannot.
   small PR.
 - **SDLC-067**: Review findings, from any layer, are classified Must,
   Should, Could or Won't.
+
+Three points record how far review and testing have got along `main`, so
+anyone can see without reading a tracker which commit to rely on and which
+is safe to release: the reviewed point (the post-merge review has covered
+it), the review-clean point (reviewed, and no blocking finding is open)
+and the clean-green point (reviewed clean and tested).
+
+- **SDLC-120**: The project records the newest commit on `main` up to
+  which the post-merge review has covered every commit (the reviewed
+  point). It advances only after a review run that covered its whole
+  window, and never moves backwards.
+- **SDLC-121**: The project records the newest commit, at or before the
+  reviewed point, such that every Must finding, and every Should finding
+  not parked, raised against the commits up to it is fixed at or before
+  it (the review-clean point). It never moves backwards.
+- **SDLC-122**: The project records the newest commit that is both at or
+  before the review-clean point and has passed the full suite, by its own
+  run or under SDLC-123 (the clean-green point). It never moves
+  backwards. It is the pin-point for anyone who needs the newest commit
+  that is both reviewed clean and tested.
+- **SDLC-123**: The clean-green point may advance past a change without a
+  new full-suite run only when that change cannot affect the full suite's
+  result and its own checks ran before merge. The post-merge review still
+  reviews every such change.
 
 ## 8. Code-shape rules
 
@@ -843,10 +879,13 @@ merged since the last tag and their release-notes classifications.
   not a known issue: its record and the owner's decision live in the
   threat model, an ADR or the decisions log, and the guides describe it
   wherever a user or integrator could hit it.
-- **SDLC-111**: A release tags `green`'s current tip by default. The
-  owner may instead dispatch CI against, and tag, a newer commit `green`
-  hasn't reached yet, when a release needs to include work not yet
-  verified.
+- **SDLC-111**: A release ships the clean-green point, once that point
+  includes every change the release is meant to ship, its release notes
+  included.
+
+The release procedure can use SDLC-123 to cut the cost of release
+preparation: a change to the release notes alone, such as moving the
+release date, is still reviewed but needs no new full-suite run.
 
 ## 10. The documents and their roles
 
@@ -1032,14 +1071,15 @@ instance. Not every project keeps one.
 
 ### Post-merge review tracker
 
-A standing tracker issue is the record of the post-merge review, both
-what it still has to do and what it has done: a pending note for each
-merged PR that no run has yet covered, the procedure's watermark, and a
-log of each run's coverage and findings.
+A standing tracker issue is the record of what the post-merge review has
+done: a log of each run's coverage and findings. Where the
+review has reached is the reviewed point (section 7), not a line on
+the tracker.
 
-- **SDLC-095**: The post-merge review tracker references merged PRs
-  needing review, as well as the review's current watermark and a log
-  entry for every run.
+- **SDLC-095**: The post-merge review tracker holds a log entry for every
+  run, naming the commit the run reviewed up to and the findings it filed.
+  The review's watermark is the reviewed point (SDLC-120), not a line on
+  the tracker.
 
 ### This document
 
@@ -1096,13 +1136,27 @@ those concerns.
 - **SDLC-104**: Every third-party dependency, including libraries,
   container images and upstream dependencies this project vendors or
   pins, is consumed at a recorded, pinned version, and moving to a new
-  version is a reviewed change.
+  version is a reviewed change, except as SDLC-124 provides.
 - **SDLC-105**: Deployment and environment configuration is kept in
   version control with the code it configures, and a running production system's
   configuration is changed by changing the repo, not by editing in place.
 - **SDLC-106**: A release tag identifies exactly the source and the
   dependency versions that were released, so the release can be rebuilt
-  and compared with what was published.
+  and compared with what was published, except as SDLC-124 provides.
+- **SDLC-124**: When a project spans several repositories, they all follow
+  one shared engineering-management system. A change to that system is
+  reviewed once and takes effect in every repository at the same time.
+  For any change or release in any of those repositories, it can be shown
+  which version of the shared system governed it.
+- **SDLC-125**: A small fix to a recently merged change may take the
+  small-fix lane. It qualifies when it fixes a finding or bug in a change
+  merged in the last two weeks, touches only that change's files and
+  their tests, and changes nothing on the owner's approval list
+  (SDLC-117), no hook, workflow or dependency, and no one-way door. A lane
+  fix is built where possible by the thread that built the change, and its
+  reviews and other checks cover the fix and carry over the change's own
+  record rather than repeating them on the whole change. Every third lane
+  fix in a row to the same change is reviewed afresh.
 - **SDLC-107**: Known risks to the product and the process are recorded
   where they can be seen and reviewed, security risks in the threat model
   and others as tickets, and the repo owner decides each accepted risk.

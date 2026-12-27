@@ -1,6 +1,6 @@
 ---
 name: post-merge-review
-description: "The post-merge re-review procedure for forger88/TheForgeStaging: re-reviewing every merged PR at review-tier against a watermark kept on the post-merge review tracker. Use when running a post-merge review pass, or when told to re-review recently merged PRs."
+description: "The post-merge re-review procedure for forger88/TheForgeStaging: re-reviewing every merged PR at review-tier from the `reviewed` marker branch forward. Use when running a post-merge review pass, or when told to re-review recently merged PRs."
 disable-model-invocation: true
 ---
 
@@ -9,30 +9,28 @@ disable-model-invocation: true
 This is the project's second review: a re-review, at review-tier (`.forge/orchestration.md`; `.forge/model-tiers.md` for the model), of every PR merged to `main`.
 It catches what a per-PR diff review structurally can't see: cross-PR, migration and resource-exhaustion-under-execution bugs that show only across several merged PRs.
 
-**The post-merge review tracker #60** holds the reviews still to be done and the reviews done (SDLC-095): a pending note for each merged PR no run has covered yet, the watermark, the run log, and the findings each run files as its sub-issues.
+**The post-merge review tracker #60** holds the run log (SDLC-095): one archive comment per run, naming the commit it reviewed up to and the findings it filed.
+The review's watermark is the `reviewed` marker branch (SDLC-120), not a line on the tracker, and each run's findings are issues labelled `post-merge-finding`.
 This file is the single source of truth for the procedure; don't copy it into the issue body, where size limits and edits lose it.
 
 **This is file-only**: a run opens issues and never opens fix PRs.
 
-## Pending reviews
+## The markers
 
-When a PR merges, the agent that merged it posts one comment on the tracker #60, as the merge's last step.
-That includes a spec-only or lifecycle-document PR, which the agent merges once the owner's approval of its wording is recorded (`.forge/process-and-evidence.md`, "What needs the owner's approval before a merge"; SDLC-043).
-When the owner or the person merges a PR an agent opened instead (an `implement` PR, where the owner chose that route, or a release-notes PR), the agent that opened it posts the note once it sees the merge:
+Four branches, each moved only forward by `scripts/markers.py` with an ordinary push (SDLC-110, SDLC-120 to SDLC-122):
 
-```
-<!-- pending-post-merge-review pr=<PR number> sha=<merge commit sha> -->
-Pending post-merge review: PR #<PR number> for #<ticket number>, merged as <short sha>.
-```
+- `reviewed`: the newest commit on `main` up to which a run covered every commit.
+- `review-clean`: the newest commit at or behind `reviewed` with no open Must, and no open Should that is not parked, raised against it.
+  A closed `needs-decision` finding the owner decided, with separate follow-up tickets and no PR of its own, stops blocking once a trusted `<!-- post-merge-decided-via issues=A,B -->` comment names those follow-ups and every one is closed with its fix on `main`.
+  Main Health posts that comment with `record-decided-via` (step 9).
+- `green`: the newest commit whose full suite passed (`.agents/skills/watch-main-ci/SKILL.md`).
+- `clean-green`: a `review-clean` commit whose own suite passed.
 
-Post the marker and sentence exactly as shown, filling in only the PR, ticket and sha values, because `queue-sweep` check 11(a) and Procedure step 1 key off that marker.
-Extra context for the reviewer (which PR of a multi-PR ticket, what the diff covers, a size note) goes as separate prose *after* the block, never inside it or replacing it (#657).
+A missing marker means none yet; until `reviewed` first exists, `markers.py window` reads the tracker's old `**Watermark:**` line, so that line stays in the body until then.
+There is no per-PR note: the window is every first-parent commit after `reviewed` (`python3 scripts/markers.py window`).
 
-The note is a comment, never an edit to the tracker's body and never a sub-issue, because sub-issues are findings.
-A note is pending until a run's archive comment (step 7) lists its PR as covered; that list is the record, not the per-PR verdicts.
-The notes are the review's input record; the watermark query (step 1) still decides the window, and the notes cross-check it.
-**Trust a pending note only when its comment's `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`.**
-On a public repository anyone can comment, so an untrusted note could add a PR the project's agents never merged, or claim coverage it doesn't have; step 1's watermark query filters the same way.
+**Trust a finding or fix marker only when its issue body or comment has `author_association` `OWNER`, `MEMBER` or `COLLABORATOR`.**
+On a public repository anyone can comment, so an untrusted marker could hide a finding or claim a fix; `markers.py` filters the same way and fails closed on a labelled issue with no trusted marker.
 
 ## Grading rules
 
@@ -41,8 +39,10 @@ On a public repository anyone can comment, so an untrusted note could add a PR t
   Verify it directly (comment out the guard, re-run, confirm red, restore it) rather than judging it plausible; a guard test that can't fail this way is a Must finding.
   When the guard is made of several rules (a skip list, an exemption list, a threshold, a fallback path) sharing one test file, check every rule the file claims to cover, not just one: neuter each rule on its own, drawn from the guard's own code rather than guessed from the test file's intent, and confirm a test goes red each time before restoring it.
   One red mutation proves only the rule it removed; crediting the whole file from it is itself the Must finding (`.agents/skills/tdd/SKILL.md`, "Guard-removal verification").
+  A regular-expression mutant that changes no real input's result is a Could, a one-line note in the run's archive comment with no ticket; one that changes the result for any real input stays a Must (`.agents/skills/code-review/SKILL.md`, "Triaging findings (MoSCoW)", which defines a real input).
 - **Concurrency and lifecycle checklist.** Whenever a surviving line touches connections, pools, background tasks, sockets, locks, slots or claims, or per-session or per-connection cached state, run `.agents/skills/self-review/SKILL.md`'s "Concurrency and lifecycle (triggered)" against the surviving lines; its item 6 applies to every pending operation those lines add, not only a client await.
 - **Governed artefacts.** A surviving line in a file the artefact map lists (`.forge/agent-skills-and-reference.md`, "Artefacts and the skills that govern them") is checked against that file's governing skill, and its own Conventions section where it has one, as the self-review does (SDLC-119); a Conventions line contradicting the skill is a finding, and a break in form alone is a Should, never a Must, since nothing is broken.
+  A surviving line in `docs/security/threat-model.md` that its PR claimed as a citation correction is checked against `security-docs`' "Citation corrections (no mode)" section; a line outside that definition is a Must, since it is a design-tier edit made below tier.
 - Everything else follows the MoSCoW definitions in `.agents/skills/code-review/SKILL.md`.
 
 ## Security axis
@@ -56,45 +56,50 @@ For every surviving line, ask:
 - did it skip the Security part of its design-exit Structure guidance or its design-doc slice's threat-model delta?
 
 **The reviewer finds gaps and doesn't fill them.** Findings use the same MoSCoW triage and themed-bundle filing rules as every other finding (step 6); a Must about a security control still gets its own ticket, never folded into a bundle.
-Distinguish two shapes of finding:
+Distinguish three shapes of finding:
 
 - The **code** is the problem (a weakened or missing control, new attack surface the threat model doesn't cover, a skipped Security part): grade and file it like any other finding.
-- A **security doc** is the one out of date (the code is fine, but a doc's statement about it no longer holds): file it as a **Should** (never a Must, since nothing is broken) whose ticket points at `.agents/skills/security-docs/SKILL.md`'s reconcile mode.
+- A **security doc** is the one out of date (the code is fine, but a doc's statement about it no longer holds) and the third shape below does not apply: file it as a **Should** (nothing is broken) whose ticket points at `.agents/skills/security-docs/SKILL.md`'s reconcile mode.
+  A finding that is only a stale citation, with the cited thing unchanged, may instead be ticketed as a build-tier citation correction (`security-docs`' "Citation corrections (no mode)" section).
   The pass never edits the doc itself, the same as it never edits code; bundle it with the run's other Should findings.
+- A **below-tier rewrite** is a surviving `docs/security/` hunk that changes a control, a threat or gap row, an accepted set or a cited mechanism and has no legitimate source.
+  Look for the source in the merged PR's `Security docs:` field and in its Self-review `triggers met:` clause (`security-doc hunks transcribe <source>`).
+  A legitimate source is one of these: the design-exit pass id from the ticket's Structure guidance; the design-tier sub-agent that wrote the hunk as a delta on a build PR (`security-docs`' delta mode); the design-tier fold or reconcile sub-agent; the delta performer on a small-fix lane PR (the original PR's performer resumed, or a fresh design-tier sub-agent); or `citation correction`.
+  A hunk with none of these is a **Must**, even when its wording is accurate against the code.
+  This overrides the Should rule above for that hunk, as `security-docs` says a below-tier edit of that kind is out of bounds.
+  The ticket points at `security-docs`' reconcile mode so a design-tier sub-agent re-derives it, and the Must gets its own ticket, never a bundle.
 
 Name this axis explicitly in each review sub-agent's brief (step 4); a brief that omits it gets a review that skips security entirely.
 Record in the run's archive comment (step 7) which `docs/security/` files were checked.
+The archive comment also notes each small-fix lane PR in the window (`Lane:` line) and the original it fixed; a `resumed` reviewer is graded like any other on the fix.
 
 **Merge-written text is in scope too.** A PR's title and description, the commit messages a squash or merge writes, and each commit's author/committer identity never appear in any file's diff, so step 3 never sees them.
-For every PR in the window, read its title and body and, for its landed commits, each message and identity (`git log --format='%H%n%an <%ae>%n%cn <%ce>%n%B%n---' <sha>..origin/main`, substituting the watermark line's `<sha>`; the `---` line separates commits, since `%B` can contain blank lines), and ask: did any of it disclose something that shouldn't be public (a personal address or name on an author/committer line, not only in a message body), or put a closing keyword next to the wrong issue or PR reference?
+For every PR in the window, read its title and body and, for its landed commits, each message and identity (`git log --format='%H%n%an <%ae>%n%cn <%ce>%n%B%n---' <window>`; the `---` line separates commits, since `%B` can contain blank lines), and ask: did any of it disclose something that shouldn't be public (a personal address or name on an author/committer line, not only in a message body), or put a closing keyword next to the wrong issue or PR reference?
 Grade a finding here like any other; fixing text already on `main` (editing a PR body, a history rewrite) is the project's call, and this pass only files it.
 
 ## Cadence
 
 Run a pass after roughly every 10 PRs merged to `main`, and at least every 2-3 days of active development, whichever comes first.
-The Main Health thread runs this on its own routine (`.agents/skills/watch-main-ci/SKILL.md`, Routine 1), skipping a firing when nothing has merged since the watermark, plus on request near the end of a feature pipeline or remediation epic, and whenever a feature's `Post-merge review pass for <feature>` ticket is unblocked.
+The Main Health thread runs this on its own routine (`.agents/skills/watch-main-ci/SKILL.md`, Routine 1), skipping a firing when `reviewed` already equals `origin/main`, plus on request near the end of a feature pipeline or remediation epic, and whenever a feature's `Post-merge review pass for <feature>` ticket is unblocked.
 Every 5th pass (run number divisible by 5) also runs step 5a's tautological-test sample, behind its own owner gate.
 
-**Find candidate PRs**
+**Find the window**
 
 ```
-repo:forger88/TheForgeStaging is:pr is:merged merged:>WATERMARK-ISO-8601
+python3 scripts/markers.py window
 ```
 
-Substitute the `merged <ISO8601>` timestamp from the watermark line currently recorded on the tracker #60 (step 9 defines its one canonical format).
+It prints the first-parent commits after `reviewed`, oldest first.
 
 ## Procedure
 
 The pass reviews files on current `main`, not PRs, so nothing gets reviewed twice and nothing dead gets reviewed:
 
-1. Run the query above to list PRs merged since the watermark (or, more reliably, first-parent `git log <sha>..origin/main`, substituting the watermark line's own `<sha>`).
+1. Run `python3 scripts/markers.py window` for the commits to review (the same as first-parent `git log <window>`), where `<window>` is `origin/<window>` once `reviewed` exists (`git fetch origin main reviewed`), and `<first>^..origin/main` before then, with `<first>` the window's first line.
    **Resolve each commit in that window to its PR with `scripts/detect_pr_for_commit.py forger88/TheForgeStaging <sha>`, never by parsing its title or message** (a custom squash title with no `(#N)` suffix would read as a bypass).
    It runs the `merge_commit_sha` lookup (`gh api repos/forger88/TheForgeStaging/commits/<sha>/pulls`) and exits 1, flagged, only when no PR matches *and* the committer isn't GitHub's own merge identity (`GitHub <noreply@github.com>`/`web-flow`).
    A flagged commit is a real direct-to-main bypass: file it as its own `needs-decision` finding, never folded silently into this run's window.
    Re-review **every** PR in the window; this pass exists for cross-PR bugs a per-PR review can't see.
-   Then list the pending notes ("Pending reviews" above) that no archive comment has yet covered, and check each noted PR is in the window.
-   Add a noted PR the query missed to the window, unless an earlier run's verdicts already reviewed it, in which case list its note as covered in step 7 without reviewing it again.
-   Review a PR in the window that has no note all the same, post its missing note, and record it as unnoted in step 7.
 2. Build the file set: for every PR in the window, list the files it touched, and take the union across all of them, deduplicated.
    This is the review surface for this run; nothing outside it gets touched.
 3. For each file in that set, run `git blame origin/main` on it and keep only the lines whose blamed commit belongs to one of this run's PRs (cross-reference the commit against `git log origin/main --format='%h %P %s'` for the PR's merge or squash commit).
@@ -118,19 +123,19 @@ The pass reviews files on current `main`, not PRs, so nothing gets reviewed twic
      > A thread cannot switch its own model, which is why the gate stops and reports rather than continuing or switching itself.
      > Running on a model above the mapped one is not a problem: note it in one line and proceed.
    - Give each reviewer: its batch's file list; each file's surviving-line ranges and which PRs contributed each range; the contributing PRs' unresolved review threads for those ranges, to verify independently rather than trust; the MoSCoW definitions, the grading rules and the security axis above, naming the security axis explicitly; for each file in its batch that the artefact map lists, its governing skill and the form-rule sections the row names, naming this check explicitly; an instruction to review each file exactly once, covering every surviving line and crediting each finding to the PRs whose lines it falls in; an instruction to confirm every finding is still present on current `origin/main`, cite file and line, and include a repro where feasible; and an instruction not to post anything or edit any code.
-   - If no sub-agent dispatch is available, don't silently substitute a single-session partial pass: the archive comment says exactly which files and subsystems were covered and which were left, and the watermark doesn't advance past the uncovered portion.
-   - **Merge-written text is its own batch**, since it isn't file-scoped and splitting it would review it several times over: one review-tier reviewer gets every in-window PR's title and body plus `git log --format='%H%n%an <%ae>%n%cn <%ce>%n%B%n---' <sha>..origin/main` (substituting the watermark line's `<sha>`), the security axis's merge-written-text question, naming author and committer identity explicitly, not only the message body, and the same MoSCoW and grading rules.
+   - If no sub-agent dispatch is available, don't silently substitute a single-session partial pass: the archive comment says exactly which files and subsystems were covered and which were left, and step 9 pushes nothing.
+   - **Merge-written text is its own batch**, since it isn't file-scoped and splitting it would review it several times over: one review-tier reviewer gets every in-window PR's title and body plus `git log --format='%H%n%an <%ae>%n%cn <%ce>%n%B%n---' <window>`, the security axis's merge-written-text question, naming author and committer identity explicitly, not only the message body, and the same MoSCoW and grading rules.
    - **Dispatch each batch against its own private worktree**, never the thread's shared checkout, whenever a local full-suite run or another batch might be running there.
-   - **The window can grow mid-run.** Before filing or advancing the watermark, re-fetch and compare the window with what every batch actually covered.
-     Either check a small, well-understood gap directly, or leave substantial newly merged PRs for the next pass; either way, never advance the watermark past a PR no batch covered.
+   - **The window can grow mid-run.** Before filing or advancing `reviewed`, re-fetch and compare the window with what every batch actually covered.
+     Either check a small, well-understood gap directly, or leave substantial newly merged PRs for the next pass; either way, never advance `reviewed` past a PR no batch covered.
      When a finding might already be fixed by a newly merged PR, re-verify against the live `origin/main` tip before filing.
 5. Before filing, spot-check every Must and a sample of Shoulds against the code.
    When `main` is red, run the one test that covers the finding by itself before briefing reviewers on it; a single test run in isolation can implicate a different test than a fuller run does.
 
 5a. **Tautological-test sample (every 5th pass).** Runs only when this pass's run number is a multiple of 5; otherwise the archive comment says "5a: not due".
-    This step never gates or delays the watermark, and a declined or partial sample doesn't make the pass partial.
+    This step never gates or delays `reviewed`, and a declined or partial sample doesn't make the pass partial.
 
-    1. **Select the sample.** List the test files added or modified in the window (`git diff --name-only --diff-filter=AM <watermark>..origin/main` filtered to the project's test directories).
+    1. **Select the sample.** List the test files added or modified in the window (`git diff --name-only --diff-filter=AM <window>` filtered to the project's test directories).
        Map each changed test file to the production module it covers (by naming convention, or by running that test file alone under coverage and taking the module with the most covered lines).
        Rank modules by test lines changed in the window and take **up to 3 modules**, including at least one per language when the window changed tests in more than one.
        An empty diff means "5a: no tests changed in window".
@@ -153,27 +158,48 @@ The pass reviews files on current `main`, not PRs, so nothing gets reviewed twic
        Add a "5a sample" block to the archive comment: modules, tool and version, mutants generated, killed, survived and timed out per module, wall time, and findings with ticket links.
 
 6. File the findings, bundled by theme rather than one ticket per finding:
-   - **Must findings each get their own ticket**, kept apart from any bundle, so they stay fast to pick up.
+   - **Must findings each get their own ticket**, kept apart from any bundle, so they stay fast to pick up, and every Must and Should ticket goes ahead of feature work (`.forge/orchestration.md`).
    - **Should findings are grouped by file or feature area into one ticket per theme for this run.** A theme is whatever natural grouping the run's batches produced; don't split a theme just to keep tickets small.
    - **A genuine open design question with no fix sketch gets its own `needs-decision` ticket for the owner**, instead of a bundle or a Could one-liner; the owner decides whether it is addressed or parked as a `deferred-arch-finding` under the architecture-findings epic #343 (`.forge/post-merge-review.md`, SDLC-039).
-   - **If an open sub-issue already covers the same feature area, add the new findings to it as a comment** instead of opening a new ticket.
-   - Otherwise, create a new sub-issue under the tracker #60, per Must or per theme, labelled `ready-for-build` or `ready-for-structure` per `docs/agents/triage-labels.md`'s routing criteria (on any doubt, `ready-for-structure`).
+   - **If an open finding ticket already covers the same feature area, add the new findings to it as a comment** instead of opening a new ticket; the comment carries its own marker (below), since a ticket's severity is the highest marker on it.
+   - Otherwise, create a new issue per Must or per theme, labelled `post-merge-finding` and `ready-for-build` or `ready-for-structure` per `docs/agents/triage-labels.md`'s routing criteria (on any doubt, `ready-for-structure`). Do not link it as a sub-issue of the tracker.
+   - **Every finding ticket's body opens with `<!-- post-merge-finding severity=<must|should> against=<sha> -->`**, `against` being the oldest commit in the window the finding was raised against, so `review-clean` can tell what blocks it.
+     Step 5a's findings and the merge-written-text batch's findings count too; a stage 8 finding or a builder's out-of-scope gap carries no such marker and is outside `review-clean`.
+     A parked Should (`hanging` or a `deferred-` label) stops blocking; a parked Must still blocks.
+     GitHub records no commit when a PR's closing keyword closes a ticket, so `advance-review-clean` derives the fix from the merged PR's own `Ticket:` line and its immutable squash commit message the next time it runs (TheForge's ADR-0017, decision 4), caching it as the same comment; a ticket closed by hand after its fix merged, or one whose merged PR's `Ticket:` line does not claim it, still takes `record-fix <PR> --issue <n>`.
+     The comment `<!-- post-merge-fix sha=<sha> -->` from a trusted author is what `review-clean` reads, and a closing commit on the `closed` event (a direct push to `main`) still counts.
+     A closed finding the owner waived needs no fix: a comment from a trusted author (`OWNER`, `MEMBER` or `COLLABORATOR`), posted after the last reopen, that quotes the accepted waiver option the owner chose, or says a waiver was accepted on a decision card id, stops it blocking, with no record step and no extra ticket.
+     A Must closed as a duplicate keeps blocking until a trusted comment `<!-- post-merge-duplicate-of #<n> -->` names its original, and then only when that original is a finding closed with a fix on `main` that lands after the duplicate's own commit, which the duplicate takes (a duplicate with a fix of its own keeps it), or one that itself still blocks from a commit at or behind the duplicate's own.
+     An unnamed, non-finding, parked or closed-without-a-fix-and-not-blocking original covers nothing, so the duplicate keeps holding `review-clean`; a Should closed as a duplicate never blocks, as for one closed as not planned.
    - Every Must or Should ticket asks for the fix PR's `Evidence:` line to list by name the other members of the finding's class it checked, and the source that list came from (the code that handles the cases, or the list, schema or specification that defines them), not only the examples the ticket names.
+   - **Check each finding for a forge-owned file** (`.forge/forge-overrides.md`): if its fix touches one, the ticket asks for a local fix, a logged override entry and an upstream back-port ticket filed alongside, with no "blocked by" edge on the upstream work (`.forge/post-merge-review.md`, "A finding is fixed where it was found").
+     A finding with no live effect in the project is graded Could, not Should.
+     A ticket waits on upstream only as that section allows, and its decision card says that waiting keeps `review-clean` where it is.
    - Could and Won't findings never get their own ticket; they go only in this run's archive comment as one-liners.
    - **Two or more filed findings with the same shape** (the same kind of mistake, wherever it sits): as well as filing them, name the skill whose instructions could carry a rule against that shape (the skill that wrote, reviewed or merged the code the shape recurred in), and put one decision card per shape to the owner naming that skill: "Strengthen `<skill>`" against "No, the tickets cover it".
      Put a principle forward instead, with the same card shape, only when no skill can plausibly carry the rule — the shape isn't about following a procedure a skill directs, but a standing fact about the codebase or domain itself — and say why on the card.
      If `docs/principles.md` already has a principle the shape breaks, ask instead whether that principle's enforcement should be tightened, the same as before.
      A yes to "Strengthen" is queued as a `ready-for-build` ticket whose build edits that skill's own file; a yes to "Add it as a principle" is queued the same way through `domain-modeling`. This procedure never edits a skill file or `docs/principles.md` itself.
-7. Post one comment on the tracker #60 for the run: the per-PR verdicts (its verdict and which sub-issue it fed), the pending notes it covered and any it left pending, any in-window PR that had no note, the Could and Won't list, any same-shape card from step 6 with the owner's answer once given, which `docs/security/` files the security axis checked, and a **Reviewers** block.
+7. After step 9's pushes, post one comment on the tracker #60 for the run, so it records what the markers actually reached: the per-PR verdicts (its verdict and which finding ticket it fed), the Could and Won't list, any same-shape card from step 6 with the owner's answer once given, which `docs/security/` files the security axis checked, and a **Reviewers** block.
    The Reviewers block has one row per batch, naming the subsystem (or "merge-written text" for that batch), the sub-agent's id, its tier, and the model it reported running on; this is the only place that detail lives, never the issue body.
-   Lead the comment with the marker `<!-- post-merge-review-archive covered=<PR number>,<PR number>,... -->`, listing every PR this run marks covered (those with a verdict in this run, plus any already-reviewed note re-covered per "Pending reviews"), never those left pending or with no note.
-   `queue-sweep` check 11(a) reads it to tell an archive comment from any other tracker comment (a pending note, or `watch-main-ci` Routine 2's missing-script note) and to check a specific PR's note against it.
+   Lead the comment with the marker `<!-- post-merge-review-archive reviewed=<sha> review-clean=<sha|none> covered=<PR number>,<PR number>,... -->` with full 40-character shas, naming the commit `reviewed` reaches, what `review-clean` reached, and every PR with a verdict in this run.
+   `queue-sweep` reads it to tell an archive comment from any other tracker comment (such as `watch-main-ci` Routine 2's missing-script note) and to check each marker against its logged row.
    Save any repro script written to confirm a finding in the working folder (the harness's shared project folder), under a per-run directory.
-8. Comment once on each merged PR that has Must or Should findings, pointing to its sub-issue.
-9. Update the **watermark** to `**Watermark:** <sha> (PR #<n>, merged <ISO8601>)`, the canonical line every other step and file reads, carrying commit, PR number and merge timestamp together.
+8. Comment once on each merged PR that has Must or Should findings, pointing to its finding ticket.
+9. Advance the markers, in this order, each with the helper and never by hand:
+   `python3 scripts/markers.py push reviewed <sha>` with the newest commit of the window (the run covered all of it), then `python3 scripts/markers.py advance-review-clean`, then `python3 scripts/markers.py advance-clean-green`.
    Append one row to the **run log** table in the tracker's body linking to this run's archive comment.
-   Mark a PR covered once every surviving line it contributed has been reviewed in this or an earlier run, or superseded by a later commit.
-   **A run that did not cover its whole window must not advance the watermark**; it still appends its run log row, marked partial, so the gap is visible.
+   **A run that did not cover its whole window pushes no marker**; it still appends its run log row, marked partial, so the gap is visible.
+   A refused or failed push is reported to the owner, who recovers it (`.agents/skills/watch-main-ci/SKILL.md`, "Recovery when a marker push is refused").
+   Each `REVIEW-CLEAN-BLOCKED #<n>` line these commands log goes into the run's archive comment (step 7) and into the report to the owner, which asks which merged PR fixed each ticket.
+   When a person names the PR for a blocked ticket, Main Health runs `python3 scripts/markers.py record-fix <PR> --issue <n>` from a checkout of freshly fetched `origin/main`, then `advance-review-clean` and `advance-clean-green` again, and reports the outcome tokens.
+   When a blocked ticket is a `needs-decision` finding that the owner decided and separate follow-up tickets implemented, a person names those follow-ups instead of a PR.
+   Main Health then runs `python3 scripts/markers.py record-decided-via <n> --via <a>[,<b>...]` from a checkout of freshly fetched `origin/main`, then `advance-review-clean` and `advance-clean-green` again, and reports the outcome tokens.
+   The finding resolves only once every named follow-up is closed with its fix on `main`, by a commit or by a merged PR whose `Ticket:` line and squash message both close it; a stalled or superseded follow-up is handled by posting a new decided-via comment naming only the follow-ups that actually did the work.
+   A person here is the owner speaking in Main Health's thread, or a comment on the ticket from an `OWNER`, `MEMBER` or `COLLABORATOR` account.
+   Main Health never picks the PR or follow-ups itself, even when a PR's title or `Ticket:` line names the ticket, because the person's naming replaces the closing-keyword evidence the merge did not leave.
+   A `FIX-REFUSED` or `DECIDED-VIA-RECORD-FAILED` is reported back to the person verbatim and the ticket keeps blocking.
+   This sub-step applies whenever a blocked line appears, in a scheduled run or at a person's ask, not only once per run.
 
 ## A repeat offender becomes a self-review pattern
 
@@ -184,11 +210,7 @@ When a pattern recurs across rotations of the Main Health thread, it is also not
 
 ## Keeping the tracker tidy
 
-The tracker's native sub-issue list is the source of truth for what's open and closed; don't duplicate it in the body.
-The body carries only the watermark, the procedure pointer and the run log index; pending notes and each run's detail go in comments, and findings are sub-issues, so never add a per-PR or per-finding table to the body.
-
-If the tracker approaches the platform's sub-issue limit, move its closed sub-issues to an archive issue (titled `Post-merge review archive <n>`) to free room, and open the next archive issue once the current one fills.
-Record the current archive issue's number in the tracker's body.
+The tracker's body carries only the procedure pointer and the run log index; each run's detail goes in its archive comment, and findings are labelled issues, so never add a per-PR or per-finding table to the body.
 
 ## Operational safety rules
 

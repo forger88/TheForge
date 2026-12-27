@@ -11,7 +11,7 @@ What a generated project gets:
 - **Security docs that stay current.** A threat-model skeleton plus a `security-docs` skill with bootstrap, delta and reconcile modes.
 - **Capability tiers.** Work is matched to the judgement it needs (design-tier, review-tier, build-tier, mechanical-tier), not to a model name, so the process runs on any agent harness.
 - **A software development lifecycle document** with numbered `SDLC-NNN` statements the owner controls, and the skills, rules and reference docs that implement it.
-- **Mechanical guards** shipped as pre-commit hooks: branch names, module and function size caps, a dead-code ratchet, a no-snapshot-test ban and a one-sentence-per-line check for the forge-owned rule files.
+- **Mechanical guards** shipped as pre-commit hooks: module and function size caps, a dead-code ratchet, a no-snapshot-test ban and a one-sentence-per-line check for the forge-owned rule files.
 - **A document/diagram build** (opt-in, via the `doc-build-setup` skill): a manifest-driven pipeline (`docs/tools/document_build.py`, `docs/tools/document-build.json`) that renders Markdown sources, with inline D2 and Mermaid diagrams, to `.pdf` and `.pptx`, plus a `workflow_dispatch`-only CI job to build them.
 
 ## Using it
@@ -66,10 +66,15 @@ Every other file the template ships (skills, CI workflows, pre-commit hooks, the
 
 ## Where to start in a generated project
 
-`template/instructing-agents.md` ships into every generated project as `instructing-agents.md` at its own root; read it there first once you've generated or adopted a project.
+`template/instructing-agents.md.jinja` ships into every generated project as `instructing-agents.md` at its own root; read it there first once you've generated or adopted a project.
 It explains how to drive the agents, how work is requested and parked, and what the agents will ask of you. It points at `scripts/project_init_checklist.md` for the repository settings Copier cannot set for you.
 From there, that project's own `CLAUDE.md` is the entry point for its day-to-day rules, and `docs/agents/skills-index.md` is the generated, one-line-per-entry index of every skill and reference doc it ships with — use it to find the skill for a given task rather than browsing `.agents/skills/` by hand.
 `forge-sync` is the skill that pulls later TheForge improvements into an already-generated or newly adopted project, wrapping `copier update`.
+
+## Limits
+
+- **No server-side protection for `main` or release tags in this repository.** The review gate, neutrality checks and merge-text scan are rules a push credential can skip ([`docs/security/threat-model.md`](docs/security/threat-model.md) §10, T3).
+- **The coordinator-core reload proof's `origin/main` sha is self-reported.** Nothing verifies the fetch it quotes a sha for (§10, T32).
 
 ## Layout of this repository
 
@@ -77,7 +82,7 @@ From there, that project's own `CLAUDE.md` is the entry point for its day-to-day
 |---|---|
 | `copier.yml` | The Copier questions and settings. Content is rendered from `template/`. |
 | `template/` | Everything a generated project receives. |
-| `template/instructing-agents.md` | The first-time reader's guide to a generated project; lands at that project's own root, forge-owned (refreshed by `copier update`). |
+| `template/instructing-agents.md.jinja` | The first-time reader's guide to a generated project; lands at that project's own root, forge-owned (refreshed by `copier update`). |
 | `docs/adr/` | TheForge's own architecture decisions (not the generated project's). |
 | `docs/release-notes.md` | TheForge's own release notes, one section per release, committed ahead of each tag. |
 | `CLAUDE.md`, `AGENTS.md` | Instructions for agents working on TheForge itself. |

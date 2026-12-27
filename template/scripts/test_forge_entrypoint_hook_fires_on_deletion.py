@@ -64,9 +64,10 @@ def _hook_block(text: str, hook_id: str) -> str:
     # doc-comment, not this one's -- left in, a neighbour's prose (which may
     # itself legitimately say "always_run", as skills-lock's does) would
     # leak into this block and defeat an always_run presence/absence check.
-    while end > start + 1 and (not lines[end - 1].strip() or lines[end - 1].strip().startswith("#")):
+    while end > start + 1 and (not lines[end - 1].strip() or lines[end - 1].strip().startswith(("#", "{%"))):
         end -= 1
-    return "\n".join(lines[start:end])
+    # The template's one Jinja expression here is the multi-repo gate, empty in a single-repo render.
+    return "\n".join(lines[start:end]).replace("{{ primary_only }}", "")
 
 
 def _init_git_repo(root: Path) -> None:
@@ -84,10 +85,11 @@ def _build_forge_entrypoint_fixture(root: Path, hook_block: str) -> None:
     _init_git_repo(root)
     _write(root / "CLAUDE.md", "# Working on example\n\n@.forge/entrypoint.md\n\n## This project's own rules\n")
     _write(root / "AGENTS.md", "Read .forge/entrypoint.md and every file it imports.\n")
-    _write(root / ".forge" / "entrypoint.md", "Framing sentence.\n\n@.forge/review-gate.md\n")
+    _write(root / ".forge" / "entrypoint.md", "Framing sentence.\n\n@review-gate.md\n")
     _write(root / ".forge" / "review-gate.md", "The review gate rule.\n")
     (root / "scripts").mkdir(parents=True, exist_ok=True)
-    shutil.copy(SCRIPTS_DIR / "check_forge_entrypoint.py", root / "scripts" / "check_forge_entrypoint.py")
+    for name in ("check_forge_entrypoint.py", "forge_values.py"):
+        shutil.copy(SCRIPTS_DIR / name, root / "scripts" / name)
     _write(root / ".pre-commit-config.yaml", f"repos:\n  - repo: local\n    hooks:\n{hook_block}\n")
     env = clean_git_env()
     subprocess.run(["git", "add", "."], cwd=root, check=True, env=env)
@@ -127,7 +129,7 @@ def _build_forge_overrides_log_fixture(root: Path, hook_block: str) -> None:
     _write(root / "docs" / "forge-overrides.md", "# Overrides\n\n## Overrides\n")
     _write(root / ".forge" / "a.md", "upstream\n")
     (root / "scripts").mkdir(parents=True, exist_ok=True)
-    for name in ("check_forge_overrides_log.py", "_git_subprocess.py", "bootstrap.py"):
+    for name in ("check_forge_overrides_log.py", "_git_subprocess.py", "bootstrap.py", "forge_values.py"):
         shutil.copy(SCRIPTS_DIR / name, root / "scripts" / name)
     env = clean_git_env()
     blob = subprocess.run(

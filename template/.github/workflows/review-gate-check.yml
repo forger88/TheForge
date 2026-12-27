@@ -33,6 +33,38 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ github.event.pull_request.base.sha }}
+      - name: Name the primary repo, in the companion role
+        # A companion holds no `.forge/`: the checker reads the primary's
+        # model-tiers file and donated list from a primary checkout. The role
+        # and `primary_repo` come from the base checkout's values file, never
+        # the PR head, and `forge_values.py` validates both (an unknown role
+        # or a malformed or absent `primary_repo` in a companion fails the
+        # step); a single or primary repo skips.
+        id: primary
+        run: |
+          role=$(python3 scripts/forge_values.py role)
+          if [ "$role" = "companion" ]; then
+            repo=$(python3 scripts/forge_values.py get-repo primary_repo)
+            echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check out the primary repo's main
+        # `PRIMARY_READ_TOKEN` (optional repo secret: a read-only token for the
+        # primary repo alone) reaches a private primary. A fork PR gets no
+        # secrets for a plain `pull_request` trigger, so the token falls back
+        # to the job's own, which cannot read a private primary, and this
+        # step fails closed there. The credential is not persisted in the
+        # checkout, and no later step runs code from it.
+        if: steps.primary.outputs.repo != ''
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ steps.primary.outputs.repo }}
+          ref: main
+          path: .primary-checkout
+          token: ${{ secrets.PRIMARY_READ_TOKEN || github.token }}
+          persist-credentials: false
+      - name: Point the checker at the primary checkout
+        if: steps.primary.outputs.repo != ''
+        run: echo "FORGE_PRIMARY_ROOT=$GITHUB_WORKSPACE/.primary-checkout" >> "$GITHUB_ENV"
       - name: Write the PR body and changed-file list
         # The REST "list pull request files" endpoint, paginated with --paginate,
         # not `gh pr diff --name-only`: the diff endpoint truncates on a large
@@ -46,12 +78,20 @@ jobs:
         run: |
           gh pr view "$PR_NUMBER" --json body -q .body > /tmp/pr_body.txt
           gh api "repos/$REPO/pulls/$PR_NUMBER/files" --paginate --jq '.[].filename' > /tmp/pr_files.txt
+          # The diff lets the checker match threat-model rows by changed identifier as well as by path. The
+          # endpoint refuses a very large diff; an empty file then leaves the path match on the full list.
+          gh api "repos/$REPO/pulls/$PR_NUMBER" -H "Accept: application/vnd.github.diff" > /tmp/pr.diff \
+            || { echo "could not fetch the PR diff; threat-model rows are matched by path only" >&2; : > /tmp/pr.diff; }
       - name: "Check the PR body's template fields, and its Review: field against the review gate"
-        run: python3 scripts/check_review_gate.py /tmp/pr_body.txt /tmp/pr_files.txt
+        # HEAD_REF is the head branch only for a same-repo head, so a fork's branch name never earns the
+        # donation exemption. It reaches the checker through `env:`, never interpolated into `run:`.
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref || '' }}
+        run: python3 scripts/check_review_gate.py /tmp/pr_body.txt /tmp/pr_files.txt --head-ref "$HEAD_REF" --diff /tmp/pr.diff
       - name: Check the SDLC wording hold and integrator steps, if the answers file changed
         # Triggered by `.copier-answers.yml` appearing in the file list, not
-        # by the lifecycle doc's own presence there (docs/security/threat-model.md,
-        # T15): the doc is fetched unconditionally once triggered. `_src_path`
+        # by the lifecycle doc's own presence there (the threat model's lifecycle-doc
+        # wording control): the doc is fetched unconditionally once triggered. `_src_path`
         # is read from the PR's BASE answers file, never head -- a sync PR's
         # own head file is attacker-controlled. A clone or fetch failure, or
         # an unresolvable `_commit`, fails this step closed (bash's default

@@ -39,5 +39,6 @@ What `python3 scripts/check_coordinator_core.py notes <live> <new>` reports:
 
 In a multi-member project, the project instructions carry the coordinator-core snippet (`docs/agents/coordinator-core-snippet.md`) from the lead repo, and the drift check in the start-of-session self-check audits it.
 The lead is named on the owner's `Lead repo:` line; with none, ask the owner.
+A companion repo of a multi-repo project is never the lead, because it holds no coordinator core: a coordinator serving one such project leads from its primary repo, and the owner's `Lead repo:` line names that repo.
 Each member's own skills and rules govern work in that member; the coordinator-core file it loads is the lead's.
 If a member's coordinator-scoped rules contradict the lead's, file one `needs-decision` ticket in the lead repo unless one is already open for that member and section, and follow the lead's text meanwhile.

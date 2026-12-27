@@ -17,7 +17,7 @@ This file is the one copy of the checklist. `instructing-agents.md` explains the
 - [ ] **The numbers are rendered into the rule files.**
   Run `copier recopy --trust --skip-tasks --defaults --overwrite` once, straight after bootstrap and before any local edits.
 - [ ] **The overrides manifest matches the recopied files.**
-  Run `python3 scripts/bootstrap.py --refresh-manifest`, which rewrites `forge-manifest.json` from a render of the current answers, then commit the recopied files and the manifest together.
+  Run `python3 scripts/bootstrap.py --refresh-manifest`, which rewrites `forge-manifest.json` from a render of the current answers, then commit the recopied files and the manifest together with a `### `forge-manifest.json`` entry in `docs/forge-overrides.md` saying what moved and why.
   Skipping it leaves the overrides-log hook failing every commit, since the recopy changed files the first manifest recorded without the tracker numbers.
 - [ ] **Workflows are manual-dispatch only.**
   Every file under `.github/workflows/` triggers on `workflow_dispatch` alone; the bootstrap script checks the local copies.

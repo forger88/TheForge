@@ -9,6 +9,10 @@ Idempotent: existing labels are updated in place, existing trackers are found by
 exact title and reused, and tracker numbers already recorded in
 `.copier-answers.yml` are verified rather than recreated.
 
+In a companion repository (`forge-values.yml` says `role: 'companion'`) the repository comes from that file, the tracker
+numbers are read from and written to its `*_ref` keys as `#<n>`, and `.copier-answers.yml` is never touched;
+`--from-copier` and `--refresh-manifest` do not apply there.
+
 Under `--from-copier` it also writes `forge-manifest.json` (upstream's render at `_commit`, the record
 `check_forge_overrides_log.py` judges edits against) from a fresh `--skip-tasks` render, whatever
 the token; any failure there is a printed warning with the manual remedy, never a non-zero exit.
@@ -52,10 +56,12 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import forge_values  # noqa: E402
 from _git_subprocess import clean_git_env, looks_like_flag  # noqa: E402
 
 API = "https://api.github.com"
 ANSWERS = Path(".copier-answers.yml")
+VALUES = Path(forge_values.VALUES_FILE)
 MANIFEST = Path("forge-manifest.json")
 RENDER_TIMEOUT = 600
 
@@ -83,16 +89,17 @@ LABELS = {
     "deferred-accepted-risk": ("bfbfbf", "Known risk the owner decided to accept, not fix (owner only)"),
     "future": ("c5def5", "Owner-deferred idea awaiting a scoping pass"),
     "deferred-arch-finding": ("f9d0c4", "Review-pass finding parked on priority"),
+    "post-merge-finding": ("fbca04", "Filed by a post-merge review run; blocks review-clean until fixed"),
 }
 
 STANDING = "This is a standing tracker: it keeps accepting sub-issues and is never closed, whatever its completion reads."
 TRACKERS = {
     "post_merge_review_tracker": ("Post-merge review tracker", (
-        "Holds the post-merge review's pending notes (a comment per merged PR not yet reviewed), watermark and run log; "
-        "the procedure is "
+        "Holds the post-merge review's run log, one archive comment per run; the watermark is the `reviewed` marker branch, "
+        "and findings are issues labelled `post-merge-finding`. The procedure is "
         "`.agents/skills/post-merge-review/SKILL.md`.\n\n" + STANDING + "\n\n"
-        "**Watermark:** none yet (no PRs reviewed).\n\n**Current archive issue:** none yet.\n\n## Run log\n\n"
-        "| Run | Window (merged) | PRs checked | Must | Should | Sub-issues | Archive |\n|---|---|---|---|---|---|---|\n")),
+        "## Run log\n\n"
+        "| Run | Window (merged) | PRs checked | Must | Should | Findings | Archive |\n|---|---|---|---|---|---|---|\n")),
     "deferred_ideas_epic": ("Deferred ideas", (
         "Collects `future` ideas the owner raised and deferred. Starting the feature pipeline on one detaches it "
         "from this epic and removes `future` (`docs/agents/triage-labels.md`, \"Parking labels\").\n\n" + STANDING)),
@@ -110,6 +117,15 @@ TRACKERS = {
         "evidence (SDLC-099) in every environment, including ones whose GitHub proxy refuses commit-status writes; "
         "a best-effort commit status is posted alongside it where that write is allowed. The procedure is "
         "`.agents/skills/watch-main-ci/SKILL.md`, Routine 2.\n\n" + STANDING)),
+}
+
+# The forge-values.yml key that holds each tracker's number in a companion repository.
+REF_KEYS = {
+    "post_merge_review_tracker": "pmr_ref",
+    "deferred_ideas_epic": "ideas_ref",
+    "hanging_epic": "hanging_ref",
+    "arch_findings_epic": "arch_ref",
+    "local_full_suite_evidence_tracker": "lfs_ref",
 }
 
 
@@ -156,12 +172,13 @@ def read_answers() -> dict[str, str]:
     return parse_answers(ANSWERS.read_text())
 
 
-def write_answer(key: str, value: str) -> None:
-    text = ANSWERS.read_text()
+def write_answer(key: str, value: str, path: Path | None = None) -> None:
+    path = path or ANSWERS
+    text = path.read_text()
     line = f"{key}: '{value}'"
     pattern = re.compile(rf"^{key}:.*$", re.M)
     text = pattern.sub(line, text) if pattern.search(text) else text.rstrip("\n") + f"\n{line}\n"
-    ANSWERS.write_text(text)
+    path.write_text(text)
 
 
 class Refused(Exception):
@@ -339,7 +356,7 @@ def manual_dispatch_only() -> list[str]:
     return offenders
 
 
-def print_checklist(repo: str, numbers: dict[str, str], dry_run: bool) -> None:
+def print_checklist(repo: str, numbers: dict[str, str], dry_run: bool, companion: bool = False) -> None:
     # scripts/project_init_checklist.md is the one copy of the manual steps;
     # this reports only what this run actually did, which that static file can't know.
     mark = "[dry-run]" if dry_run else "[x]"
@@ -347,10 +364,11 @@ def print_checklist(repo: str, numbers: dict[str, str], dry_run: bool) -> None:
     print("\nWhat this run did:")
     print(f"  {mark} triage labels created or confirmed ({len(LABELS)})")
     for key, (title, _) in TRACKERS.items():
-        print(f"  {mark} {title}: #{numbers.get(key, '?')} recorded in {ANSWERS}")
+        print(f"  {mark} {title}: #{numbers.get(key, '?')} recorded in {VALUES if companion else ANSWERS}")
     print(f"  {'[ ]' if offenders else '[x]'} every workflow is manual-dispatch only" + (f": fix {', '.join(offenders)}" if offenders else ""))
-    print("  [ ] re-render with the tracker numbers: copier recopy --trust --skip-tasks --defaults --overwrite")
-    print("  [ ] then refresh the overrides manifest: python3 scripts/bootstrap.py --refresh-manifest")
+    if not companion:
+        print("  [ ] re-render with the tracker numbers: copier recopy --trust --skip-tasks --defaults --overwrite")
+        print("  [ ] then refresh the overrides manifest: python3 scripts/bootstrap.py --refresh-manifest")
     print("\nFor the manual steps this script has no permission to do (repository settings,")
     print("harness follow-ups, stage 0), see scripts/project_init_checklist.md.")
 
@@ -406,6 +424,33 @@ def write_initial_manifest(run=subprocess.run, overwrite: bool = False) -> bool:
     return True
 
 
+def _target(args: argparse.Namespace) -> tuple[bool, str, dict[str, str]] | int:
+    """The (companion, repo, recorded tracker numbers) this run works on, or the exit code when the run ends here."""
+    try:
+        companion = forge_values.role(VALUES.parent) == "companion"
+    except ValueError as err:
+        if args.from_copier:
+            print(f"Skipping bootstrap: {err}")
+            return 0
+        sys.exit(str(err))
+    if not companion:
+        if not ANSWERS.exists():
+            sys.exit(f"{ANSWERS} not found: run this from the generated project's root.")
+        if args.refresh_manifest:
+            return 0 if write_initial_manifest(overwrite=True) else 1
+        if args.from_copier and not args.dry_run:
+            write_initial_manifest()
+        answers = read_answers()
+        return False, args.repo or f"{answers.get('repo_owner')}/{answers.get('repo_name')}", answers
+    if args.from_copier or args.refresh_manifest:
+        sys.exit("--from-copier and --refresh-manifest do not apply in a companion repository: it has no copier answers or manifest.")
+    values = forge_values.read_values(VALUES.parent, required=True)
+    repo = args.repo or f"{values.get('repo_owner')}/{values.get('repo_name')}"
+    if problem := forge_values.repo_ref_problem(repo):
+        sys.exit(f"repository {repo!r}: {problem}")
+    return True, repo, {key: values.get(ref, "").removeprefix("#") for key, ref in REF_KEYS.items()}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
@@ -430,19 +475,15 @@ def main() -> int:
         help="rewrite forge-manifest.json from a render of the current answers, then stop (after the recopy that records tracker numbers)",
     )
     args = parser.parse_args()
-    if not ANSWERS.exists():
-        sys.exit(f"{ANSWERS} not found: run this from the generated project's root.")
-    if args.refresh_manifest:
-        return 0 if write_initial_manifest(overwrite=True) else 1
-    if args.from_copier and not args.dry_run:
-        write_initial_manifest()
-    answers = read_answers()
-    repo = args.repo or f"{answers.get('repo_owner')}/{answers.get('repo_name')}"
+    target = _target(args)
+    if isinstance(target, int):
+        return target
+    companion, repo, answers = target
     token = os.environ.get("GITHUB_TOKEN")
     if not token and not args.dry_run:
         print("GITHUB_TOKEN is not set, so nothing was created on GitHub.")
         print("Create the repository, then run: GITHUB_TOKEN=<fine-grained token> python3 scripts/bootstrap.py")
-        print_checklist(repo, {k: answers.get(k) or "?" for k in TRACKERS}, dry_run=True)
+        print_checklist(repo, {k: answers.get(k) or "?" for k in TRACKERS}, dry_run=True, companion=companion)
         return 0
     gh = GitHub(token, repo, args.dry_run)
     try:
@@ -472,8 +513,11 @@ def main() -> int:
         sys.exit(message)
     if not args.dry_run:
         for key, number in numbers.items():
-            write_answer(key, number)
-    print_checklist(repo, numbers, args.dry_run)
+            if companion:
+                write_answer(REF_KEYS[key], f"#{number}", VALUES)
+            else:
+                write_answer(key, number)
+    print_checklist(repo, numbers, args.dry_run, companion)
     return 0
 
 

@@ -16,16 +16,19 @@
 #                            per-step table) on the tracker named by local_full_suite_evidence_tracker
 #                            in .copier-answers.yml; try a commit status per step plus an aggregate
 #                            `local-full-suite` status on HEAD (none on a SKIP run); and on a fully
-#                            clean run whose sha still matches origin/main's current head, fast-forward
-#                            refs/heads/green to it (needs an authenticated `gh` and a clean working
-#                            tree; a non-fast-forward rejection or a platform policy block (e.g. GH007)
-#                            is logged as GREEN-PUSH-REFUSED, any other push failure as GREEN-PUSH-FAILED,
-#                            and a sha mismatch as GREEN-PUSH-SKIPPED-STALE; never force-pushed, SDLC-109)
+#                            clean run, fast-forward refs/heads/green to it through `scripts/markers.py push green` when it is
+#                            on origin/main and ahead of green (needs a clean working tree; a
+#                            non-fast-forward rejection or a platform policy block (e.g. GH007) is
+#                            logged as GREEN-PUSH-REFUSED, any other push failure as GREEN-PUSH-FAILED,
+#                            a commit off main or not ahead of green as GREEN-PUSH-SKIPPED-STALE;
+#                            never force-pushed, so green only moves forward, SDLC-109)
 #   LOCAL_FULL_SUITE_LOCK_DIR  the private directory holding the lock (default
 #                            /var/tmp/theforgestaging-local-full-suite)
 # Exit codes: 0 every step that ran passed, 1 a step failed or the run was refused,
 #   75 another run holds the lock.
 set -uo pipefail
+# A scheduled pass must not skip check-render's document-consistency step for want of a doc tool.
+export FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS=1
 
 # Fixed rather than under $TMPDIR: sessions on one machine set different TMPDIRs, and the lock
 # must be the same file for every one of them.
@@ -84,8 +87,8 @@ LOG_DIR="${2:-${LOCAL_FULL_SUITE_LOG_DIR:-.scratch/local-full-suite}}"
 # its owner account in a hand-written file, the same reason scripts/check_review_gate_local.sh is).
 REPO="$(git remote get-url origin | sed -E 's#^(https://[^/]+/|git@[^:]+:)##; s/\.git$//')"
 TRACKER="$(sed -n "s/^local_full_suite_evidence_tracker: '\{0,1\}\([0-9]*\)'\{0,1\}$/\1/p" .copier-answers.yml)"
-# Meaningless on a checkout of main: it checks the current branch's name.
-SKIP_ALWAYS="check-branch-name,no-issue-refs-commit-msg,denylist-commit-msg"
+# Meaningless on a checkout of main: they read a commit message.
+SKIP_ALWAYS="no-issue-refs-commit-msg,denylist-commit-msg"
 
 private_dir_ok local-full-suite "$LOCK_DIR" "$(id -u)" || exit 1
 exec 9>>"$LOCK_FILE" || exit 1
@@ -194,30 +197,9 @@ if [ "$skipped_any" = "0" ]; then
     post_evidence pass
     post_status local-full-suite success "all steps passed"
     if [ "$publish" = "1" ]; then
-      # A run from a HEAD already behind origin/main can never fast-forward green once it moves
-      # there, so only push when this run's sha is still origin/main's current head.
-      if ! fetch_err="$(git fetch origin main 2>&1)"; then
-        echo "GREEN-PUSH-FETCH-FAILED $sha: $fetch_err" >&2
-      elif [ "$sha" = "$(git rev-parse origin/main 2>/dev/null)" ]; then
-        if ! push_err="$(git push origin "$sha:refs/heads/green" 2>&1)"; then
-          # A non-fast-forward rejection (green already points somewhere that isn't an
-          # ancestor of $sha) and a platform policy block (e.g. GH007) are both the remote
-          # declining the ref update on its own terms, not a script bug: watch-main-ci's
-          # Routine 2 reports both as GREEN-PUSH-REFUSED and recovers the same way. Git
-          # reports the same non-fast-forward rejection as "(fetch first)" rather than
-          # "(non-fast-forward)" when this checkout has never fetched the commit green
-          # currently points to, which is the common case here (this script only ever
-          # fetches main), so both phrasings are matched.
-          if [[ "$push_err" == *"GH007"* || "$push_err" == *"private email address"* \
-             || "$push_err" == *"non-fast-forward"* || "$push_err" == *"fetch first"* ]]; then
-            echo "GREEN-PUSH-REFUSED $sha" >&2
-          else
-            echo "GREEN-PUSH-FAILED $sha: $push_err" >&2
-          fi
-        fi
-      else
-        echo "GREEN-PUSH-SKIPPED-STALE $sha" >&2
-      fi
+      # markers.py owns the ancestry, never-forced and logging rules (GREEN-PUSH-* tokens on stderr);
+      # its exit code is ignored, since a refused or stale push never changes the suite's own result.
+      python3 scripts/markers.py push green "$sha" || true
     fi
   else
     post_evidence fail

@@ -1,0 +1,66 @@
+{#- Shared macros for the value-bearing forge files; never rendered into a project (copier.yml `_exclude`).
+    Import with `{% from 'template/.forge/_macros.jinja' import repo_value with context -%}`: the macro reads the
+    render's own answers, so `with context` is required.
+    `repo_value(name)` is the one way a per-repo answer enters shared text (ADR-0018):
+    single mode renders the literal, multi mode renders `<name in forge-values.yml>`.
+    A key not in the table fails the render. -#}
+{%- set _per_repo = {
+    'repo_owner': 'repo_owner',
+    'repo_name': 'repo_name',
+    'pmr_ref': 'pmr_ref',
+    'arch_ref': 'arch_ref',
+    'ideas_ref': 'ideas_ref',
+    'hanging_ref': 'hanging_ref',
+    'lfs_ref': 'lfs_ref',
+    'post_merge_review_tracker': 'pmr_ref',
+    'arch_findings_epic': 'arch_ref',
+    'deferred_ideas_epic': 'ideas_ref',
+    'hanging_epic': 'hanging_ref',
+    'local_full_suite_evidence_tracker': 'lfs_ref',
+    'setup_command': 'setup_command',
+    'test_command': 'test_command',
+    'lint_command': 'lint_command',
+    'coverage_floor': 'coverage_floor',
+    'max_module_lines': 'max_module_lines',
+    'max_function_code_lines': 'max_function_code_lines',
+    'local_full_suite_script': 'local_full_suite_script',
+    'local_full_suite_publish_var': 'local_full_suite_publish_var',
+    'lfs_status_context': 'lfs_status_context',
+} -%}
+{#- The raw tracker numbers read an empty answer as a placeholder, so their single-mode form keeps it. -#}
+{%- set _raw_numbers = {
+    'post_merge_review_tracker': post_merge_review_tracker,
+    'arch_findings_epic': arch_findings_epic,
+    'deferred_ideas_epic': deferred_ideas_epic,
+    'hanging_epic': hanging_epic,
+    'local_full_suite_evidence_tracker': local_full_suite_evidence_tracker,
+} -%}
+{%- set _literals = {
+    'repo_owner': repo_owner,
+    'repo_name': repo_name,
+    'pmr_ref': pmr_ref,
+    'arch_ref': arch_ref,
+    'ideas_ref': ideas_ref,
+    'hanging_ref': hanging_ref,
+    'lfs_ref': lfs_ref,
+    'setup_command': setup_command,
+    'test_command': test_command,
+    'lint_command': lint_command,
+    'coverage_floor': coverage_floor,
+    'max_module_lines': max_module_lines,
+    'max_function_code_lines': max_function_code_lines,
+    'local_full_suite_script': local_full_suite_script,
+    'local_full_suite_publish_var': local_full_suite_publish_var,
+    'lfs_status_context': lfs_status_context,
+} -%}
+{%- macro repo_value(name) -%}
+{#- Calling an undefined name raises, which fails the render; the name says what is wrong. -#}
+{%- if name not in _per_repo -%}{{ repo_value_key_not_in_the_table(name) }}{%- endif -%}
+{%- if repo_mode == 'multi' -%}
+<{{ _per_repo[name] }} in forge-values.yml>
+{%- elif name in _raw_numbers -%}
+{{ _raw_numbers[name] or '<' ~ name ~ ' in .copier-answers.yml>' }}
+{%- else -%}
+{{ _literals[name] }}
+{%- endif -%}
+{%- endmacro -%}

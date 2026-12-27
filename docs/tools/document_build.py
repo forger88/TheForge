@@ -37,7 +37,7 @@ _VALID_OUTPUTS = {"pdf", "pptx"}
 # A document's `diagram_overrides.d2` key -> the type it must have. Keep in
 # step with `render_diagrams._D2_OVERRIDE_FLAGS`, which maps the same keys to
 # D2 CLI flags; this table is what keeps a manifest from smuggling an
-# arbitrary flag into that call (docs/security/threat-model.md T25).
+# arbitrary flag into that call (the threat model's argument-injection control).
 _D2_OVERRIDE_TYPES: dict[str, type | tuple[type, ...]] = {
     "layout": str,
     "theme": int,
@@ -236,8 +236,8 @@ def _validate_inputs(manifest: dict[str, Any], root: Path) -> None:
 
 def _validate_diagram_overrides(document: dict[str, Any]) -> None:
     """Allowlist and type-check `document["diagram_overrides"]["d2"]` before
-    it ever reaches `render_d2`'s CLI argv (docs/security/threat-model.md
-    T25): a manifest value is data, not a vector for smuggling an arbitrary
+    it ever reaches `render_d2`'s CLI argv (the threat model's
+    argument-injection control): a manifest value is data, not a vector for smuggling an arbitrary
     flag (an output path, `--watch`) into the pinned `d2` binary.
     """
     overrides = document.get("diagram_overrides", {}).get("d2")

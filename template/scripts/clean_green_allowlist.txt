@@ -1,0 +1,4 @@
+# Files `markers.py advance-clean-green --release-prep` may carry over without a new full-suite run (SDLC-123).
+# One glob per line. A path qualifies only if every full-suite step that reads it is a file-local
+# check that already ran on the PR before merge; anything else must stay off this list.
+docs/release-notes.md

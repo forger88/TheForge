@@ -1,3 +1,4 @@
+{% from 'template/.forge/_macros.jinja' import repo_value with context -%}
 # Process changes and evidence
 
 This file's instructions are duplicated, pithily, into `coordinator-core.md` for a harness that cannot load this file directly.
@@ -9,7 +10,7 @@ TheForge's `lock` check fails until the core section citing this one is re-read 
 
 `docs/software-development-lifecycle.md` is the originating authority for process, and its numbered `SDLC-` statements are the owner's.
 Only the owner approves a change to an SDLC statement's wording or meaning, explicitly and against the exact wording, and that change lands first as its own PR to the document.
-Once the owner's approval of the exact wording is recorded on that lifecycle-doc PR, the agent that opened it merges it and posts the merge's pending post-merge-review note on the tracker, in the form `.agents/skills/post-merge-review/SKILL.md`, "Pending reviews", gives.
+Once the owner's approval of the exact wording is recorded on that lifecycle-doc PR, the agent that opened it merges it.
 
 A change to `CLAUDE.md`, a `.forge/` file, the harness's project instructions, a skill or `docs/agents/` is reviewed against the numbered statements it touches, as code is reviewed against the requirements specification, and its PR's `Process:` line names the statements it traces to and any others it affects.
 
@@ -47,12 +48,15 @@ A recorded approval is the owner's own words in a post, a comment or chat, quote
 
 Every commitment in the lifecycle document leaves evidence where a later reader can check it, and this table says where each kind of record lives.
 
-The `<context>` slot in a review record is `clean-context` when the performer started with no prior history on the ticket (a fresh sub-agent, or a design-exit or architecture-pass thread that did not build the diff) and `builder's own` for ordinary self-review; `/code-review`'s two axes are always `clean-context`, being fresh sub-agents by construction.
+The `<context>` slot in a review record is `clean-context` when the performer started with no prior history on this change, and a sub-agent none from reviewing any other PR (a fresh sub-agent started for this PR alone, or a design-exit or architecture-pass thread that did not build the diff) and `builder's own` for ordinary self-review; `/code-review`'s two axes are always `clean-context`, being fresh sub-agents by construction.
+A sub-agent that has reviewed another PR is not `clean-context` for this one, however new this PR is to it.
+A small-fix lane PR (`.forge/review-gate.md`, "The small-fix lane") may instead record `resumed`: the performer reviewed the same axis on the original PR the lane fix fixes or on an earlier lane PR in its chain, and no other PR.
 
 | Commitment | Record | Where it lives |
 |---|---|---|
 | Who reviewed, at which tier | `<review> — <performer> — <tier> [— model as reported] — <context>` | The PR's `Review:` line; a design-exit record in the ticket's Structure guidance; an architecture pass's record at the top of its triage comment; a post-merge review run's record in its archive comment |
-| A local full-suite run's results | One comment per full run on the local full-suite evidence tracker {{ lfs_ref }}, carrying a machine-readable marker (the commit it covered, when it finished, and the aggregate result) plus a per-step table; a per-check commit status and an aggregate status are posted too wherever the environment's token can write them, but neither is required | The local full-suite evidence tracker {{ lfs_ref }} (the canonical record, readable in every environment); the hosting platform's commit statuses where the environment allows posting them |
+| A local full-suite run's results | One comment per full run on the local full-suite evidence tracker {{ repo_value('lfs_ref') }}, carrying a machine-readable marker (the commit it covered, when it finished, and the aggregate result) plus a per-step table; a per-check commit status and an aggregate status are posted too wherever the environment's token can write them, but neither is required | The local full-suite evidence tracker {{ repo_value('lfs_ref') }} (the canonical record, readable in every environment); the hosting platform's commit statuses where the environment allows posting them |
+| Threat-model rows a change matches | One shape per PR: none matched, rows still true, or a delta, citation correction, design-exit or fold by a design-tier performer | The PR's `Security docs:` line |
 | Tests run, coverage held | Scoped test commands, pass/fail counts, per-module coverage before and after | The PR's `Tests:` line |
 | Pre-release sweep outcome and owner decisions | The sweep report, and a quoted comment per gap that is not simply a missed ticket | The release ticket |
 | Owner approvals | The owner's exact words, or for a decision card the chosen option plus any free text | Where the approved thing lives (below) |
@@ -80,10 +84,10 @@ Owner approvals are always the owner's exact words, quoted, or for a decision ca
 
 | Scheduled pass | Evidence when it runs | Absence check |
 |---|---|---|
-| Post-merge review | Archive comment and run log row on the tracker {{ pmr_ref }} | `queue-sweep` check 11 |
+| Post-merge review | Archive comment and run log row on the tracker {{ repo_value('pmr_ref') }} | `queue-sweep` check 11 |
 | Mutation sample | "not due" or "no owner answer" in the archive comment | None; a skipped firing correctly leaves no record |
 | Scheduled CI dispatch | The CI runs themselves | None needed |
-| Local full-suite run | A marked comment on the local full-suite evidence tracker {{ lfs_ref }}; commit statuses too where the environment allows posting them | `queue-sweep` check 11 |
+| Local full-suite run | A marked comment on the local full-suite evidence tracker {{ repo_value('lfs_ref') }}; commit statuses too where the environment allows posting them | `queue-sweep` check 11 |
 | Threat-model reconcile before a release | The "Last reconciled" line in `docs/security/threat-model.md` | None |
 
 A scheduled assurance pass that leaves no evidence is taken as a pass that did not run.
@@ -94,4 +98,5 @@ A release is an annotated tag on `main` with its section in the release notes.
 Only the owner decides when to release, and tags and publishes it; agents draft the notes and the commands and never push a tag.
 Release notes are drafted with the `release-notes` skill, which SDLC-112 makes mandatory to actually use rather than a hand-rolled substitute.
 Before a release's notes are drafted, the queue sweep has run, the owner has decided each gap it reported, and the threat model has been reconciled against `main`.
-Before the tag is chosen, the agent asks the owner whether the Main Health thread should run a fresh local full-suite pass first, since `green` can lag `main`; the owner decides.
+Once the gates above have landed and the owner decides to release, the coordinator holds merging to `main`, so only the release's notes PR (merged last) and fixes to findings or to a failed full-suite run on the window merge.
+Post-merge review runs go out of schedule until `review-clean` reaches the frozen head, `scripts/markers.py advance-clean-green --release-prep` then moves `clean-green`, and the tag goes on `clean-green`'s tip (SDLC-111); the coordinator lifts the hold once the tag exists.

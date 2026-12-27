@@ -13,7 +13,7 @@ Comparing only the project's own before/after, with no independent view of
 what upstream actually changed, also cannot tell "upstream didn't change
 this" apart from "upstream changed it and a merge conflict, resolved before
 this check ever ran, already silently matched or diverged from the new
-text" (`docs/security/threat-model.md`, T15) -- a before/after diff alone
+text" (`docs/security/threat-model.md`, the lifecycle-doc wording control) -- a before/after diff alone
 can read as clean even when upstream changed several statements.
 
 Usage:

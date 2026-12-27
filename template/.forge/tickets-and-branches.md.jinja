@@ -1,3 +1,4 @@
+{% from 'template/.forge/_macros.jinja' import repo_value with context -%}
 # Tickets and branches
 
 ## Every merge to main is backed by a ticket (Never)
@@ -39,7 +40,7 @@ If it is unclear whether the owner wants a ticket or the change itself, ask.
 
 When the owner explicitly asks for a ticket without saying which state (now, `hanging` or `future`), ask before creating it; never create it first and correct it later, or infer the state from the wording.
 This applies only where the owner asks for the ticket; tickets an agentic process files (review findings, sweeps, pipeline stages) take their state from that process.
-`docs/agents/triage-labels.md`, "Parking labels", defines the states; `hanging` items sit under the hanging epic {{ hanging_ref }} and `future` items under the deferred-ideas epic {{ ideas_ref }}.
+`docs/agents/triage-labels.md`, "Parking labels", defines the states; `hanging` items sit under the hanging epic {{ repo_value('hanging_ref') }} and `future` items under the deferred-ideas epic {{ repo_value('ideas_ref') }}.
 
 ## Choosing a path, and the soft path sanity check on entry (Default)
 
@@ -60,8 +61,7 @@ The owner can override with one of those phrases at any time; this is not a new 
 
 ## Branch names
 
-Name a branch after what the change does, never the chat or session that produced it, which tells a reviewer nothing and stops being findable once the session ends.
-Good names look like `fix-invoice-rounding` or `add-export-retry`; `claude/setup-skills-x7k2qp` is the shape the pre-commit branch check rejects.
+A branch may have any name: no hook or pre-merge check constrains it, since a branch lives only as long as its PR (SDLC-040).
 
 An agent that cannot safely delete a branch after its PR merges may leave it for the owner; a skipped delete is not a failure, so do not retry it or report it as one.
 
@@ -72,6 +72,7 @@ Before each new branch, run `git fetch origin main` and branch from `origin/main
 
 Use the non-resetting `checkout -b`, never `-B`, which force-resets an existing branch of that name and silently discards its commits.
 If the name already exists, let `-b` fail, then look at that branch before deciding whether to delete or reuse it.
+A branch name a merged PR already used (such as one a harness assigns the session) may carry the next ticket once `origin/main` is merged into it, never by a force-push, so its diff against `main` holds only that ticket's work.
 
 Check `git status --short` is empty before checking out the new branch, committing or stashing (`git stash push -u`) anything it shows: `checkout -b` carries non-conflicting dirty changes into the new branch, so leftover edits silently ride into the next issue's diff.
 
@@ -79,18 +80,30 @@ The only exceptions are a small follow-up fix to a PR still open from the same s
 
 Each ticket is built in its own `git worktree` by default, so tickets never share a `HEAD` or an index (`.agents/skills/implement-with-merge/SKILL.md`, step 1).
 
+A batch of up to three same-class tickets handed out together (`.forge/orchestration.md`, "Scheduling defaults") is one unit: it gets one branch and one worktree.
+Each ticket's work lands in its own commits, so one ticket can be split out later by dropping them, and commit messages use `Refs #<n>`, never a closing keyword.
+
 ## Closing keywords
 
 A PR that fully implements an issue says `Closes #<n>`; wording like "Implements" leaves it open.
 Verify the issue's state after merge.
+A PR that closes several tickets as a batch puts every one on its single `Ticket:` line with its own keyword before each number (`Ticket: Closes #<a>, closes #<b>`), because a second line or a bare `#<b>` after the first is not read as a close, and `markers.py` then refuses that ticket's fix record.
 
 GitHub's closing-keyword scanner ignores quoting and prose: close, closes, closed, fix, fixes, fixed, resolve, resolves or resolved directly before an issue number, in the PR body or any commit message landing on `main`, closes that issue, and editing the PR afterwards fixes nothing.
 It reads no leading "not", quoted example or markdown bold as negation: a PR body saying "This PR does **not** close #<n>" still closes #<n> on merge.
 So break the adjacency whenever a standing tracker's number, or any issue a PR body or commit message explicitly says the change does not close, sits near one of those words, including in a quote of another PR's or commit's text and in a reproduced bad example, never reproducing a live keyword-adjacent reference verbatim (use the `#<n>` placeholder style above).
-The standing trackers are the post-merge review tracker {{ pmr_ref }}, the deferred-ideas epic {{ ideas_ref }}, the hanging epic {{ hanging_ref }}, the architecture-findings epic {{ arch_ref }} and the local full-suite evidence tracker {{ lfs_ref }}.
+`scripts/check_pr_closing_keywords.py` checks the PR body mechanically, and the pre-merge wrapper runs it from `origin/main`: it fails a keyword-adjacent reference outside the leading `Closes|Fixes|Resolves|Refs #<n>` form of the `Ticket:` line, and a closing keyword before a standing tracker on that line.
+The standing trackers are the post-merge review tracker {{ repo_value('pmr_ref') }}, the deferred-ideas epic {{ repo_value('ideas_ref') }}, the hanging epic {{ repo_value('hanging_ref') }}, the architecture-findings epic {{ repo_value('arch_ref') }} and the local full-suite evidence tracker {{ repo_value('lfs_ref') }}.
 
 ## Close epics the moment their sub-issues do
 
 An epic has no closing PR, so when a sub-issue closure brings an epic to 100% complete, close the epic in that same pass.
 Never close one of the five standing trackers above this way, whether sub-issues or run comments accumulate on it.
 A feature's own tracker closes only after the extra checks in `.forge/feature-pipeline.md`, "Closing the tracker".
+
+## A parent near the sub-issue cap continues in a linked parent (Default)
+
+GitHub holds at most 100 sub-issues under one parent, so a parent that nears the cap continues in a linked parent instead of refusing new children.
+A continuation is an `epic` sub-issue of the full parent whose first body line is `Continuation of #<parent>`; it is discovered from that line, never recorded anywhere else.
+`scripts/standing_parent.py` is the one way to list, link and detach a parent's sub-issues, so every caller sees the whole chain (`docs/agents/issue-tracker.md`, "Continuation parents").
+A continuation of a standing tracker is itself standing and is never closed, and a continuation of a feature tracker closes with its tracker.

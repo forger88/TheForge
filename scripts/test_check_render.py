@@ -4,7 +4,7 @@ Standalone: python3 scripts/test_check_render.py
 
 check-render.sh is a shell script that renders the template and runs a
 generated project's own guards against it; a real end-to-end run takes
-around 15-20 seconds (a full `copier copy` plus the render's own test suite
+several minutes (a full `copier copy` plus the render's own test suite
 and pre-commit hooks), too slow to re-run on every guard-script-tests pass
 alongside everything else under scripts/. This test instead pins the
 script's safety-critical properties statically (issue "Check that a freshly
@@ -15,8 +15,11 @@ this fix's own PR instead of repeated here on every run.
 
 from __future__ import annotations
 
+import os
 import stat
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -173,6 +176,32 @@ class CheckRenderScript(unittest.TestCase):
             "runs its other guard-script-test and pre-commit steps in",
         )
 
+    def test_skips_document_consistency_only_when_doc_tools_are_absent(self) -> None:
+        gate_line = 'check_render_gate.py" missing-doc-tools'
+        self.assertIn(gate_line, self.text, "the doc-consistency step must ask check_render_gate.py which doc tools are missing")
+        self.assertLess(
+            self.text.index(gate_line),
+            self.text.index('cd "$tmpdir" && python3 docs/tools/check_document_consistency.py'),
+            "the missing-tool check must run before the consistency step it can skip",
+        )
+        self.assertIn("skipping check_document_consistency.py", self.text, "a skip must say so in one line")
+        self.assertIn(
+            "FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS",
+            self.text,
+            "a scheduled run must be able to turn the skip into a failure",
+        )
+
+    def test_the_require_variable_turns_the_skip_into_a_failure(self) -> None:
+        index = self.text.index('[ "${FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS:-}')
+        window = self.text[index : index + 400]
+        self.assertIn("fail", window, "the require variable must lead to a failure, not another skip")
+
+    def test_scheduled_callers_set_the_require_variable(self) -> None:
+        for name, anchor in (("CLAUDE.md", "Health routine until CI exists"), ("CLAUDE.md", "**When to tag:**"), ("scripts/local-full-suite.sh", "export FORGE_CHECK_RENDER")):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            start = text.index(anchor) if anchor else 0
+            self.assertIn("FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS=1", text[start : start + 900] if anchor != "export FORGE_CHECK_RENDER" else text, f"{name} ({anchor or 'top'}) must set the variable")
+
     def test_is_referenced_from_claude_md_and_agents_md(self) -> None:
         for name in ("CLAUDE.md", "AGENTS.md"):
             text = (ROOT / name).read_text(encoding="utf-8")
@@ -183,6 +212,42 @@ class CheckRenderScript(unittest.TestCase):
                 "touching template/ or copier.yml, or a contributor has no way "
                 "to know this check exists",
             )
+
+
+class DocToolsBlockBehaviour(unittest.TestCase):
+    """Runs the script's own doc-toolchain block (not a copy of it) against a stubbed `check_render_gate.py`."""
+
+    def _run(self, missing: str, require: str | None) -> subprocess.CompletedProcess[str]:
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index('missing_tools="$(')
+        end = text.index("else\n", text.index('echo "check-render: skipping check_document_consistency.py'))
+        block = text[start:end] + "fi\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp, "scripts")
+            stub.mkdir()
+            stub.joinpath("check_render_gate.py").write_text(f"print({missing!r}, end='')\n", encoding="utf-8")
+            prelude = f'fail() {{ echo "check-render: $1" >&2; exit 1; }}\nrepo_root={tmp!r}\ntmpdir={tmp!r}\n'
+            env = {k: v for k, v in os.environ.items() if k != "FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS"}
+            if require is not None:
+                env["FORGE_CHECK_RENDER_REQUIRE_DOC_TOOLS"] = require
+            return subprocess.run(["bash", "-c", prelude + block], env=env, capture_output=True, text=True, check=False)
+
+    def test_missing_tools_with_the_variable_set_fail(self) -> None:
+        """Guard: red if either half of the fail condition is changed or the branch stops failing."""
+        done = self._run("pandoc\nd2\n", "1")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("pandoc d2", done.stderr)
+
+    def test_missing_tools_without_the_variable_skip(self) -> None:
+        for require in (None, "", "0"):
+            done = self._run("pandoc\n", require)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertIn("skipping check_document_consistency.py: pandoc", done.stdout)
+
+    def test_no_missing_tools_with_the_variable_set_do_not_fail(self) -> None:
+        done = self._run("", "1")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("skipping", done.stdout)
 
 
 if __name__ == "__main__":

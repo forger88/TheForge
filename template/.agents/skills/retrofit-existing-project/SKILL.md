@@ -10,7 +10,7 @@ This is the full procedure behind the root README's "Adopting it into an existin
 It suits a repository with its own independently-converged process (its own skills, CI, labels, docs layout) and one with none; it assumes neither.
 Whoever does the retrofit reads it directly out of a TheForge checkout; the target needs no part of TheForge beforehand.
 
-**Full retrofit only.** The target always ends as an ongoing `copier update`-tracked consumer, like any freshly generated project; there is no "pick individual pieces" mode, and adopting part of TheForge by hand is the target's own business (ADR-0008).
+**Full retrofit only.** The target always ends as an ongoing `copier update`-tracked consumer, like any freshly generated project; there is no "pick individual pieces" mode, and adopting part of TheForge by hand is the target's own business (TheForge's ADR-0008).
 
 **If the target is already a forge consumer** (it has a `.copier-answers.yml`, or `CLAUDE.md` already has `@.forge/` import lines), stop: that is `forge-sync`'s job, and Phase 0's guard script refuses to proceed.
 
@@ -19,7 +19,7 @@ Whoever does the retrofit reads it directly out of a TheForge checkout; the targ
 1. Run `python3 scripts/check_retrofit_preconditions.py --root <target-repo-root>` from a TheForge checkout (it ships at `template/scripts/check_retrofit_preconditions.py`; the target doesn't have it yet), and continue only on exit 0.
    It checks, offline, that the target has no `.copier-answers.yml`, that `CLAUDE.md` has no line matching `^@\.forge/`, and that `git status --porcelain` is empty.
 2. Confirm by hand that no open pull request on the target touches a path this template ships (`.forge/`, `.agents/skills/`, any CI workflow file, `.pre-commit-config.yaml`, any `docs/` path the template seeds): Phase 2's one-shot diff cannot detect a collision with in-flight work.
-3. Work on a fresh branch cut from the target's `main`, per its own branching conventions (usually a descriptively-named branch, never a session-title-shaped one).
+3. Work on a fresh branch cut from the target's `main`, per its own branching conventions (any name).
 
 ## Phase 1: reconcile trackers and labels before copying
 
@@ -34,7 +34,7 @@ Nothing below changes `bootstrap.py`.
 
 ## Phase 2: the real `copier copy`
 
-Run it against the target's live, populated checkout: never a scratch directory, and never by hand-writing `.copier-answers.yml` afterward (ADR-0008; Copier's documentation calls that unsupported, and it desyncs every later `copier update`):
+Run it against the target's live, populated checkout: never a scratch directory, and never by hand-writing `.copier-answers.yml` afterward (TheForge's ADR-0008; Copier's documentation calls that unsupported, and it desyncs every later `copier update`):
 
 ```bash
 cd <target-repo-root>
@@ -46,6 +46,7 @@ copier copy --trust --overwrite <ref> .
 | Question | Answer from |
 |---|---|
 | `project_name`, `repo_owner`, `repo_name` | the target's existing remote and its own name |
+| `repo_mode` | `single`, unless the owner says the target is the primary repository of a project made of several |
 | `owner_timezone` | the project owner's own timezone |
 | `setup_command`, `test_command`, `lint_command` | the target's existing scripts and documented commands |
 | `coverage_floor`, `max_module_lines`, `max_function_code_lines` | the target's existing coverage and size-cap rules, as they stand today |
@@ -68,9 +69,10 @@ Read the target's `CLAUDE.md` in full, and decide exactly one of these for each 
 - **Genuinely project-specific** (domain vocabulary, integration details, operational constants, project lessons): keep it in the project-owned section after `@.forge/entrypoint.md`.
 
 The result is the `@.forge/entrypoint.md` import followed only by the project-owned section.
+That section carries the "Artefacts this project adds to the artefact map" subsection the new seed has, filled with the target's existing test-file globs mapped to `tdd` / `tests.md`; a retrofit target that has no tests yet keeps the placeholder row until stage 0 chooses its test tooling.
 Do the same for the much shorter `AGENTS.md`.
 
-This is **never** `forge-sync`'s "Entrypoint migration" positional-span procedure (ADR-0006), which diffs against a prior forge-rendered `CLAUDE.md` a retrofit target never had: it is a full hand audit, one rule at a time.
+This is **never** `forge-sync`'s "Entrypoint migration" positional-span procedure (TheForge's ADR-0006), which diffs against a prior forge-rendered `CLAUDE.md` a retrofit target never had: it is a full hand audit, one rule at a time.
 
 Record the rule-by-rule mapping in the landing PR's body (Phase 5).
 

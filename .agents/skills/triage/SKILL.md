@@ -88,7 +88,7 @@ The maintainer invokes `/triage` and describes what they want in natural languag
 
 Query the issue tracker and present three buckets, oldest first:
 
-1. **Unlabeled**: never triaged.
+1. **Unlabeled**: never triaged, leaving out an issue that `docs/agents/triage-labels.md` ("State labels") says needs no other state label: a feature pipeline tracker, a standing tracker or a post-merge review archive.
 2. **`needs-triage`**: evaluation in progress.
 3. **`needs-info` with reporter activity since the last triage notes**: needs re-evaluation.
 
@@ -97,6 +97,8 @@ When PRs are in scope, include external PRs in these buckets and tag each line `
 Show counts and a one-line summary per item. Let the maintainer pick.
 
 ## Triage a specific issue or PR
+
+When handed an issue that `docs/agents/triage-labels.md` ("State labels") says needs no other state label (a feature pipeline tracker, a standing tracker or a post-merge review archive), change no label and report it back as not needing triage.
 
 1. **Gather context.** Read the full issue or PR (body, comments, labels, author, dates; for a PR, the diff too). Parse any prior triage notes so you don't re-ask resolved questions. Explore the codebase using the project's domain glossary, respecting ADRs in the area. Run three checks against the codebase: (a) **redundancy**: search for an existing implementation of the requested behavior by domain concept (not just the request's wording), and report where you looked. If found, it's an already-implemented `wontfix` (step 5). (b) **prior rejection**: read `.out-of-scope/*.md` and surface any that resembles this request. (c) **staleness**: when a repo runs several build threads in parallel, a ticket's factual claims (named files/functions, "no caller wired up," a described current behaviour) can be overtaken by a PR that merged after the ticket was filed but before triage reached it — grep/read the current code for whatever the ticket cites, don't just trust its text or label. Before putting a decision to the maintainer, grilling a ticket, or filing a follow-up issue from one, re-run this staleness check even if it was done earlier in the same triage pass — "ready-for-build", "ready-for-structure", or "ready-for-human" is not evidence the premise still holds.
 
@@ -116,6 +118,7 @@ Show counts and a one-line summary per item. Let the maintainer pick.
      5. It touches the security surface: a new or changed endpoint, command, message type or other input path; an authentication, authorisation or permission check; secrets or credentials; a new external call or trust boundary; data newly stored, logged, exported or shown to another user; file handling; or a control `docs/security/threat-model.md` or another `docs/security/` doc names.
 
      On any doubt, route to `ready-for-structure` (`docs/agents/triage-labels.md` has the full rationale): a spurious design pass is cheap, and the structural debt a wrong guess leaves behind is not.
+     A post-merge finding is fixed in the project that found it, with no "blocked by" edge on upstream work (`.forge/post-merge-review.md`, "A finding is fixed where it was found").
    - `ready-for-human`: same structure as an agent brief, but note why it can't be delegated (judgment calls, external access, design decisions, manual testing).
    - `needs-info`: post triage notes (template below).
    - For `wontfix`, close the issue, with the comment depending on *why*:
@@ -123,7 +126,7 @@ Show counts and a one-line summary per item. Let the maintainer pick.
      - **Rejected (bug)**: give a polite explanation, then close.
      - **Rejected (enhancement)**: write to `.out-of-scope/`, link to it from a comment, then close ([OUT-OF-SCOPE.md](OUT-OF-SCOPE.md)).
    - `needs-triage`: apply the role. Optional comment if there's partial progress.
-   - **The issue records a risk, not a defect or a feature** (SDLC-107): a security risk goes through `security-docs`' delta mode into `docs/security/threat-model.md`, keeping the ticket open only if it names a real open gap; a non-security risk becomes a ticket whose body opens with a `Risk:` line, labelled `needs-decision`. The owner then either accepts it (→ `deferred-accepted-risk` under the hanging epic #342, with the owner's recorded words quoted on the ticket) or asks for it to be mitigated (→ `ready-for-build`/`ready-for-structure` via the routing check above).
+   - **The issue records a risk, not a defect or a feature** (SDLC-107): a security risk goes through `security-docs`' delta mode into `docs/security/threat-model.md`, keeping the ticket open only if it names a real open gap; a non-security risk becomes a ticket whose body opens with a `Risk:` line, labelled `needs-decision`. The owner then either accepts it as revisitable (→ `deferred-accepted-risk` under the hanging epic #342, with the owner's recorded words quoted on the ticket), accepts it as a scope boundary (→ closed `not_planned` and recorded as `docs/agents/triage-labels.md`, "Parking labels", says; never inferred, so ask when the owner's words don't say), or asks for it to be mitigated (→ `ready-for-build`/`ready-for-structure` via the routing check above).
 
 ## Quick state override
 

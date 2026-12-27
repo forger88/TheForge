@@ -39,7 +39,7 @@ The design fixes all three by hardening `forge-sync`. It adds no new sync mechan
 
 | Module | New or touched | Its one job | Named hook |
 |---|---|---|---|
-| `template/.forge/entrypoint.md` | new | The single forge-authored entry point: framing, `@.forge/` imports, reference-files sentence | imported by `CLAUDE.md` |
+| `template/.forge/entrypoint.md` | new | The single forge-authored entry point: framing, sibling `@<name>.md` imports, reference-files sentence | imported by `CLAUDE.md` |
 | `template/CLAUDE.md.jinja` | touched | Project-owned seed; forge content reduced to the import line | the `@.forge/entrypoint.md` line |
 | `template/AGENTS.md.jinja` | touched | Points other harnesses at the entrypoint | step 2 of its reading list |
 | `template/scripts/check_forge_entrypoint.py` | new | Checks I1 and I2 on a rendered project or on the template | `problems(root, template)` |
@@ -138,7 +138,7 @@ The held sync ticket:
    - procedures live under `.agents/skills/`;
    - project rules go in `CLAUDE.md`, never inside a `.forge/` file (`.forge/forge-overrides.md`).
 2. One sentence saying this file is forge-owned and synced, so `CLAUDE.md` must keep its `@.forge/entrypoint.md` line, and the `forge-entrypoint` hook refuses a commit that drops it.
-3. The 17 `@.forge/` import lines, in today's order, with `never-default.md` first.
+3. The 17 import lines, in today's order, with `never-default.md` first. Each is a bare sibling name such as `@never-default.md`, because Claude Code resolves an import relative to the importing file (deviation from the first build, which wrote `@.forge/<name>.md`).
 4. The reference-files sentence, naming the same four files in backticks as today.
 
 **`CLAUDE.md.jinja`** becomes:
@@ -151,7 +151,7 @@ The held sync ticket:
 
 The "Rule strengths" section and the "Forge rules" heading are removed. `never-default.md` delivers the rule strengths.
 
-**`AGENTS.md.jinja`** step 2 becomes: "`.forge/entrypoint.md`, and every file it imports (its lines starting with `@.forge/`); a harness that does not resolve `@` imports opens each of those files itself, since they are the forge-owned process rules and are not optional." Step 1 drops "for the rule-strength framework".
+**`AGENTS.md.jinja`** step 2 becomes: "`.forge/entrypoint.md`, and every file it imports (its lines starting with `@`, each naming a file in `.forge/` beside it); a harness that does not resolve `@` imports opens each of those files itself, since they are the forge-owned process rules and are not optional." Step 1 drops "for the rule-strength framework".
 
 **Interface: `check_forge_entrypoint.py`.**
 

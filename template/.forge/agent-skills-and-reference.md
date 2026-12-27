@@ -57,6 +57,7 @@ No skill governs the PR body: `.github/pull_request_template.md`'s own conventio
 Whether a given `n/a` or a filled value is justified stays with the review gate's judgement, outside this mechanism.
 A project's own test files are a governed artefact too, mapped by glob rather than fixed path, since test paths and conventions vary by project and stack.
 A project adds a row, or maps its test-file glob(s) (for example `**/*.test.ts`, `tests/**/test_*.py`) to `tdd`'s `tests.md` as the form rules, for an artefact of its own, under its own project section in `CLAUDE.md`, never in this file (`.forge/forge-overrides.md`).
+The generated `CLAUDE.md` seeds that subsection with a placeholder row, which stage 0 or `retrofit-existing-project` (Phase 3) replaces.
 
 ## Third-party files are credited in the same PR (Default)
 

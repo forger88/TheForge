@@ -251,6 +251,7 @@ class CommandLineDefaultsToRefusing(unittest.TestCase):
                 mock.patch.object(sys, "argv", ["bootstrap.py", *argv]),
                 mock.patch.dict(os.environ, {"GITHUB_TOKEN": "ghp_classic"}),
                 mock.patch.object(bootstrap, "ANSWERS", answers),
+                mock.patch.object(bootstrap, "VALUES", Path(tmp) / "forge-values.yml"),
                 mock.patch.object(bootstrap, "GitHub", lambda token, repo, dry_run: FakeGitHub(token)),
                 mock.patch.object(bootstrap, "ensure_labels", side_effect=RuntimeError("past the token check")),
             ):
@@ -282,6 +283,7 @@ class FromCopierSkipsCleanlyInsteadOfDeletingTheProject(unittest.TestCase):
                 mock.patch.object(sys, "argv", ["bootstrap.py", *argv]),
                 mock.patch.dict(os.environ, {"GITHUB_TOKEN": "github_pat_x"}),
                 mock.patch.object(bootstrap, "ANSWERS", answers),
+                mock.patch.object(bootstrap, "VALUES", Path(tmp) / "forge-values.yml"),
                 mock.patch.object(bootstrap, "GitHub", github_factory),
             ):
                 return bootstrap.main()
@@ -568,6 +570,144 @@ class WritesTheFirstForgeManifestOnlyFromCopier(unittest.TestCase):
         step.assert_not_called()
 
 
+class CompanionBootstrap(unittest.TestCase):
+    """The guard tests for a companion repository: each goes red with its rule removed."""
+
+    VALUES = (
+        "role: 'companion'\nrepo_owner: 'acme'\nrepo_name: 'side'\n"
+        "pmr_ref: ''\narch_ref: ''\nideas_ref: '#7'\nhanging_ref: ''\nlfs_ref: ''\n"
+    )
+    ANSWERS = "repo_owner: 'primary-owner'\nrepo_name: 'primary'\npost_merge_review_tracker: '9'\n"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.values = self.dir / "forge-values.yml"
+        self.values.write_text(self.VALUES)
+        self.answers = self.dir / ".copier-answers.yml"
+        self.answers.write_text(self.ANSWERS)
+        self.repos: list[str] = []
+        self.seen: list[dict[str, str]] = []
+        self.out = io.StringIO()
+
+    def run_main(self, argv: list[str] | None = None, token: str | None = "github_pat_x") -> int:
+        def gh(token: str, repo: str, dry_run: bool) -> FakeGitHub:
+            self.repos.append(repo)
+            return FakeGitHub(token)
+
+        def trackers(_gh: object, answers: dict[str, str]) -> dict[str, str]:
+            self.seen.append(dict(answers))
+            return {key: str(40 + n) for n, key in enumerate(bootstrap.TRACKERS)}
+
+        with (
+            mock.patch.object(sys, "argv", ["bootstrap.py", *(argv or [])]),
+            mock.patch.dict(os.environ, {"GITHUB_TOKEN": token or ""}),
+            mock.patch.object(bootstrap, "ANSWERS", self.answers),
+            mock.patch.object(bootstrap, "VALUES", self.values),
+            mock.patch.object(bootstrap, "GitHub", gh),
+            mock.patch("sys.stdout", self.out),
+            mock.patch.object(bootstrap, "ensure_labels"),
+            mock.patch.object(bootstrap, "ensure_trackers", trackers),
+            mock.patch.object(bootstrap, "manual_dispatch_only", return_value=[]),
+        ):
+            return bootstrap.main()
+
+    def test_the_numbers_land_in_the_values_file_and_the_answers_file_is_untouched(self) -> None:
+        self.assertEqual(self.run_main(), 0)
+        written = bootstrap.forge_values.read_values(self.dir)
+        for n, key in enumerate(bootstrap.TRACKERS):
+            self.assertEqual(written[bootstrap.REF_KEYS[key]], f"#{40 + n}")
+        self.assertEqual(self.answers.read_text(), self.ANSWERS)
+
+    def test_the_repository_and_the_recorded_numbers_come_from_the_values_file(self) -> None:
+        self.run_main()
+        self.assertEqual(self.repos, ["acme/side"])
+        self.assertEqual(self.seen[0]["deferred_ideas_epic"], "7")
+        self.assertEqual(self.seen[0]["post_merge_review_tracker"], "")
+
+    def test_a_repo_argument_that_is_not_owner_name_is_refused_before_any_api_call(self) -> None:
+        with self.assertRaises(SystemExit) as cm:
+            self.run_main(["--repo", "acme/../side"])
+        self.assertNotIn(cm.exception.code, (0, None))
+        self.assertEqual(self.repos, [])
+
+    def test_from_copier_and_refresh_manifest_are_refused(self) -> None:
+        for flag in ("--from-copier", "--refresh-manifest"):
+            with self.subTest(flag=flag), self.assertRaises(SystemExit) as cm:
+                self.run_main([flag])
+            self.assertNotIn(cm.exception.code, (0, None))
+
+    def test_a_dry_run_writes_nothing(self) -> None:
+        self.run_main(["--dry-run"])
+        self.assertEqual(self.values.read_text(), self.VALUES)
+
+    def test_an_unknown_role_exits_non_zero_but_zero_under_from_copier(self) -> None:
+        self.values.write_text("role: 'sideways'\n")
+        with self.assertRaises(SystemExit) as cm:
+            self.run_main()
+        self.assertNotIn(cm.exception.code, (0, None))
+        self.assertEqual(self.run_main(["--from-copier"]), 0)
+
+    def test_the_checklist_names_the_file_each_role_records_into(self) -> None:
+        self.run_main()
+        self.assertIn(f"recorded in {self.values}", self.out.getvalue())
+        self.assertNotIn(str(self.answers), self.out.getvalue())
+        self.values.write_text("role: 'single'\n")
+        self.out.truncate(0)
+        self.run_main()
+        self.assertIn(f"recorded in {self.answers}", self.out.getvalue())
+
+    def test_without_a_token_the_checklist_shows_recorded_numbers_and_question_marks(self) -> None:
+        self.run_main(token=None)
+        out = self.out.getvalue()
+        self.assertIn("Deferred ideas: #7 recorded", out)
+        self.assertIn("Post-merge review tracker: #? recorded", out)
+        self.assertEqual(self.repos, [])
+        self.values.write_text("role: 'single'\n")
+        self.out.truncate(0)
+        self.run_main(token=None)
+        self.assertIn("Post-merge review tracker: #9 recorded", self.out.getvalue())
+        self.assertIn("Deferred ideas: #? recorded", self.out.getvalue())
+
+    def test_a_single_repo_takes_its_repository_from_the_answers_file_or_the_repo_argument(self) -> None:
+        self.values.write_text("role: 'single'\n")
+        self.run_main()
+        self.run_main(["--repo", "other/place"])
+        self.assertEqual(self.repos, ["primary-owner/primary", "other/place"])
+
+    def test_a_single_repo_without_an_answers_file_exits_non_zero(self) -> None:
+        self.values.write_text("role: 'single'\n")
+        self.answers.unlink()
+        with self.assertRaises(SystemExit) as cm:
+            self.run_main()
+        self.assertNotIn(cm.exception.code, (0, None))
+        self.assertEqual(self.repos, [])
+
+    def test_the_ref_keys_cover_exactly_the_trackers(self) -> None:
+        self.assertEqual(set(bootstrap.REF_KEYS), set(bootstrap.TRACKERS))
+
+    def test_a_second_run_reuses_the_recorded_numbers_and_creates_nothing(self) -> None:
+        recorded = {key: str(41 + n) for n, key in enumerate(bootstrap.TRACKERS)}
+        gh = mock.Mock(token="t", repo="acme/side")
+        gh.paged.return_value = [{"title": title, "number": int(recorded[key])} for key, (title, _) in bootstrap.TRACKERS.items()]
+        self.assertEqual(bootstrap.ensure_trackers(gh, recorded), recorded)
+        gh.call.assert_not_called()
+
+    def test_a_malformed_owner_in_the_values_file_is_refused_before_any_api_call(self) -> None:
+        self.values.write_text(self.VALUES.replace("acme", "ac me"))
+        with self.assertRaises(SystemExit) as cm:
+            self.run_main()
+        self.assertNotIn(cm.exception.code, (0, None))
+        self.assertEqual(self.repos, [])
+
+    def test_a_single_repo_still_writes_the_answers_file(self) -> None:
+        self.values.write_text("role: 'single'\n")
+        self.run_main()
+        self.assertEqual(self.values.read_text(), "role: 'single'\n")
+        self.assertIn("post_merge_review_tracker: '40'", self.answers.read_text())
+
+
 class CheckTokenAllowBroadOptsOut(unittest.TestCase):
     def test_classic_token_allowed_with_flag(self):
         gh = FakeGitHub(token="ghp_classic")
@@ -596,6 +736,17 @@ class CheckTokenAllowBroadOptsOut(unittest.TestCase):
     def test_broad_installation_token_allowed_with_flag(self):
         gh = FakeGitHub(token="ghs_x", installation_repos=2)
         bootstrap.check_token(gh, allow_broad=True)  # must not raise
+
+
+class MarkerTrackerTests(unittest.TestCase):
+    def test_post_merge_finding_label_is_created(self):
+        self.assertIn("post-merge-finding", bootstrap.LABELS)
+
+    def test_tracker_body_has_run_log_and_no_watermark_line(self):
+        body = bootstrap.TRACKERS["post_merge_review_tracker"][1]
+        self.assertIn("## Run log", body)
+        self.assertIn("| Findings |", body)
+        self.assertNotIn("**Watermark:**", body)
 
 
 if __name__ == "__main__":

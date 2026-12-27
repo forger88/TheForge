@@ -34,4 +34,3 @@ A ticket with no release-note labels gets them now.
 This is an acceptance criterion of every ticket, whether or not the ticket spells it out.
 
 Commit your work to the current branch and open the PR; a human merges it, not you.
-Once you see it merged, post the merge's pending post-merge-review note on the tracker, in the form `.agents/skills/post-merge-review/SKILL.md`, "Pending reviews", gives — the same note `implement-with-merge` posts for its own merges, since this skill ends at PR open rather than at merge.

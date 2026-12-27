@@ -18,6 +18,7 @@ add`/`git commit` their own temp repos) inherited the leaked variables.
 from __future__ import annotations
 
 import ast
+import os
 import re
 import sys
 import unittest
@@ -30,6 +31,7 @@ from _git_subprocess import (  # noqa: E402
     clean_git_env,
     copier_yml_at,
     resolve_sync_target,
+    run_git,
 )
 
 _SCRIPTS_DIR = Path(__file__).resolve().parent
@@ -151,6 +153,29 @@ def _bare_git_subprocess_calls(path: Path) -> list[int]:
         if not any(kw.arg == "env" for kw in node.keywords):
             lines.append(node.lineno)
     return lines
+
+
+class KeptVariables(unittest.TestCase):
+    """`keep` lets a caller read the invoking commit's own state, such as a temporary index."""
+
+    def echo(self, name: str, keep_env: tuple[str, ...] = ()) -> str:
+        return run_git(["sh", "-c", f'printf %s "${name}"'], 10, keep_env).stdout
+
+    def test_a_kept_path_is_made_absolute_and_other_variables_stay_stripped(self) -> None:
+        with mock.patch.dict(os.environ, {"GIT_INDEX_FILE": "rel/index", "GIT_DIR": "x"}):
+            env = clean_git_env(("GIT_INDEX_FILE",))
+        self.assertEqual(env["GIT_INDEX_FILE"], os.path.abspath("rel/index"))
+        self.assertNotIn("GIT_DIR", env)
+
+    def test_a_kept_variable_reaches_the_command_and_an_unkept_one_does_not(self) -> None:
+        with mock.patch.dict(os.environ, {"GIT_INDEX_FILE": "/tmp/idx"}):
+            self.assertEqual(self.echo("GIT_INDEX_FILE", ("GIT_INDEX_FILE",)), "/tmp/idx")
+            self.assertEqual(self.echo("GIT_INDEX_FILE"), "")
+
+    def test_a_credential_prompt_is_switched_off(self) -> None:
+        with mock.patch.dict(os.environ):
+            os.environ.pop("GIT_TERMINAL_PROMPT", None)
+            self.assertEqual(self.echo("GIT_TERMINAL_PROMPT"), "0")
 
 
 class EveryGitSubprocessCallPassesAnEnv(unittest.TestCase):

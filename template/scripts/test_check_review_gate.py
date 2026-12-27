@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import io
+import re
 import sys
 import time
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_review_gate  # noqa: E402
+from jinja_paths import render_pr_template  # noqa: E402
 import tempfile  # noqa: E402
 
 REAL_STANDARDS = "clean sub-agent, build-tier -- no findings"
@@ -261,6 +263,71 @@ class NegatedCleanContextClaimFails(unittest.TestCase):
         self.assertEqual(self._standards(f"{self.PERFORMER}, clean-context -- nothing found, no clean-context concerns"), [])
 
 
+class CleanContextEntryNamesItsPerformer(unittest.TestCase):
+    """.forge/review-gate.md, "A clean-context review needs a sub-agent that really ran": from the switch-on
+    date a clean-context entry names `sub-agent <id> of <session>` in its performer slot."""
+
+    ON = check_review_gate.CLEAN_CONTEXT_IDENTITY_REQUIRED_FROM
+    NAMED = "sub-agent a1b2c3 of this thread, build-tier, clean-context -- no findings"
+    BARE = "reviewer, build-tier, clean-context -- no findings"
+    FORGED = "reviewer, build-tier, clean-context -- the sub-agent a1b2c3 of the pool found nothing"
+
+    def run_check(self, standards: str, spec: str, today: date, paths: list[str] | None = None) -> list[str]:
+        failures = check_review_gate.check(body(standards, spec, REAL_SELF_REVIEW), paths or ["scripts/thing.py"], today=today)
+        # Later switch-on dates (Self-review shape and the like) are not this rule's business.
+        return [f for f in failures if "performer as `sub-agent <id> of <session>`" in f]
+
+    def test_a_bare_clean_context_entry_passes_before_the_switch_on_date(self) -> None:
+        self.assertEqual(self.run_check(self.BARE, self.BARE, self.ON - timedelta(days=1)), [])
+
+    def test_a_bare_clean_context_entry_fails_from_the_switch_on_date(self) -> None:
+        failures = self.run_check(self.BARE, self.NAMED, self.ON)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("Standards", failures[0])
+        self.assertIn("sub-agent <id> of <session>", failures[0])
+
+    def test_each_axis_is_checked(self) -> None:
+        failures = self.run_check(self.NAMED, self.BARE, self.ON)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("Spec", failures[0])
+
+    def test_a_named_performer_passes_whatever_the_session_part_says(self) -> None:
+        for named in (
+            self.NAMED,
+            "sub-agent a1b2c3 of https://example.test/s/1, build-tier, clean-context -- no findings",
+            "sub-agent a1b2c3 of local session 42, build-tier, clean-context -- no findings",
+        ):
+            with self.subTest(named=named):
+                self.assertEqual(self.run_check(named, named.replace("a1b2c3", "d4e5f6"), self.ON), [])
+
+    def test_a_sub_agent_sentence_in_the_findings_is_not_the_performer(self) -> None:
+        failures = self.run_check(self.FORGED, self.NAMED, self.ON)
+        self.assertEqual(len(failures), 1)
+        self.assertIn("Standards", failures[0])
+
+    def test_a_resumed_entry_on_a_lane_pr_is_held_to_the_lane_rules_not_this_one(self) -> None:
+        resumed = "reviewer, build-tier, resumed -- no findings"
+        lane_body = f"Lane: small-fix of #{12}\n\n" + body(resumed, resumed, REAL_SELF_REVIEW)
+        failures = check_review_gate.check(lane_body, ["scripts/thing.py"], today=self.ON)
+        self.assertEqual([f for f in failures if "performer as `sub-agent <id> of <session>`" in f], [])
+
+    def test_resumed_without_a_lane_field_does_not_excuse_a_missing_performer(self) -> None:
+        resumed = "reviewer, build-tier, clean-context, resumed -- no findings"
+        failures = check_review_gate.check(body(resumed, resumed, REAL_SELF_REVIEW), ["scripts/thing.py"], today=self.ON)
+        self.assertEqual(len([f for f in failures if "performer as `sub-agent <id> of <session>`" in f]), 2)
+
+    def test_a_lane_pr_still_needs_a_performer_on_an_entry_that_is_not_resumed(self) -> None:
+        lane_body = f"Lane: small-fix of #{12}\n\n" + body(self.BARE, self.BARE, REAL_SELF_REVIEW)
+        failures = check_review_gate.check(lane_body, ["scripts/thing.py"], today=self.ON)
+        self.assertEqual(len([f for f in failures if "performer as `sub-agent <id> of <session>`" in f]), 2)
+
+    def test_the_switch_on_date_is_pinned(self) -> None:
+        self.assertEqual(self.ON, date(2026, 12, 27))
+
+    def test_a_light_gate_na_entry_needs_no_performer(self) -> None:
+        self.assertEqual(self.run_check(LIGHT_NA, LIGHT_NA, self.ON, ["docs/guide.md"]), [])
+
+
 class AwaitingWordsAnywhereInTheEntryFail(unittest.TestCase):
     """AWAITING_RE finds the words anywhere in an entry, not only as its first word, unless the
     entry's performer slot names a sub-agent by id."""
@@ -340,6 +407,32 @@ class LightGateOnNonDocFails(unittest.TestCase):
             with self.subTest(path=path):
                 failures = check_review_gate.check(body(LIGHT_NA, LIGHT_NA, REAL_SELF_REVIEW), [path])
                 self.assertEqual(len(failures), 2)
+
+    def test_light_gate_on_other_security_docs_fails(self) -> None:
+        """The whole docs/security/ directory is disqualifying, not just threat-model.md."""
+        for path in (
+            "docs/security/ism-audit/README.md",
+            "docs/security/runbooks/incident.md",
+        ):
+            with self.subTest(path=path):
+                failures = check_review_gate.check(body(LIGHT_NA, LIGHT_NA, REAL_SELF_REVIEW), [path])
+                self.assertEqual(len(failures), 2)
+
+    def test_detects_a_narrowed_security_pattern(self) -> None:
+        """Guard-removal proof: narrowing the pattern back to threat-model.md alone lets
+        a non-threat-model security doc wrongly pass the light gate."""
+        original = check_review_gate.DISQUALIFYING_DOC_PATTERNS
+        narrowed = [p for p in original if p.pattern != r"^docs/security/"] + [
+            re.compile(r"^docs/security/threat-model\.md$")
+        ]
+        check_review_gate.DISQUALIFYING_DOC_PATTERNS = narrowed
+        try:
+            eligible, _reason = check_review_gate.is_light_gate_eligible(
+                ["docs/security/ism-audit/README.md"]
+            )
+        finally:
+            check_review_gate.DISQUALIFYING_DOC_PATTERNS = original
+        self.assertTrue(eligible)
 
 
 class RequirementsSpecIsNeverLightGateEligible(unittest.TestCase):
@@ -501,6 +594,57 @@ class RealContentContainingAngleBrackets(unittest.TestCase):
         failures = check_review_gate.check(body(REAL_STANDARDS, REAL_SPEC, selfreview), ["scripts/thing.py"])
         self.assertEqual(len(failures), 1)
         self.assertIn("Self-review", failures[0])
+
+
+class ComparisonOperatorsAreNotPlaceholders(unittest.TestCase):
+    """`<=`, `>=` and spaced `<` / `>` in a real entry are prose, not an unfilled template span."""
+
+    STANDARDS = (
+        "sub-agent a1 of this thread, build-tier, clean-context -- no findings; the bound check "
+        "rejects n >= 10, holds when x <= limit, and a < b and c > d holds"
+    )
+
+    def test_an_entry_with_comparison_operators_passes(self) -> None:
+        for axis in ("standards", "spec", "selfreview"):
+            with self.subTest(axis=axis):
+                args = {"standards": REAL_STANDARDS, "spec": REAL_SPEC, "selfreview": REAL_SELF_REVIEW}
+                args[axis] = self.STANDARDS if axis != "selfreview" else REAL_SELF_REVIEW + "; lo <= 3 and hi >= 7"
+                failures = check_review_gate.check(body(args["standards"], args["spec"], args["selfreview"]), ["scripts/thing.py"])
+                self.assertEqual(failures, [])
+
+    def test_a_real_placeholder_next_to_operators_still_fails_and_is_named(self) -> None:
+        standards = "lo <= 3 and <performer, tier[, model]>, build-tier -- no findings"
+        failures = check_review_gate.check(body(standards, REAL_SPEC, REAL_SELF_REVIEW), ["scripts/thing.py"])
+        self.assertEqual(len(failures), 1)
+        self.assertIn("`<performer, tier[, model]>`", failures[0])
+
+    def test_a_self_review_placeholder_is_named(self) -> None:
+        failures = check_review_gate.check(body(REAL_STANDARDS, REAL_SPEC, "<parts covered; found/addressed>"), ["scripts/thing.py"])
+        self.assertIn("`<parts covered; found/addressed>`", failures[0])
+
+    def test_a_long_placeholder_is_shortened_in_the_message(self) -> None:
+        standards = "<" + "word " * 30 + "end>"
+        failures = check_review_gate.check(body(standards, REAL_SPEC, REAL_SELF_REVIEW), ["scripts/thing.py"])
+        self.assertIn("...`", failures[0])
+
+    def test_prose_that_only_one_side_of_the_pattern_excludes_passes(self) -> None:
+        for text in ("a < b and c>d", "lo <= 3 and hi>7", "x <b and c > d", "lo <= 3 and hi >= 7"):
+            with self.subTest(text=text):
+                self.assertIsNone(check_review_gate.PLACEHOLDER_RE.search(text))
+
+    def test_the_span_taken_for_a_placeholder_stops_at_the_first_bracket_pair(self) -> None:
+        for text, shown in (("<a <b c>", "`<b c>`"), ("x <a> b>", "`<a>`"), ("<a <>", "`<>`"), ("<a>>", "`<a>`")):
+            with self.subTest(text=text):
+                self.assertIn(shown, check_review_gate.placeholder_note(text))
+
+    def test_a_span_of_exactly_sixty_characters_is_not_shortened(self) -> None:
+        span = "<" + "w" * 58 + ">"
+        self.assertIn(f"`{span}`", check_review_gate.placeholder_note(span))
+        self.assertIn("...`", check_review_gate.placeholder_note("<" + "w" * 59 + ">"))
+
+    def test_a_missing_entry_adds_no_placeholder_note(self) -> None:
+        failures = check_review_gate.check(body("", REAL_SPEC, REAL_SELF_REVIEW), ["scripts/thing.py"])
+        self.assertNotIn("reads as an unfilled", failures[0])
 
 
 class NonUrlBracketFailsClosedByDesign(unittest.TestCase):
@@ -716,10 +860,90 @@ class SelfReviewShapeSwitchOn(unittest.TestCase):
                 self.assertIn("`4 class:` is a bare n/a with no reason", failures[0])
         self.assertEqual(shape_failures(SHAPED_SELF.replace("n/a, not a fix;", "n/a (not a fix);")), [])
 
+    def test_markdown_dressing_does_not_hide_a_bare_n_a_or_an_empty_clause(self) -> None:
+        """Every dressed form of a clause that says nothing fails, in each of the six clauses."""
+        originals = {
+            "1 guards": "neutered each rule in `check_limits`, all red;",
+            "2 dependents": "grepped `max_rows`, three sites checked;",
+            "3 old behaviour": "n/a, no default changed;",
+            "4 class": "n/a, not a fix;",
+            "5 reuse": "the existing formatter reused;",
+            "triggers met": "none; not triggered: the rest.",
+        }
+        dressed = {
+            "**{label}:** n/a": "is a bare n/a with no reason",
+            "**{label}:** ;": "is empty",
+            "`{label}:` n/a": "is a bare n/a with no reason",
+            "{label}: `n/a`": "is a bare n/a with no reason",
+            "{label}: *n/a*": "is a bare n/a with no reason",
+            "{label}: _n/a_": "is a bare n/a with no reason",
+            '{label}: ""': "is empty",
+            "{label}: '' ;": "is empty",
+            "**{label}**: n/a": "is a bare n/a with no reason",
+        }
+        for label, original in originals.items():
+            for template, message in dressed.items():
+                with self.subTest(label=label, dressed=template):
+                    text = SHAPED_SELF.replace(f"{label}: {original}", template.format(label=label) + (" not triggered: x." if label == "triggers met" else ";"))
+                    failures = shape_failures(text)
+                    self.assertEqual(len(failures), 1, failures)
+                    self.assertIn(f"`{label}:` {message}", failures[0])
+
+    def test_a_dressed_clause_that_gives_a_reason_still_passes(self) -> None:
+        text = SHAPED_SELF.replace("4 class: n/a, not a fix;", "**4 class:** *n/a*, not a fix;")
+        self.assertEqual(shape_failures(text), [])
+
+    def test_a_dressed_light_gate_reason_that_says_nothing_is_not_a_light_gate_exemption(self) -> None:
+        for reason in ("**)", "``", '""', "**"):
+            with self.subTest(reason=reason):
+                self.assertFalse(check_review_gate.field_is_light_gate_na(f"n/a (light gate: {reason.rstrip(')')})"))
+        self.assertTrue(check_review_gate.field_is_light_gate_na("n/a (light gate: **prose-only doc edit**)"))
+
+    def test_a_dressed_n_a_is_not_a_real_review_entry(self) -> None:
+        for text in ("**n/a**", "`n/a`", "*N/A*", '""', "**"):
+            with self.subTest(text=text):
+                self.assertFalse(check_review_gate.field_is_real(text))
+
     def test_a_bare_n_a_in_the_last_clause_fails(self) -> None:
         failures = shape_failures(SHAPED_SELF.replace("triggers met: none; not triggered: the rest.", "triggers met: n/a."))
         self.assertEqual(len(failures), 1, failures)
         self.assertIn("`triggers met:` is a bare n/a with no reason", failures[0])
+
+    def test_the_template_suffix_does_not_fill_an_empty_or_bare_n_a_triggers_met(self) -> None:
+        base = "triggers met: none; not triggered: the rest."
+        cases = (
+            ("triggers met: ; not triggered: the rest.", "`triggers met:` is empty"),
+            ("triggers met: n/a; not triggered: the rest.", "`triggers met:` is a bare n/a with no reason"),
+            ("triggers met: N/A.; not triggered: the rest.", "`triggers met:` is a bare n/a with no reason"),
+        )
+        for replacement, message in cases:
+            with self.subTest(replacement=replacement):
+                failures = shape_failures(SHAPED_SELF.replace(base, replacement))
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn(message, failures[0])
+
+    def test_an_earlier_clause_emptied_by_the_marker_fails(self) -> None:
+        failures = shape_failures(SHAPED_SELF.replace("5 reuse: the existing formatter reused;", "5 reuse: ; not triggered: x;"))
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("`5 reuse:` is empty", failures[0])
+
+    def test_the_marker_needs_its_colon_and_a_word_boundary_and_ignores_case_and_accepts_a_hyphen(self) -> None:
+        base = "triggers met: none; not triggered: the rest."
+        uncut = (
+            "triggers met: n/a not triggered the rest.",
+            "triggers met: n/a-not triggered: the rest.",
+            "triggers met: n/a_not triggered: the rest.",
+            "triggers met: n/anot triggered: the rest.",
+        )
+        for replacement in uncut:
+            with self.subTest(replacement=replacement):
+                self.assertEqual(shape_failures(SHAPED_SELF.replace(base, replacement)), [])
+        cut = ("triggers met: n/a; NOT TRIGGERED: the rest.", "triggers met: n/a; not-triggered: the rest.")
+        for replacement in cut:
+            with self.subTest(replacement=replacement):
+                failures = shape_failures(SHAPED_SELF.replace(base, replacement))
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("`triggers met:` is a bare n/a with no reason", failures[0])
 
     def test_every_problem_is_listed_in_the_one_failure(self) -> None:
         failures = shape_failures("builder's own, build-tier -- 1 guards: ; 2 dependents: n/a")
@@ -785,6 +1009,64 @@ class SelfReviewShapeSwitchOn(unittest.TestCase):
             [label for label, _ in check_review_gate.SELF_REVIEW_LABELS],
             ["1 guards", "2 dependents", "3 old behaviour", "4 class", "5 reuse", "triggers met"],
         )
+
+
+CONTEXT_ON = check_review_gate.SELF_REVIEW_CONTEXT_REQUIRED_FROM
+CONTEXT_DAY_BEFORE = date.fromordinal(CONTEXT_ON.toordinal() - 1)
+
+
+def one_context(slot: str) -> str:
+    """SHAPED_SELF with its performer slot replaced by `slot`."""
+    return SHAPED_SELF.replace("builder's own, build-tier", slot, 1)
+
+
+class SelfReviewNamesOneContext(unittest.TestCase):
+    """From `SELF_REVIEW_CONTEXT_REQUIRED_FROM` a Self-review slot records one context, never both."""
+
+    def test_the_context_rule_switches_on_the_documented_date(self) -> None:
+        """The other tests read the date from the constant, so moving the constant would leave them
+        green; the threat model states this date literally."""
+        self.assertEqual(CONTEXT_ON, date(2026, 12, 13))
+
+    BOTH = (
+        "builder's own, build-tier, clean-context",
+        "builder's own, build-tier, not clean-context",
+        "sub-agent abc of this thread, build-tier, builder's own, clean-context",
+    )
+
+    def test_each_slot_naming_both_contexts_fails_on_the_date(self) -> None:
+        for slot in self.BOTH:
+            with self.subTest(slot=slot):
+                failures = shape_failures(one_context(slot), CONTEXT_ON)
+                self.assertEqual(len(failures), 1, failures)
+                self.assertIn("records both a builder's own review and a clean-context one", failures[0])
+                self.assertIn(CONTEXT_ON.isoformat(), failures[0])
+
+    def test_each_slot_naming_both_contexts_passes_the_day_before(self) -> None:
+        for slot in self.BOTH:
+            with self.subTest(slot=slot):
+                self.assertEqual(shape_failures(one_context(slot), CONTEXT_DAY_BEFORE), [])
+
+    def test_a_builders_own_slot_alone_passes_on_the_date(self) -> None:
+        self.assertEqual(shape_failures(SHAPED_SELF, CONTEXT_ON), [])
+
+    def test_a_clean_context_slot_alone_passes_on_the_date(self) -> None:
+        text = one_context("sub-agent abc of this thread, review-tier, clean-context")
+        self.assertEqual(shape_failures(text, CONTEXT_ON), [])
+
+    def test_clean_context_in_the_findings_after_the_slot_is_not_the_slot(self) -> None:
+        text = SHAPED_SELF.replace("-- 1 guards:", "-- found nothing, the Spec run was clean-context; 1 guards:", 1)
+        self.assertEqual(shape_failures(text, CONTEXT_ON), [])
+
+    def test_the_default_date_is_the_real_current_date(self) -> None:
+        with mock.patch.object(check_review_gate, "_today", return_value=CONTEXT_ON):
+            failures = check_review_gate.check(body(REAL_STANDARDS, REAL_SPEC, one_context(self.BOTH[0])), ["scripts/thing.py"])
+        self.assertEqual(len(failures), 1, failures)
+
+    def test_the_cli_exits_one_on_a_slot_naming_both(self) -> None:
+        cli = SelfReviewShapeCli()
+        self.assertEqual(cli._run(one_context(self.BOTH[0]), CONTEXT_ON.isoformat()), 1)
+        self.assertEqual(cli._run(one_context(self.BOTH[0]), CONTEXT_DAY_BEFORE.isoformat()), 0)
 
 
 class SelfReviewShapeCli(unittest.TestCase):
@@ -856,10 +1138,8 @@ class CorrectlyFilledEntriesPass(unittest.TestCase):
         self.assertEqual(run(standards=entry("a1b2", "review-tier", "Alpha 5.5", tail="Beta 5.5 was the old default")), [])
 
     def test_the_pr_template_example_entry_parses(self) -> None:
-        template = Path(__file__).resolve().parent.parent / ".github" / "pull_request_template.md"
-        if not template.is_file():
-            self.skipTest("no PR template alongside the scripts")
-        self.assertRegex(template.read_text(encoding="utf-8"), check_review_gate.REVIEW_FIELD_RE)
+        self.assertRegex(render_pr_template(), check_review_gate.REVIEW_FIELD_RE)
+        self.assertRegex(render_pr_template(multi=True), check_review_gate.REVIEW_FIELD_RE)
 
 
 class TierIsRequiredOnEveryAxis(unittest.TestCase):
@@ -1078,6 +1358,45 @@ class OneSubAgentPerAxis(unittest.TestCase):
             spec=f"sub-agent `a1b2` of {SESSION}, review-tier, clean-context -- no findings",
         )
         self.assertEqual(len(failures), 1, failures)
+
+    def test_a_second_id_in_a_slot_is_read(self) -> None:
+        two = f"sub-agent c3d4 of {SESSION}, sub-agent a1b2 of {SESSION}, review-tier, clean-context -- no findings"
+        failures = run(standards=entry("a1b2", "review-tier", None), spec=two)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("(a1b2)", failures[0])
+
+    def test_an_underscore_wrapped_id_is_the_same_id(self) -> None:
+        wrapped = f"sub-agent _a1b2_ of {SESSION}, review-tier, clean-context -- no findings"
+        failures = run(standards=entry("a1b2", "review-tier", None), spec=wrapped)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertEqual(check_review_gate.sub_agent_ids(wrapped), {"a1b2"})
+
+    def test_id_shapes_the_reader_accepts_and_rejects(self) -> None:
+        read = check_review_gate.sub_agent_ids
+        self.assertEqual(read("sub-agent **a1b2** of x"), {"a1b2"})
+        self.assertEqual(read("sub-agent a1.b-2 of x"), {"a1.b-2"})
+        self.assertEqual(read("sub-agent Ab9z of x"), {"ab9z"})
+        self.assertEqual(read("sub-agent `*a1b2*` of x"), {"a1b2"})
+        self.assertEqual(read("sub-agent _a1b2_ of x"), {"a1b2"})
+        self.assertEqual(read("sub-agent ab.c1 of x"), {"ab.c1"})
+        self.assertEqual(read("sub-agent 1abc of x"), {"1abc"})
+        self.assertEqual(read("sub-agent a1b2 often"), set())
+        self.assertEqual(read("sub-agent a1b2 of"), {"a1b2"})
+        self.assertEqual(read("sub-agent a1b2"), set())
+
+    def test_a_pair_sharing_two_ids_gives_one_failure_naming_both_sorted(self) -> None:
+        both = f"sub-agent c3d4 of {SESSION}, sub-agent a1b2 of {SESSION}, review-tier, clean-context -- ok"
+        failures = run(standards=both, spec=both)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("(a1b2, c3d4)", failures[0])
+
+    def test_three_entries_naming_one_id_give_three_failures(self) -> None:
+        failures = run(
+            standards=entry("a1b2", "review-tier", None),
+            spec=entry("a1b2", "review-tier", None),
+            selfreview=entry("a1b2", "build-tier", None),
+        )
+        self.assertEqual(len(failures), 3, failures)
 
     def test_distinct_ids_and_id_less_performers_pass(self) -> None:
         id_less = "sub-agent of this session, review-tier, clean-context -- no findings"

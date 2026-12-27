@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,8 +28,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import check_coordinator_core  # noqa: E402
+
 CONFIG = ROOT / ".pre-commit-config.yaml"
 CONFIG_TEXT = CONFIG.read_text()
+CORE_PATH = ROOT / ".forge" / "coordinator-core.md"
 
 # Every `- id: <id>` line's id, in order, duplicates included -- used by
 # NoHookIdCollidesAcrossForgeSourceAndRenderedConsumer below, which needs
@@ -57,11 +62,25 @@ def _field(block: str, name: str) -> str | None:
 
 
 def _run_pre_commit(hook_id: str, *, files: list[str] | None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+    """Run one hook against this repository's own live tree.
+
+    pre-commit's own stash dance unconditionally runs `git write-tree` against the real index
+    before it runs any hook, every time: during this same repository's own `git commit` (the one
+    way this file is normally invoked, as a pre-commit hook itself), the outer commit holds the
+    real index's lock for its whole hook phase, so that nested `write-tree` deadlocks on it.
+    `GIT_INDEX_FILE` points this nested call at a private snapshot of the real index instead, so
+    its own `write-tree` and the "any unstaged changes?" diff it runs next lock that snapshot, not
+    the live one, while the working-tree files pre-commit actually scans stay the real ones.
+    """
+    index_path = subprocess.run(["git", "rev-parse", "--git-path", "index"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
     cmd = ["pre-commit", "run", hook_id]
     if files is not None:
         cmd += ["--files", *files]
-    full_env = {**os.environ, **(env or {})}
-    return subprocess.run(cmd, cwd=ROOT, env=full_env, capture_output=True, text=True)
+    with tempfile.TemporaryDirectory() as snapshot_dir:
+        index_snapshot = os.path.join(snapshot_dir, "index")
+        shutil.copyfile(os.path.join(ROOT, index_path) if not os.path.isabs(index_path) else index_path, index_snapshot)
+        full_env = {**os.environ, "GIT_INDEX_FILE": index_snapshot, **(env or {})}
+        return subprocess.run(cmd, cwd=ROOT, env=full_env, capture_output=True, text=True)
 
 
 def _skip_if_no_pre_commit() -> None:
@@ -189,7 +208,7 @@ class NoIssueRefsStillFiresOnAnOrdinaryFile(unittest.TestCase):
 class RenderedPathExclusionStaysNarrow(unittest.TestCase):
     """T4 amendment guard test: the self-retrofit exclude patterns added to
     `denylist` and `no-issue-refs` for the rendered paths (`.copier-answers.yml`,
-    `.forge/`, `.agents/skills/`, `NOTICE.md`, every direct markdown file under
+    `forge-values.yml`, `.forge/`, `.agents/skills/`, `NOTICE.md`, every direct markdown file under
     `docs/agents/` except `lessons.md` and `operational-constants.md`, and
     `scripts/project_init_checklist.md`) must stay exact. An ordinary file
     sitting right next to one of those paths -- not under it -- must still be
@@ -200,12 +219,18 @@ class RenderedPathExclusionStaysNarrow(unittest.TestCase):
     could introduce without this test class failing on the root/sibling
     probes alone: a dropped trailing-slash anchor (`.forgex/`, lexically
     close to `.forge/`) or a trimmed path segment (`.agents/` alone, missing
-    the `/skills/` this exclude actually names)."""
+    the `/skills/` this exclude actually names). The `forge-values.yml` probes
+    each drop one rule of `^forge-values\\.yml$`: the closing anchor
+    (`forge-values.yml.md`), the opening anchor (a copy outside the root) and
+    the escaped dot (`forge-valuesxyml`)."""
 
     PROBES: list[tuple[str, Path]] = [
         ("probe_rendered_root.md", ROOT),
         ("probe_agents_sibling.md", ROOT / ".agents"),
         ("probe.md", ROOT / ".forgex"),
+        ("forge-values.yml.md", ROOT),
+        ("forge-values.yml", ROOT / ".agents"),
+        ("forge-valuesxyml", ROOT),
     ]
 
     def _assert_no_issue_refs_still_covers(self, name: str, directory: Path) -> None:
@@ -288,6 +313,36 @@ class DenylistNotShippedStillRunsAtTheDefaultStage(unittest.TestCase):
         )
 
 
+class RunPreCommitSurvivesAHeldIndexLock(unittest.TestCase):
+    """`_run_pre_commit` nests a real `pre-commit run`, which this file's own hook
+    invokes from inside a `git commit`'s hook phase, where `git commit` already
+    holds the real index's lock for the whole phase. Pointing the nested call's
+    `GIT_INDEX_FILE` at a private copy of the index is what keeps pre-commit's own
+    `git write-tree` from deadlocking on that held lock. Removing the snapshot
+    (reverting `_run_pre_commit` to run against the real index directly) must go
+    red here, the same deadlock this test simulates by holding the real lock file
+    itself rather than waiting for a real nested `git commit`."""
+
+    def test_it_does_not_deadlock_on_a_held_real_index_lock(self):
+        _skip_if_no_pre_commit()
+        index_path = Path(
+            subprocess.run(["git", "rev-parse", "--git-path", "index"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+        )
+        lock_path = index_path if index_path.is_absolute() else ROOT / index_path
+        lock_path = lock_path.with_name(lock_path.name + ".lock")
+        self.assertFalse(lock_path.exists(), f"a stray {lock_path} from an earlier failed run would invalidate this test")
+        lock_path.touch()
+        try:
+            result = _run_pre_commit("denylist-not-shipped", files=None)
+        finally:
+            lock_path.unlink()
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"a nested pre-commit run must not deadlock on the real index.lock a concurrent git commit holds:\n{result.stdout}\n{result.stderr}",
+        )
+
+
 class EveryMetaGuardHookIsPresent(unittest.TestCase):
     """I3 (docs/design/theforge-self-governance.md, "Invariants"): every hook
     that governs `template/` as forge-source stays active once this
@@ -302,9 +357,12 @@ class EveryMetaGuardHookIsPresent(unittest.TestCase):
     # must keep exactly this pattern (or wider), never narrower; a hook
     # with no stages: override must gain none (moving to `stages: [manual]`
     # is exactly the skip this test exists to catch).
+    CHECK_RENDER_FILES = r"^(copier\.yml|\.pre-commit-config\.yaml|template/.*|scripts/(check-render\.sh|test_check_render\.py|check_render_gate\.py|test_check_render_gate\.py))$"
+
     META_GUARD_HOOKS: dict[str, tuple[bool, str | None, str | None]] = {
         "no-issue-refs": (False, None, None),
         "denylist": (False, None, None),
+        "no-forge-ids": (False, r"^template/", None),
         "no-issue-refs-commit-msg": (False, None, "commit-msg"),
         "denylist-commit-msg": (False, None, "commit-msg"),
         "one-sentence-per-line-template": (False, r"^template/\.forge/.*\.md(\.jinja)?$", None),
@@ -313,8 +371,9 @@ class EveryMetaGuardHookIsPresent(unittest.TestCase):
         "denylist-not-shipped-render": (False, r"^(copier\.yml|\.theforge-denylist(-allow)?|template/.*|scripts/(denylist-path\.sh|check-denylist(-not-shipped)?\.sh|test_denylist_not_shipped\.py))$", None),
         "skills-lock-template": (True, None, None),
         "forge-entrypoint-template": (True, None, None),
-        "check-render": (True, None, None),
-        "template-pins": (False, r"^(template/\.devcontainer/devcontainer\.json\.jinja|template/\.github/workflows/.*|scripts/check_template_pins\.py|scripts/test_check_template_pins\.py)$", None),
+        "check-render": (False, CHECK_RENDER_FILES, None),
+        "check-render-deletions": (True, None, None),
+        "template-pins": (False, r"^(template/\.devcontainer/devcontainer\.json\.jinja|template/\.github/workflows/.*|requirements-dev\.(in|txt)|scripts/check_template_pins\.py|scripts/test_check_template_pins\.py)$", None),
     }
 
     def test_every_meta_guard_hook_keeps_its_scope(self):
@@ -337,6 +396,22 @@ class EveryMetaGuardHookIsPresent(unittest.TestCase):
                 else:
                     self.assertIsNotNone(actual_stages, f"{hook_id} must keep its {stages!r} stage")
                     self.assertIn(stages, actual_stages, f"{hook_id} must keep its {stages!r} stage")
+
+    def test_check_render_trigger_covers_every_render_input(self):
+        pattern = re.compile(_field(_hook_block("check-render"), "files") or "(?!)")
+        for path in (
+            "template/scripts/x.py",
+            "template/.forge/x.md",
+            "template/docs/x.md.jinja",
+            "copier.yml",
+            ".pre-commit-config.yaml",
+            "scripts/check-render.sh",
+            "scripts/test_check_render.py",
+            "scripts/check_render_gate.py",
+        ):
+            self.assertRegex(path, pattern)
+        for path in ("docs/adr/0001-x.md", "scripts/markers.py"):
+            self.assertNotRegex(path, pattern)
 
     def test_every_meta_guard_hook_actually_runs(self):
         """Presence in the config isn't enough on its own: confirm pre-commit
@@ -397,6 +472,73 @@ class NoHookIdCollidesAcrossForgeSourceAndRenderedConsumer(unittest.TestCase):
             counts[hook_id] = counts.get(hook_id, 0) + 1
         dupes = {hook_id: n for hook_id, n in counts.items() if n > 1}
         self.assertEqual(dupes, {"coordinator-core": 2})
+
+
+def _condensed_source_paths() -> list[str]:
+    """Every distinct source path `.forge/coordinator-core.md`'s `Condenses:`
+    lines cite, read with the same parser `check_coordinator_core.py lock`
+    uses, so this test tracks that file's own notion of a condensed
+    source rather than a second, hand-written list that could drift from it."""
+    core_text = CORE_PATH.read_text()
+    paths: list[str] = []
+    for _heading, first_line in check_coordinator_core._core_sections(core_text):
+        if first_line is None or not first_line.startswith(check_coordinator_core.PROVENANCE_PREFIX):
+            continue
+        cited = first_line[len(check_coordinator_core.PROVENANCE_PREFIX) :].strip()
+        if cited == check_coordinator_core.NO_SOURCE:
+            continue
+        for item in cited.split("; "):
+            match = re.fullmatch(r'(\S+) "(.+)"', item.strip())
+            if match is not None:
+                paths.append(match.group(1))
+    return sorted(set(paths))
+
+
+class CoordinatorCoreLockFilesPatternCoversEveryCondensedSource(unittest.TestCase):
+    """The `coordinator-core-lock` hook only re-runs `lock` (and so can only
+    catch a stale lock) on a commit whose changed files match its `files:`
+    pattern. That pattern is hand-maintained as a union of the condensed
+    source files named in `.forge/coordinator-core.md`'s `Condenses:` lines
+    (`EveryMetaGuardHookIsPresent` above does not cover this hook: its
+    `files:` shape is a union over several source files, not the single
+    fixed pattern that table checks). Nothing caught a condensed source
+    being dropped from that union silently; this test does, by checking
+    every condensed path -- root and `template/`-rendered, `.jinja`
+    included -- actually matches the hook's own `files:` regex."""
+
+    def test_every_condensed_source_path_matches_the_hook_files_pattern(self) -> None:
+        paths = _condensed_source_paths()
+        self.assertTrue(paths, "no condensed source paths were found in .forge/coordinator-core.md; check the parser or the file")
+        files_pattern = _field(_hook_block("coordinator-core-lock"), "files")
+        self.assertIsNotNone(files_pattern, "coordinator-core-lock has no files: pattern to check")
+        compiled = re.compile(files_pattern)
+        for path in paths:
+            candidates = [path, f"template/{path}"]
+            if path.endswith(".md"):
+                candidates.append(f"template/{path}.jinja")
+            for candidate in candidates:
+                with self.subTest(source=path, candidate=candidate):
+                    self.assertRegex(
+                        candidate,
+                        compiled,
+                        f"coordinator-core-lock's files: pattern must match {candidate!r}, a form of condensed "
+                        f"source {path!r} cited by .forge/coordinator-core.md; a PR that drops this source's "
+                        "alternative from the pattern must update this list (and the Condenses: line) in the same change",
+                    )
+
+    def test_detects_a_dropped_condensed_source(self) -> None:
+        """Guard-removal proof: narrow the real pattern by dropping one
+        alternative (the same shape as silently losing `|tickets-and-branches`)
+        and confirm the check above would have caught it."""
+        files_pattern = _field(_hook_block("coordinator-core-lock"), "files")
+        narrowed = files_pattern.replace("|tickets-and-branches", "")
+        self.assertNotEqual(narrowed, files_pattern, "the narrowing edit did not change the pattern; update this test's literal")
+        compiled = re.compile(narrowed)
+        self.assertNotRegex(
+            ".forge/tickets-and-branches.md",
+            compiled,
+            "the narrowed pattern should no longer match the dropped source, proving the real test above would go red",
+        )
 
 
 if __name__ == "__main__":

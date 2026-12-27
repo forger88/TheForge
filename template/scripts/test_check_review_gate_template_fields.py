@@ -6,25 +6,39 @@ Each guard goes red when the control it names is removed or neutered.
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import io
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_review_gate  # noqa: E402
+import jinja_paths  # noqa: E402
+from jinja_paths import render_pr_template  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+# This repository ships the template as a `.jinja` source, whose single and multi-repo renders differ by one field.
+_RENDERED = tempfile.TemporaryDirectory()
+atexit.register(_RENDERED.cleanup)
+SINGLE_TEMPLATE = Path(_RENDERED.name) / "single.md"
+MULTI_TEMPLATE = Path(_RENDERED.name) / "multi.md"
+SINGLE_TEMPLATE.write_text(render_pr_template(), encoding="utf-8")
+MULTI_TEMPLATE.write_text(render_pr_template(multi=True), encoding="utf-8")
 REAL_TEMPLATES = [
-    path
-    for path in (
-        ROOT / ".github" / "pull_request_template.md",
-        # Run from this repository's template/ source, the root's own template sits one level up.
-        ROOT.parent / ".github" / "pull_request_template.md" if ROOT.name == "template" else ROOT / ".none",
-    )
-    if path.exists()
+    SINGLE_TEMPLATE,
+    MULTI_TEMPLATE,
+    *(
+        path
+        for path in (
+            # Run from this repository's template/ source, the root's own render sits one level up.
+            ROOT.parent / ".github" / "pull_request_template.md" if ROOT.name == "template" else ROOT / ".none",
+        )
+        if path.exists()
+    ),
 ]
 
 # The fields every shipped template carries, in order; a project may add its own beside them.
@@ -117,7 +131,29 @@ class ParsedFields(unittest.TestCase):
             labels = [label for label, _ in check_review_gate.parse_template_fields(path.read_text(encoding="utf-8"))]
             positions = [labels.index(field) for field in BASE_FIELDS]
             self.assertEqual(positions, sorted(positions), f"{path}: {labels}")
-            self.assertLessEqual(set(labels) - set(BASE_FIELDS), {"Neutrality"}, f"{path}: {labels}")
+            self.assertLessEqual(set(labels) - set(BASE_FIELDS), {"Neutrality", "Policy", "Security docs", "Lane"}, f"{path}: {labels}")
+
+
+class PolicyFieldIsMultiRepoOnly(unittest.TestCase):
+    def labels(self, path: Path) -> list[str]:
+        return [label for label, _ in check_review_gate.parse_template_fields(path.read_text(encoding="utf-8"))]
+
+    def test_only_the_multi_repo_render_has_a_policy_field_and_it_follows_process(self) -> None:
+        self.assertNotIn("Policy", self.labels(SINGLE_TEMPLATE))
+        multi = self.labels(MULTI_TEMPLATE)
+        self.assertEqual(multi.index("Policy"), multi.index("Process") + 1)
+
+    def test_the_two_renders_differ_by_that_field_alone(self) -> None:
+        multi = [label for label in self.labels(MULTI_TEMPLATE) if label != "Policy"]
+        self.assertEqual(multi, self.labels(SINGLE_TEMPLATE))
+
+    def test_a_multi_repo_body_without_a_policy_field_fails_the_template_check(self) -> None:
+        fields = check_review_gate.load_pr_template_fields(MULTI_TEMPLATE)
+        body = "\n\n".join(f"{label}: a real value." for label, _ in fields if label != "Policy")
+        self.assertEqual(
+            check_review_gate.template_field_failures(body, fields),
+            ["PR body: `Policy:` field missing (the PR template has it; SDLC-041)."],
+        )
 
 
 class EachRealTemplateFieldIsRequired(unittest.TestCase):
@@ -131,7 +167,7 @@ class EachRealTemplateFieldIsRequired(unittest.TestCase):
             body = self._complete_body(fields)
             self.assertEqual(check_review_gate.template_field_failures(body, fields), [], path)
             for label, _ in fields:
-                if label in check_review_gate.SPECIALISED_FIELDS:
+                if label in check_review_gate.SPECIALISED_FIELDS or label in check_review_gate.OPTIONAL_FIELDS:
                     continue
                 failures = check_review_gate.template_field_failures(without_field(body, label), fields)
                 self.assertEqual(len(failures), 1, (path, label, failures))
@@ -280,6 +316,20 @@ class HtmlCommentsDoNotCount(unittest.TestCase):
         self.assertEqual(failures_for("<!-- one -->\n\n" + SMALL_BODY + "\n\n<!-- two -->"), [])
 
 
+class FieldValue(unittest.TestCase):
+    """`field_value` is the public reader other guards use for one field's text."""
+
+    def test_the_value_runs_to_the_next_field_and_ignores_comments(self) -> None:
+        """Guard: red if the value swallows the next field, or reads text inside an HTML comment."""
+        body = "Before: seen <!-- After: hidden -->\n\nAfter: later\n\nProcess: n/a\n"
+        self.assertEqual(check_review_gate.field_value(body, "Before", small_fields()), "seen")
+        self.assertEqual(check_review_gate.field_value(body, "After", small_fields()), "later")
+
+    def test_a_missing_field_is_none(self) -> None:
+        """Guard: red if a missing field reads as an empty string."""
+        self.assertIsNone(check_review_gate.field_value("After: later\n", "Before", small_fields()))
+
+
 class ReviewIsNotReportedTwice(unittest.TestCase):
     def test_review_field_not_double_reported(self) -> None:
         """Red with SPECIALISED_FIELDS emptied: the body would get a template message and check()'s."""
@@ -324,6 +374,26 @@ class FailsClosedOnTheTemplate(unittest.TestCase):
     def test_a_missing_option_value_is_a_usage_error(self) -> None:
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(check_review_gate.main(["body", "files", "--pr-template"]), 2)
+
+
+class RenderPrTemplateFailsClosed(unittest.TestCase):
+    def render(self, text: str, multi: bool) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "pull_request_template.md.jinja"
+            path.write_text(text, encoding="utf-8")
+            with mock.patch.object(jinja_paths, "rendered_or_jinja", return_value=path):
+                return render_pr_template(multi=multi)
+
+    def test_a_construct_it_does_not_handle_is_an_error_in_either_mode(self) -> None:
+        for construct in ("{% for x in y %}{% endfor %}", "{% if other %}x{% endif %}", "{{ value }}"):
+            for multi in (False, True):
+                with self.subTest(construct=construct, multi=multi), self.assertRaises(ValueError):
+                    self.render(f"Before: x\n{construct}\n", multi)
+
+    def test_only_the_multi_blocks_are_handled(self) -> None:
+        text = "Before: x\n{% if repo_mode == 'multi' %}Ticket: y\n{% endif %}After: z\n"
+        self.assertEqual(self.render(text, multi=True), "Before: x\nTicket: y\nAfter: z\n")
+        self.assertEqual(self.render(text, multi=False), "Before: x\nAfter: z\n")
 
 
 if __name__ == "__main__":

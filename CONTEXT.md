@@ -8,4 +8,28 @@ Terms are settled into it as they come up, mostly during the stage 2 grilling in
 
 ## Language
 
-No terms recorded yet.
+**Open questions thread**:
+The one standing thread where every outstanding owner question is explained and put to the owner as a decision.
+_Avoid_: open design questions thread, decisions thread
+
+**Open question**:
+An owner decision awaiting an answer in the open questions thread, most often a ticket blocked on an owner decision.
+_Avoid_: open design question
+
+**Primary repo**:
+The one repository in a multi-repo project that consumes TheForge and holds the project's shared engineering management system for its companions to use.
+_Avoid_: policy repo, tier 2 repo, lead repo
+
+**Companion repo**:
+A repository in a multi-repo project that takes its engineering management system from the primary repo rather than from TheForge directly.
+_Avoid_: tier 3 repo, secondary repo
+
+**Referenced material**:
+Shared engineering-management content that a companion reads in place from the primary repo and never copies.
+
+**Donated file**:
+A file the primary repo pushes into each companion because the tool that reads it only looks inside the repo; it is kept identical to the primary repo's copy.
+_Avoid_: synced file, vendored file
+
+**Push-initialise**:
+To register a companion with the primary repo and push its donated files and seed `CLAUDE.md` for the first time.

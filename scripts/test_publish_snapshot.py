@@ -7,7 +7,10 @@ Standalone, standard-library-only:
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -312,12 +315,14 @@ class PublishesCleanSnapshots(unittest.TestCase):
             fx = Fixture(tmp)
             with mock.patch.dict(os.environ, {"THEFORGE_DENYLIST_FILE": str(fx.denylist)}), \
                     mock.patch.object(ps, "open_pull_request", side_effect=ps.PublishError("gh api failed")), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, \
                     mock.patch.object(sys, "stderr") as err:
                 code = ps.main(["--version", "v0.1.0", "--remote", str(fx.public), "--repo", str(fx.staging),
                                 "--require-ancestor-of", "HEAD"])
             self.assertEqual(code, 2)
             self.assertIn("is pushed and verified but its pull request was not opened",
                           "".join(c.args[0] for c in err.write.call_args_list))
+            self.assertIn("hand-off input: snapshot sha", out.getvalue())
 
     def test_the_post_push_scan_reads_the_publish_branch_not_the_default_branch(self):
         """Goes red if verify_remote stops being given the branch: a term only on the branch is then never scanned."""
@@ -356,6 +361,85 @@ class PublishesCleanSnapshots(unittest.TestCase):
         self.assertIsNotNone(ps.GITHUB_REMOTE_RE.match("git@github.com:acme/widgets.git"))
         self.assertIsNotNone(ps.GITHUB_REMOTE_RE.match("https://github.com/acme/widgets"))
         self.assertIsNone(ps.GITHUB_REMOTE_RE.match("https://example.com/acme/widgets.git"))
+
+    def test_every_github_url_form_is_recognised_as_github(self):
+        """Goes red if a form is dropped from GITHUB_REMOTE_RE (a pull request is then never opened) or a look-alike host is let in."""
+        for url in (
+            "ssh://git@github.com/acme/widgets.git",
+            "https://x-access-token:TOK@github.com/acme/widgets.git",
+            "https://www.github.com/acme/widgets",
+            "git://github.com/acme/widgets.git",
+            "ssh://git@github.com:22/acme/widgets",
+            "ssh://git@ssh.github.com:443/acme/widgets.git",
+            "http://github.com/acme/widgets",
+            "https://GitHub.com/acme/widgets",
+            "https://github.com/acme/widgets/",
+            "https://github.com/acme/widgets.git/",
+            "git@github.com:acme/widgets.git",
+            "org-user.1@github.com:acme/widgets",
+        ):
+            match = ps.GITHUB_REMOTE_RE.match(url)
+            self.assertIsNotNone(match, url)
+            self.assertEqual(match.group(1), "acme/widgets", url)
+        for url in ("https://github.com.evil.example/acme/widgets", "https://example.com/github.com/acme/widgets",
+                    "https://notgithub.com/acme/widgets",
+                    # userinfo never spans a `/`: the host here is evil.example
+                    "https://evil.example/x@github.com/acme/widgets",
+                    "ssh://evil.example/x@github.com/acme/widgets",
+                    "https://evil.example/x@github.com:acme/widgets",
+                    # the dots in github.com are literal
+                    "https://githubXcom/acme/widgets", "git://github-com/acme/widgets",
+                    "git@githubXcom:acme/widgets", "git@github-com:acme/widgets",
+                    # an scp user is a plain name, never a path or a URL
+                    "a/b@github.com:acme/widgets", "evil.example/x@github.com:acme/widgets",
+                    "a b@github.com:acme/widgets", "evil.example:x@github.com:acme/widgets",
+                    "https://a b@github.com/acme/widgets",
+                    # the dots in the `www.` and `ssh.` prefixes are literal too
+                    "https://wwwxgithub.com/acme/widgets", "ssh://git@sshxgithub.com/acme/widgets"):
+            self.assertIsNone(ps.GITHUB_REMOTE_RE.match(url), url)
+        # only a literal `.git` suffix is dropped from the repository name
+        self.assertEqual(ps.GITHUB_REMOTE_RE.match("https://github.com/acme/widgetsxgit").group(1), "acme/widgetsxgit")
+
+    def _publish_stdout(self, fx: "Fixture", url: str | None) -> str:
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, {"THEFORGE_DENYLIST_FILE": str(fx.denylist)}), \
+                mock.patch.object(ps, "open_pull_request", return_value=url), contextlib.redirect_stdout(buf):
+            code = ps.main(["--version", "v0.1.0", "--remote", str(fx.public), "--repo", str(fx.staging),
+                            "--require-ancestor-of", "HEAD"])
+        self.assertEqual(code, 0)
+        return buf.getvalue()
+
+    def test_the_outcome_messages_say_what_happened(self):
+        """Goes red if the pushed, pull-request or no-pull-request line changes meaning or disappears."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            out = self._publish_stdout(fx, "https://example.invalid/pull/1")
+            self.assertRegex(out, r"pushed [0-9a-f]{40} \(\d+ files\) to publish-v0\.1\.0 and verified a fresh clone")
+            self.assertIn("pull request https://example.invalid/pull/1", out)
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            out = self._publish_stdout(fx, None)
+            self.assertIn("no pull request opened: the remote is not on github.com.", out)
+
+    def test_the_handoff_line_names_the_snapshot_sha_and_tree_and_not_a_branch_read(self):
+        """Goes red if the hand-off input line (snapshot sha and tree sha) disappears from the output."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            out = self._publish_stdout(fx, "https://example.invalid/pull/1")
+            m = re.search(r"hand-off input: snapshot sha ([0-9a-f]{40}), snapshot tree ([0-9a-f]{40})\.", out)
+            self.assertIsNotNone(m, out)
+            self.assertEqual(m.group(1), fx.public_commits()[0])
+            self.assertEqual(m.group(2), git(fx.public, "rev-parse", m.group(1) + "^{tree}").strip())
+            self.assertIn("do not read publish-v0.1.0", out)
+
+    def test_a_credential_in_the_remote_is_not_echoed_in_an_error(self):
+        """Goes red if run() stops redacting URL userinfo from its failure message."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = Fixture(tmp)
+            result = fx.publish("--dry-run", "--remote", "http://user:SECRET@TOKEN123@127.0.0.1:9/x.git")
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertNotIn("TOKEN123", result.stderr)
+            self.assertIn("***@", result.stderr)
 
     def test_the_public_pull_request_text_names_no_ticket_thread_or_person(self):
         with tempfile.TemporaryDirectory() as tmp:

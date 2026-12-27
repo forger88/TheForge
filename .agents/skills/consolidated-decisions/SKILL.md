@@ -31,6 +31,7 @@ Re-read each candidate's ticket or PR and its latest comments now, never a summa
 Drop an item that is already settled: closed, its card answered, its owner quote already posted, or its question overtaken by a later change.
 A settled standing fact of the project (how often CI runs, who merges in a given repo) is context for a card, never a card of its own.
 An owner task that has no choice in it, such as a hands-on check only the owner can run, gets a line in the summary (step 4), not a card.
+An item that already has an unanswered card in a live open questions thread (`.agents/skills/open-questions/SKILL.md`) is dropped from the cards and listed in the summary as "on the open questions thread", so the owner never gets two cards for one question.
 Note each item that waits on another one, and which.
 
 Done when every candidate is marked keep, drop (with the reason) or owner task.

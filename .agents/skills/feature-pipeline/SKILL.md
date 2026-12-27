@@ -32,13 +32,14 @@ That needs `process-map-setup` to have run; if it was skipped, write the `CLAUDE
 On decline, both skills stay `discretionary: true`.
 A later stack adds its own row to the table, not new prose.
 Then run `grill-me` → `grilling` with the owner, covering the six topics `.forge/feature-pipeline.md`'s stage 0 lists, plus the project's choice of real tools for the generic guards.
+Once the test tooling is chosen, replace the placeholder row in `CLAUDE.md`'s "Artefacts this project adds to the artefact map" subsection with the project's real test-file glob(s) mapped to `tdd` / `tests.md` (and any other artefact the owner wants governed), in the same stage 0 PR.
 Each principle whose exact wording the owner approves goes into `docs/principles.md` via `domain-modeling`'s "Record a principle once the owner approves its wording", landed under a ticket in one docs PR that quotes that approval.
 
 ## Job (a): starting the pipeline
 
 First, the stage 0 check above.
 
-**Un-park the feature.** If the issue is still under the deferred-ideas epic #341 or carries `future` (every stage 1 idea's shape), detach it and remove `future` before adding the checklist: the owner's word to start the pipeline ends the parked state, and a feature mid-build must never read as a deferred idea.
+**Un-park the feature.** If the issue is still under the deferred-ideas epic #341 or carries `future` (every stage 1 idea's shape), detach it (`python3 scripts/standing_parent.py detach 341 <n>`, which finds the epic's continuation that holds it) and remove `future` before adding the checklist: the owner's word to start the pipeline ends the parked state, and a feature mid-build must never read as a deferred idea.
 Leave every other label (release-note labels, `needs-triage`, and so on) untouched.
 
 Add a nine-item checklist to the feature's tracker issue body.
@@ -73,8 +74,12 @@ Tick a stage off as the issue reaches it.
 
 After `to-tickets` publishes a feature's build slices (stage 6), file two more tickets on the same tracker, in dependency order after every **terminal** build slice (one no other slice in this feature lists as a blocker).
 Parallel branches can give a feature several terminal slices; find them all, since blocking on one "last" slice lets the post-merge review pass start while a sibling branch is still open.
+In a multi-repo project a slice may be a ticket in another registered repo, linked to the tracker as a sub-issue and written in blocking edges as `owner/name#N`.
+Read each slice's state, terminal or not, in whichever repo holds it.
+Each repo's own post-merge review covers the slices merged there on its standing cadence; the pass ticket below is blocked by every terminal slice, wherever it lives.
+Stage 8 is scoped to the touched files in whichever repo holds them.
 
-Before creating either ticket, search for one titled exactly `Post-merge review pass for <feature>` or `Stage 8 architecture pass for <feature>`, among the feature's children (sub-issues of the tracker, or, for a flat ticket set with no tracker yet, issues referencing it) and repo-wide by exact title, since a failure between creating an issue and attaching it leaves one the child-only search misses.
+Before creating either ticket, search for one titled exactly `Post-merge review pass for <feature>` or `Stage 8 architecture pass for <feature>`, among the feature's children (sub-issues of the tracker, listed with `python3 scripts/standing_parent.py children <tracker> --state all`, or, for a flat ticket set with no tracker yet, issues referencing it) and repo-wide by exact title, since a failure between creating an issue and attaching it leaves one the child-only search misses.
 A retry, or a second direct or retrofit run, never creates a duplicate: reuse the match, attach it as a child if it isn't, and repair stale "Blocked by" edges and body.
 
 1. **`Post-merge review pass for <feature>`**, blocked by every terminal build slice, and labelled `main-health`.
@@ -85,12 +90,12 @@ A retry, or a second direct or retrofit run, never creates a duplicate: reuse th
    - says closing it needs the findings *filed* per the bundling rule (`.forge/post-merge-review.md`, "Findings"), not fixed, and that closing the tracker is a separate, later gate ("Closing the tracker" below) waiting on the Must findings' fix PRs merging.
 2. **`Stage 8 architecture pass for <feature>`**, blocked by the post-merge review pass ticket above.
    Its body:
-   - says to run `improve-codebase-architecture` scoped to the files the design doc's slices named or touched, never the whole codebase, including its shared-idiom check against the design doc's shared-idioms table and, for any user interface in scope, a check against the `impeccable` skill for drift from stage 3 and 5's UI check;
+   - says to run `improve-codebase-architecture` scoped to the files the design doc's slices named or touched, never the whole codebase, including its shared-idiom check against the design doc's shared-idioms table and, for any user interface in scope, a check against the `impeccable` skill for drift from stage 3 and 5's UI check; it also lists every downstream effect the design doc marked unverified and confirms its guard test exists on `main` and passes, grading a claim still unchecked Strong by default;
    - says to triage every finding per `.forge/feature-pipeline.md` stage 8 (Strong → fix now; rejected with a load-bearing reason → ADR; worth exploring → a `needs-decision` ticket; everything else → a `deferred-arch-finding` issue under the architecture-findings epic #343) and post the triage on the feature issue, with the same-shape "is there a principle here?" check;
    - notes **Route: a fresh design-tier thread, briefed with the design doc** (design-tier judgement on merged code, not a slice build);
    - says every Strong-finding and `needs-decision` ticket the triage files becomes a sub-issue of the feature's tracker in the same action that files it, and a `deferred-arch-finding` ticket does not, being deliberately parked;
    - says closing it needs the triage posted and every finding filed (as a sub-issue where above says so), not the filed tickets' fixes merged;
-   - says item 9 is ticked only once this ticket and every Strong-finding and `needs-decision` ticket it filed are resolved (closed, or a `needs-decision` ticket the owner parked, with the decision recorded on it and the ticket detached from the tracker), never when this ticket closes alone or the triage is merely posted; whoever resolves the last of them ticks item 9 after checking the rest;
+   - says item 9 is ticked only once this ticket and every Strong-finding and `needs-decision` ticket it filed are resolved (closed, or a `needs-decision` ticket the owner parked, with the decision recorded on it and the ticket detached from the tracker), never when this ticket closes alone or the triage is merely posted; whoever resolves the last of them ticks item 9 and then runs "Closing the tracker" below, per `implement-with-merge` step 3's feature-tracker case;
    - says closing the tracker is a separate, later gate that also waits on any open "is there a principle here?" question this pass raised.
 
 Both tickets get the `ready-for-build` label (they're process steps, not code changes the design-routing criteria apply to) and the standing brief rules (scoped tests, no CI or full suite) like any other ticket.
@@ -111,6 +116,7 @@ All sub-issues being closed is not by itself the signal to close the tracker; al
 - any owner-facing open question either pass raised (a themed-bundle decision card, an "is there a principle here?" question) has been answered.
 
 An open themed Should bundle, or a `deferred-arch-finding` ticket either pass filed, does **not** block closing: it is deliberately parked backlog, which the closing comment names, so it keeps its provenance.
+The tracker is closed by whoever completes the last of these conditions, in that same action, and the coordinator closes it at its next unblock check when nobody did.
 
 ## Stages 3-5, 7, 8 and 9: completion-tick call sites
 
@@ -122,7 +128,7 @@ The other stages have no dedicated skill, so each one's completion tick lives in
   Every owner-approval request at stage 3 or 4 links directly to the comment or PR diff holding the exact wording and quotes or summarises it inline (`.forge/feature-pipeline.md`, "Every approval request links to the wording it asks about").
 - **Stage 7** (build): `implement-with-merge` step 3's small follow-up PR ticks item 7 once the slice it merged is terminal and every other terminal slice is already merged, not on the first of several terminal slices.
 - **Item 8** (post-merge review pass): the ticket job (b) files carries its own instruction to tick item 8 as part of closing it.
-- **Item 9** (architecture pass): the ticket job (b) files carries the matching instruction to tick item 9 once it and every Strong-finding and `needs-decision` ticket it filed are resolved (closed, or a `needs-decision` ticket the owner parked, with the decision recorded on it and the ticket detached from the tracker).
+- **Item 9** (architecture pass): the ticket job (b) files carries the matching instruction to tick item 9 once it and every Strong-finding and `needs-decision` ticket it filed are resolved (closed, or a `needs-decision` ticket the owner parked, with the decision recorded on it and the ticket detached from the tracker); whoever resolves the last of them ticks item 9 and closes the tracker when its checks pass, per `implement-with-merge` step 3's feature-tracker case.
 
 Job (a)'s reconciliation is the backstop for a thread that skipped its tick; a clean checklist is no proof a stage's own instruction was followed rather than backfilled.
 

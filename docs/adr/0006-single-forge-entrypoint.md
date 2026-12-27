@@ -14,7 +14,9 @@ The design on the issue "How do repos started from TheForge receive later TheFor
 
 A generated `CLAUDE.md` holds no forge-authored rule text beyond one line, `@.forge/entrypoint.md`.
 `.forge/entrypoint.md` is forge-owned and synced like every other `.forge/` file.
-It carries the framing sentences, every always-loaded `@.forge/` import, and the reference-files sentence.
+It carries the framing sentences, every always-loaded import, and the reference-files sentence.
+Amended: the entrypoint first wrote each import as `@.forge/<name>.md`, but Claude Code resolves an `@` import relative to the file containing it, so those lines pointed at `.forge/.forge/<name>.md` and no rule file loaded.
+Each import is now a bare sibling name, `@<name>.md`; `CLAUDE.md`'s own `@.forge/entrypoint.md` was always correct, since it sits at the root.
 The rule-strength framework is delivered by `.forge/never-default.md`, which the entrypoint imports first, and is not copied into the entrypoint.
 `AGENTS.md` points at the entrypoint rather than repeating its import list.
 
