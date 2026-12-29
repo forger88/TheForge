@@ -12,7 +12,8 @@ import json
 import subprocess
 import sys
 import unittest
-from contextlib import redirect_stdout
+import zlib
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -29,11 +30,23 @@ def link(number: int, parent: int) -> dict:
     return sub(number, labels=("epic",), body=f"Continuation of #{parent}\n\nSame purpose.")
 
 
+HOME = "o/r"
+
+
+def ref(repo: str, number: int | str) -> str:
+    return f"{repo}#{number}"
+
+
+def foreign(repo: str, number: int, **kwargs) -> dict:
+    """An issue of another repository, as the sub-issues API returns it, with its `repository_url`."""
+    return dict(sub(number, **kwargs), id=1_000_000 + zlib.crc32(repo.encode()) % 1000 * 1000 + number, repository_url=f"https://api.github.com/repos/{repo}")
+
+
 class FakeGh:
     """An in-memory stand-in for the `gh api` calls: issues, sub-issue lists, and the writes made."""
 
-    def __init__(self, subs: dict[int, list[dict]], issues: dict[int, dict]) -> None:
-        self.subs, self.issues, self.calls = subs, issues, []
+    def __init__(self, subs: dict[int, list[dict]], issues: dict[int, dict], others: dict[tuple[str, int], dict] | None = None, home: str = HOME) -> None:
+        self.subs, self.issues, self.calls, self.others, self.home = subs, issues, [], others or {}, home
 
     def __call__(self, *args: str):
         self.calls.append(args)
@@ -49,13 +62,16 @@ class FakeGh:
         if args[0] == "-X":
             parent = int(args[2].split("/issues/")[1].split("/")[0])
             sid = int(args[-1].split("=")[1])
-            target = next(i for i in self.issues.values() if i["id"] == sid)
+            target = next(i for i in [*self.issues.values(), *self.others.values()] if i["id"] == sid)
             if args[1] == "POST":
                 self.subs.setdefault(parent, []).append(target)
             else:
                 self.subs[parent] = [s for s in self.subs[parent] if s["id"] != sid]
             return None
-        return self.issues[int(args[0].rsplit("/", 1)[1])]
+        _, owner, name, _, number = args[0].split("/")
+        if f"{owner}/{name}" != self.home:
+            return self.others[(f"{owner}/{name}", int(number))]
+        return self.issues[int(number)]
 
 
 def world(held: int = 3, with_link: bool = False) -> FakeGh:
@@ -71,31 +87,37 @@ def world(held: int = 3, with_link: bool = False) -> FakeGh:
 
 
 class Discovery(unittest.TestCase):
+    def test_a_multi_digit_parent_is_read_whole(self) -> None:
+        """Guard: red if the marker pattern reads only one digit of the parent number."""
+        parent = 12345
+        self.assertEqual(sp.continuation_parent(f"Continuation of #{parent}\n\nSame purpose."), parent)
+        self.assertIsNone(sp.continuation_parent(f"Continuation of #{parent}x"))
+
     def test_marker_must_name_the_immediate_parent_and_come_first(self) -> None:
         """Guard: red if a marker naming another parent, or one not on the first non-blank line, is followed."""
         self.assertEqual(sp.continuation_parent("\n\nContinuation of #5 and more"), 5)
         self.assertIsNone(sp.continuation_parent("Intro\nContinuation of #5"))
-        self.assertIsNone(sp.next_link(1, [link(2, 9)]))
-        self.assertEqual(sp.next_link(1, [link(2, 1)]), 2)
+        self.assertIsNone(sp.next_link(1, [link(2, 9)], HOME))
+        self.assertEqual(sp.next_link(1, [link(2, 1)], HOME), 2)
 
     def test_epic_label_is_required(self) -> None:
         """Guard: red if an ordinary ticket quoting the marker line is followed as a continuation."""
-        self.assertIsNone(sp.next_link(1, [sub(2, body="Continuation of #1")]))
+        self.assertIsNone(sp.next_link(1, [sub(2, body="Continuation of #1")], HOME))
 
     def test_two_continuations_raise(self) -> None:
         """Guard: red if a forked chain is resolved silently by picking one."""
         with self.assertRaises(RuntimeError):
-            sp.next_link(1, [link(2, 1), link(3, 1)])
+            sp.next_link(1, [link(2, 1), link(3, 1)], HOME)
 
     def test_a_loop_raises(self) -> None:
         """Guard: red if resolve_chain stops detecting a link that points back into the chain."""
         subs = {1: [link(2, 1)], 2: [link(1, 2)]}
         with self.assertRaises(RuntimeError):
-            sp.resolve_chain(1, lambda n: subs[n])
+            sp.resolve_chain(1, lambda n: subs[n], HOME)
 
     def test_chain_follows_to_the_tail(self) -> None:
         subs = {1: [link(2, 1)], 2: [link(3, 2)], 3: []}
-        self.assertEqual(sp.resolve_chain(1, lambda n: subs[n]), [1, 2, 3])
+        self.assertEqual(sp.resolve_chain(1, lambda n: subs[n], HOME), [1, 2, 3])
 
 
 class Threshold(unittest.TestCase):
@@ -118,8 +140,8 @@ class Members(unittest.TestCase):
     def test_links_are_excluded_and_members_deduplicated(self) -> None:
         """Guard: red if a continuation link is listed as a member, or a ticket held by two shards is listed twice."""
         by_parent = {1: [sub(5), link(2, 1)], 2: [sub(5), sub(6, state="closed")]}
-        self.assertEqual([s["number"] for s in sp.members([1, 2], by_parent)], [5, 6])
-        self.assertEqual([s["number"] for s in sp.members([1, 2], by_parent, "closed")], [6])
+        self.assertEqual([s["number"] for s in sp.members([1, 2], by_parent, home=HOME)], [5, 6])
+        self.assertEqual([s["number"] for s in sp.members([1, 2], by_parent, "closed", home=HOME)], [6])
 
 
 class Cli(unittest.TestCase):
@@ -161,6 +183,22 @@ class Cli(unittest.TestCase):
         self.assertEqual(self.run_cli(fake, "link", "1", "7")[0], 2)
         self.assertFalse([c for c in fake.calls if c[0] == "-X"])
 
+    def test_full_parent_refusal_names_the_recovery_path(self) -> None:
+        """Guard: red if the refusal at 100 stops saying why no continuation can open and how to free a slot."""
+        fake, err = world(held=100), io.StringIO()
+        with redirect_stderr(err):
+            self.run_cli(fake, "link", "1", "7")
+        self.assertIn("opening one needs a free slot", err.getvalue())
+        self.assertIn("detach 1 <child>", err.getvalue())
+
+    def test_a_tail_freed_back_to_99_opens_the_continuation_on_the_next_link(self) -> None:
+        """Guard: red if detaching one child from a full tail does not let link recover by opening a continuation."""
+        fake = world(held=100)
+        self.assertEqual(self.run_cli(fake, "detach", "1", "100")[0], 0)
+        self.assertEqual(self.run_cli(fake, "link", "1", "7")[0], 0)
+        cont = next(n for n in fake.issues if n >= 900)
+        self.assertEqual([s["number"] for s in fake.subs[cont]], [7])
+
     def test_children_excludes_links_and_spans_shards(self) -> None:
         fake = world(held=2, with_link=True)
         code, out = self.run_cli(fake, "children", "1", "--state", "all")
@@ -177,7 +215,7 @@ class Cli(unittest.TestCase):
     def test_non_numeric_arguments_are_refused_before_gh(self) -> None:
         """Guard: red if an argument reaches a gh path without the numeric check."""
         fake = world()
-        for argv in (("link", "1", "../x"), ("link", "1", "-5"), ("detach", "+1", "2"), ("chain", "a"), ("children", "1", "--state", "bogus"), ("nope",)):
+        for argv in (("link", "1", "../x"), ("link", "1", "-5"), ("detach", "1", "o/r#1x"), ("link", "1", "../x#1"), ("detach", "+1", "2"), ("chain", "a"), ("children", "1", "--state", "bogus"), ("nope",)):
             with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
                 self.assertEqual(self.run_cli(fake, *argv)[0], 2, argv)
         self.assertEqual(fake.calls, [])
@@ -196,7 +234,7 @@ class Details(unittest.TestCase):
     def test_loop_message_names_the_repeated_link(self) -> None:
         subs = {1: [link(2, 1)], 2: [link(1, 2)]}
         with self.assertRaisesRegex(RuntimeError, r"#1.*\[1, 2, 1\]"):
-            sp.resolve_chain(1, lambda n: subs[n])
+            sp.resolve_chain(1, lambda n: subs[n], HOME)
 
     def test_continuation_body_is_exact(self) -> None:
         self.assertEqual(sp.continuation_body(4, None), "Continuation of #4\n\nSame purpose and rules as #4; see it for the full text.\n")
@@ -257,7 +295,7 @@ class CliShape(unittest.TestCase):
         fake.subs[1][0].update(created_at="c", closed_at="d")
         self.assertEqual([json.loads(l)["number"] for l in self.run_cli(fake, "children", "1")[1].splitlines()], [200, 201])
         row = json.loads(self.run_cli(fake, "children", "1", "--state", "closed")[1])
-        self.assertEqual(row, {"number": 100, "title": "t100", "state": "closed", "labels": [], "created_at": "c", "closed_at": "d"})
+        self.assertEqual(row, {"number": 100, "repo": "o/r", "title": "t100", "state": "closed", "labels": [], "created_at": "c", "closed_at": "d"})
 
     def test_argument_shapes_are_refused(self) -> None:
         """Guard: red if a subcommand accepts the wrong arity, an unknown verb or a bad state."""
@@ -292,6 +330,159 @@ class CliShape(unittest.TestCase):
         fake = world(with_link=True)
         self.assertEqual(self.run_cli(fake, "detach", "1", "7")[0], 2)
         self.assertFalse([c for c in fake.calls if c[0] == "-X"])
+
+
+class CrossRepo(unittest.TestCase):
+    def run_cli(self, fake: FakeGh, *argv: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with mock.patch.object(sp, "gh", fake), mock.patch.object(sp, "repo_slug", return_value=HOME), redirect_stdout(out), mock.patch("sys.stderr", io.StringIO()):
+            return sp.main(list(argv)), out.getvalue()
+
+    def other_world(self, **kwargs) -> FakeGh:
+        fake = world(**kwargs)
+        fake.others = {("a/b", 7): foreign("a/b", 7), ("a/b", 100): foreign("a/b", 100)}
+        return fake
+
+    def test_parse_child_accepts_a_number_and_a_qualified_reference(self) -> None:
+        """Guard: red if a bare number stops meaning the home repo, or a qualified reference is not read as (repo, number)."""
+        self.assertEqual(sp.parse_child("7", HOME), (HOME, 7))
+        self.assertEqual(sp.parse_child("a/b#7", HOME), ("a/b", 7))
+        self.assertEqual(sp.parse_child("9x/b#7", HOME), ("9x/b", 7))
+
+    def test_parse_child_reads_the_home_repo_in_any_case_as_home(self) -> None:
+        """Guard: red if O/R#5 is treated as a different child from 5."""
+        self.assertEqual(sp.parse_child("O/R#5", HOME), (HOME, 5))
+
+    def test_parse_child_refuses_every_malformed_form(self) -> None:
+        """Guard: red if any malformed child token is accepted, since the number and repository reach a `gh api` path."""
+        for token in ("", "#5", "a/b", "a/b#", "a/b#0", ref("a/b", "05"), "a/b#5x", "a/b#-1", "a/b#5#6", "a/b/c#5", "../x#1", "-a/b#1", "a/-b#1", "a b/c#1", "a/b#5\n", "x#5", "a/b #5", "5\n", "5 ", "5_0"):
+            with self.assertRaises(ValueError, msg=token):
+                sp.parse_child(token, HOME)
+
+    def test_sub_repo_reads_the_repository_url_and_defaults_to_home(self) -> None:
+        """Guard: red if a sub-issue's own repository is ignored, or an absent field is not read as home."""
+        self.assertEqual(sp.sub_repo(foreign("a/b", 1), HOME), "a/b")
+        self.assertEqual(sp.sub_repo(sub(1), HOME), HOME)
+        self.assertEqual(sp.sub_repo(dict(sub(1), repository_url="https://api.github.com/repos/a/b/"), HOME), "a/b")
+
+    def test_link_reads_the_child_id_from_the_childs_repo_and_writes_to_home(self) -> None:
+        """Guard: red if the id is read from the home repo's same-numbered issue, or the POST leaves the home tail."""
+        fake = self.other_world()
+        self.assertEqual(self.run_cli(fake, "link", "1", "a/b#7")[0], 0)
+        self.assertIn(("repos/a/b/issues/7",), fake.calls)
+        self.assertNotIn(("repos/o/r/issues/7",), fake.calls)
+        self.assertEqual(fake.subs[1][-1]["repository_url"], "https://api.github.com/repos/a/b")
+        self.assertIn("repos/o/r/issues/1/sub_issues", [c[2] for c in fake.calls if c[0] == "-X"])
+
+    def test_the_same_repo_qualified_form_links_like_a_bare_number(self) -> None:
+        fake = self.other_world()
+        self.assertEqual(self.run_cli(fake, "link", "1", "o/r#7")[0], 0)
+        self.assertEqual(fake.subs[1][-1]["number"], 7)
+        self.assertIn(("repos/o/r/issues/7",), fake.calls)
+
+    def test_linking_a_cross_repo_child_twice_writes_once(self) -> None:
+        """Guard: red if a cross-repo child already in the chain is linked again."""
+        fake = self.other_world()
+        self.run_cli(fake, "link", "1", "a/b#7")
+        writes = len([c for c in fake.calls if c[0] == "-X"])
+        self.assertEqual(self.run_cli(fake, "link", "1", "a/b#7")[0], 0)
+        self.assertEqual(len([c for c in fake.calls if c[0] == "-X"]), writes)
+
+    def test_a_cross_repo_member_does_not_make_the_same_numbered_home_issue_linked(self) -> None:
+        """Guard: red if link skips home issue 7 because a/b's issue 7 is already a member."""
+        fake = self.other_world()
+        self.run_cli(fake, "link", "1", ref("a/b", 7))
+        self.assertEqual(self.run_cli(fake, "link", "1", "7")[0], 0)
+        self.assertEqual([(sp.sub_repo(s, HOME), s["number"]) for s in fake.subs[1]][-2:], [("a/b", 7), (HOME, 7)])
+
+    def test_a_member_with_the_same_number_in_another_repo_is_not_the_child(self) -> None:
+        """Guard: red if link is skipped because the home repo's issue 100 is a member and the child is the same number in a/b (or the reverse)."""
+        fake = self.other_world()
+        self.assertEqual(self.run_cli(fake, "link", "1", ref("a/b", 100))[0], 0)
+        self.assertEqual(fake.subs[1][-1]["repository_url"], "https://api.github.com/repos/a/b")
+        before = len([c for c in fake.calls if c[0] == "-X"])
+        self.assertEqual(self.run_cli(fake, "link", "1", "100")[0], 0)
+        self.assertEqual(len([c for c in fake.calls if c[0] == "-X"]), before)
+
+    def test_members_keeps_a_cross_repo_child_numbered_like_a_continuation_link_or_another_child(self) -> None:
+        """Guard: red if members drops a cross-repo child for sharing a number with a link or with a home child."""
+        by_parent = {1: [link(2, 1), sub(5), foreign("a/b", 2), foreign("a/b", 5), foreign("c/d", 5)], 2: []}
+        self.assertEqual([(sp.sub_repo(s, HOME), s["number"]) for s in sp.members([1, 2], by_parent, home=HOME)],
+                         [(HOME, 5), ("a/b", 2), ("a/b", 5), ("c/d", 5)])
+
+    def test_a_continuation_marker_in_another_repo_is_not_followed(self) -> None:
+        """Guard: red if next_link follows an `epic` sub-issue of another repository that carries the marker."""
+        hostile = dict(link(2, 1), repository_url="https://api.github.com/repos/a/b")
+        self.assertIsNone(sp.next_link(1, [hostile], HOME))
+        self.assertEqual(sp.resolve_chain(1, lambda n: [hostile], HOME), [1])
+
+    def test_detach_removes_a_cross_repo_child_using_its_own_id(self) -> None:
+        """Guard: red if detach reads the home repo's issue for the id, or removes the same-numbered home child."""
+        fake = self.other_world()
+        self.run_cli(fake, "link", "1", "a/b#7")
+        self.assertEqual(self.run_cli(fake, "detach", "1", "a/b#7")[0], 0)
+        self.assertEqual([s["number"] for s in fake.subs[1]], [100, 101, 102])
+        self.assertEqual(fake.calls[-1], ("-X", "DELETE", "repos/o/r/issues/1/sub_issue", "-F", f"sub_issue_id={fake.others[('a/b', 7)]['id']}"))
+
+    def test_detach_of_an_unheld_cross_repo_child_exits_2_and_writes_nothing(self) -> None:
+        """Guard: red if a cross-repo child is detached because a home child has its number."""
+        fake = self.other_world()
+        self.assertEqual(self.run_cli(fake, "detach", "1", ref("a/b", 100))[0], 2)
+        self.assertFalse([c for c in fake.calls if c[0] == "-X"])
+
+    def test_malformed_children_exit_2_before_any_gh_call(self) -> None:
+        """Guard: red if a malformed child token reaches gh."""
+        fake = self.other_world()
+        for verb in ("link", "detach"):
+            for token in ("a/b", "a/b#0", "../x#1", "a/b#1/../2", "#3"):
+                self.assertEqual(self.run_cli(fake, verb, "1", token)[0], 2, (verb, token))
+        self.assertEqual(fake.calls, [])
+
+    def test_children_prints_the_repo_of_every_member(self) -> None:
+        """Guard: red if a cross-repo child prints without its repository, reading as a home-repo number."""
+        fake = self.other_world(held=1)
+        self.run_cli(fake, "link", "1", "a/b#7")
+        rows = [json.loads(line) for line in self.run_cli(fake, "children", "1", "--state", "all")[1].splitlines()]
+        self.assertEqual([(r["repo"], r["number"]) for r in rows], [(HOME, 100), ("a/b", 7)])
+
+
+class MixedCaseHome(unittest.TestCase):
+    """The checkout's own slug and a sub-issue's `repository_url` may differ only in case; every comparison folds it."""
+
+    PAIRS = (("own/repo", "Own/Repo"), ("Own/Repo", "own/repo"))
+
+    def mixed(self, slug: str, url_repo: str) -> FakeGh:
+        url = f"https://api.github.com/repos/{url_repo}"
+        held = [dict(sub(200 + i), repository_url=url) for i in range(2)]
+        marker = dict(link(2, 1), repository_url=url)
+        issues = {1: dict(sub(1, labels=("epic",)), title="T"), 2: marker, 7: sub(7), **{s["number"]: s for s in held}}
+        return FakeGh({1: [marker], 2: held}, issues, home=slug)
+
+    def run_cli(self, fake: FakeGh, *argv: str) -> int:
+        with mock.patch.object(sp, "gh", fake), mock.patch.object(sp, "repo_slug", return_value=fake.home), redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
+            return sp.main(list(argv))
+
+    def test_a_continuation_in_the_same_repo_is_followed_whatever_the_case(self) -> None:
+        """Guard: red if next_link or members compares the home repo's name without folding case."""
+        for slug, url_repo in self.PAIRS:
+            fake = self.mixed(slug, url_repo)
+            self.assertEqual(sp.resolve_chain(1, lambda n: fake.subs[n], slug), [1, 2], slug)
+            self.assertEqual([s["number"] for s in sp.members([1, 2], fake.subs, home=slug)], [200, 201], slug)
+
+    def test_link_and_detach_match_a_member_whatever_the_case(self) -> None:
+        """Guard: red if identity, cmd_link's no-op check or cmd_detach's holder search compares repositories case-sensitively."""
+        for slug, url_repo in self.PAIRS:
+            fake = self.mixed(slug, url_repo)
+            self.assertEqual(self.run_cli(fake, "link", "1", "200"), 0)
+            self.assertEqual(self.run_cli(fake, "link", "1", ref(slug.upper(), 201)), 0)
+            self.assertFalse([c for c in fake.calls if c[0] == "-X"], slug)
+            self.assertEqual(self.run_cli(fake, "detach", "1", "200"), 0)
+            self.assertEqual([s["number"] for s in fake.subs[2]], [201], slug)
+
+    def test_parse_child_returns_home_exactly_as_given(self) -> None:
+        """Guard: red if a child of the home repo written in another case is not normalised to home."""
+        for slug, _ in self.PAIRS:
+            self.assertEqual(sp.parse_child(ref(slug.swapcase(), 5), slug), (slug, 5))
 
 
 if __name__ == "__main__":

@@ -34,7 +34,7 @@ These issues are created once by `scripts/bootstrap.py` and are never closed, wh
 
 ## Sub-issues and blocking edges
 
-- **Sub-issue**: link a child to its parent with `python3 scripts/standing_parent.py link <parent> <child>`, which follows continuation parents (below) and resolves the child's database id itself.
+- **Sub-issue**: link a child to its parent with `python3 scripts/standing_parent.py link <parent> <child>` (`<child>` is `N` or `owner/name#N`), which follows continuation parents (below) and resolves the child's database id itself.
   The underlying call is the sub-issues endpoint (`gh api --method POST repos/{{ repo_value('repo_owner') }}/{{ repo_value('repo_name') }}/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>`), where `<child-db-id>` is the child's numeric **database id** (`gh api repos/{{ repo_value('repo_owner') }}/{{ repo_value('repo_name') }}/issues/<n> --jq .id`), not its number.
 - **Blocking**: use the platform's native issue dependencies (`gh api --method POST repos/{{ repo_value('repo_owner') }}/{{ repo_value('repo_name') }}/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`).
   `issue_dependencies_summary.blocked_by` reports open blockers only, which is the live gate.
@@ -50,11 +50,12 @@ It is discovered from that line, never stored, so nothing else needs updating wh
 Use `scripts/standing_parent.py` for every list, link and detach, always naming the original parent:
 
 - `python3 scripts/standing_parent.py chain <n>` prints the parent and its continuations, oldest first.
-- `python3 scripts/standing_parent.py children <n> [--state open|closed|all]` prints every member across the chain as JSON lines (`number`, `title`, `state`, `labels`), without the continuation links; the default state is `open`.
-- `python3 scripts/standing_parent.py link <n> <child>` links the child into the chain's tail, opening a continuation first when the tail holds 99 sub-issues; it does nothing for a child already in the chain.
-- `python3 scripts/standing_parent.py detach <n> <child>` removes the child from the link that holds it, and exits 2 when no link does.
+- `python3 scripts/standing_parent.py children <n> [--state open|closed|all]` prints every member across the chain as JSON lines (`number`, `repo`, `title`, `state`, `labels`), where `repo` is the `owner/name` the member lives in, without the continuation links; the default state is `open`.
+- `python3 scripts/standing_parent.py link <n> <child>`, where `<child>` is `N` for an issue of this repository or `owner/name#N` for one of another repository (the number after `#` has no leading zero), links the child into the chain's tail, opening a continuation first when the tail holds 99 sub-issues; it does nothing for a child already in the chain, matched on repository and number.
+- `python3 scripts/standing_parent.py detach <n> <child>` removes the child (`N` or `owner/name#N`) from the link that holds it, and exits 2 when no link does.
 
 The script exits 2 on a loop or fork in the chain, or a tail already at 100 with no continuation, and never guesses.
+A tail that reached 100 with no continuation cannot open one, because the continuation is itself a sub-issue of the tail: detach one closed child with `detach`, then run `link` again, which opens the continuation at 99.
 The standing trackers above continue the same way, and a continuation of one is never closed.
 
 ## Wayfinding operations

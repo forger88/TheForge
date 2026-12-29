@@ -11,7 +11,7 @@ Run everything from a fresh `git worktree` cut from `origin/main` (`implement-wi
 
 - Create the ticket's worktree with `python3 -I scripts/worktree_setup.py <branch-name>` (`implement-with-merge` step 1), which fetches `origin/main`, creates the worktree, and symlinks the installed, git-ignored dependency directories `scripts/worktree_shared_paths.txt` names, so the ticket starts without reinstalling them. Stage 0 fills that file in with this project's own shared-dependency paths. A ticket that changes a dependency pin passes `--no-shared-paths` and installs fresh in its own worktree instead of reusing the primary checkout's copy.
 - The pre-commit hook is the one piece of setup every ticket needs, because it enforces the lint gate on whatever the commit touches: `pre-commit install --install-hooks`, after installing the pinned `pre-commit` from the project's dev requirements.
-  Check it is installed with `test -f .git/hooks/pre-commit`; never commit with `--no-verify`. (`worktree_setup.py` installs a missing hook when `pre-commit` is on `PATH`, and otherwise exits non-zero without reporting the worktree ready.)
+  Check it is installed with `test -f "$(git rev-parse --git-path hooks/pre-commit)"` (a bare `.git/hooks/pre-commit` path misses the hook in a linked worktree, where `.git` is a file); never commit with `--no-verify`. (`worktree_setup.py` installs a missing hook when `pre-commit` is on `PATH`, and otherwise exits non-zero without reporting the worktree ready.)
   To see where a commit's hook time goes, run `python3 scripts/hook_timings.py --from-ref <commit>^ --to-ref <commit>` in a throwaway worktree; it prints and can write a ranked per-hook report to attach to a merge report.
   It is for profiling, not a per-commit step, because it re-runs every hook.
 - In a fresh cloud sandbox this repository's `check-render` hook needs four steps, and its failure messages name only the last one; do them once per sandbox, before the first commit, because every failed commit attempt re-runs the whole hook set.
@@ -23,6 +23,7 @@ Run everything from a fresh `git worktree` cut from `origin/main` (`implement-wi
      A build thread found that `check-render` failed when run from a `git worktree` because copier skipped `_commit`, and that a stray `template/scripts/__pycache__` file whose name contains a Jinja `{% if %}` broke the render (the ticket's report, not reproduced here), so if the render fails from a worktree, commit from the main clone and delete the stray file.
 - Beyond the hook, **set up only what the ticket's own scope needs**.
   A plain prose-only doc edit (no script to run, no regenerated file, no test) needs nothing beyond the standing pre-commit hook.
+  An edit to a document the `doc-consistency` hook's `files:` pattern in `.pre-commit-config.yaml` covers (once the project has run `doc-build-setup`) needs scope (d)'s document toolchain too, because that hook fails without it.
 - The project's one-command setup is `pip install pre-commit==4.3.0 && pre-commit install --install-hooks`.
   Make it idempotent, quiet (short status lines, with full output written to a git-ignored log directory), and split by scope, so a build thread can install only what it needs.
 
@@ -48,3 +49,4 @@ Run everything from a fresh `git worktree` cut from `origin/main` (`implement-wi
 ## Scope (d): generated docs
 
 - What regenerates which built document, and the pinned tools it needs: (set at stage 0, if the project builds any documents).
+  The tools are listed in `docs/development/documentation-build.md` and pinned by `docs/tools/document-build.json`'s `toolchain`; the `doc-consistency` hook needs them as well as the build.

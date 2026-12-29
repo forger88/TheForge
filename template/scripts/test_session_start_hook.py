@@ -93,6 +93,19 @@ class SessionStartHookTests(unittest.TestCase):
         result = self.run_hook()
         self.assertEqual((result.returncode, result.stdout), (0, "pre-commit hook: already installed\n"))
 
+    def test_a_linked_worktree_sees_the_hook_installed_in_the_common_git_dir(self) -> None:
+        """Guard: in a linked worktree `.git` is a file, so only `git rev-parse --git-path` finds the shared hook."""
+        _write(self.root / "forge-values.yml", "role: 'single'\n")
+        _git(self.root, "add", "forge-values.yml", ".claude")
+        _git(self.root, "commit", "-q", "-m", "root")
+        linked = self.root.parent / "linked"
+        _git(self.root, "worktree", "add", "-q", str(linked), "-b", "linked")
+        self.assertTrue((linked / ".git").is_file())
+        env = clean_git_env()
+        env["CLAUDE_PROJECT_DIR"] = str(linked)
+        result = subprocess.run(["bash", str(linked / ".claude" / "hooks" / "session-start.sh")], capture_output=True, text=True, env=env, cwd=linked)
+        self.assertEqual((result.returncode, result.stdout), (0, "pre-commit hook: already installed\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

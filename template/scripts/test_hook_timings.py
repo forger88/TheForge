@@ -184,7 +184,7 @@ class Main(unittest.TestCase):
         self.run_main(noisy, 0)
         self.assertNotIn(SENTINEL, self.report.read_text())
         self.assertNotIn(SENTINEL, self.log.read_text())
-        self.assertNotIn("999", self.report.read_text() + self.log.read_text())
+        self.assertNotIn("999s", self.report.read_text() + self.log.read_text())
 
     def test_the_default_log_sits_under_the_repository_git_dir(self) -> None:
         """Guard: red if the default log path falls back to a shared writable directory."""

@@ -40,7 +40,9 @@ __all__ = [
 # (source_text, destination_png) -> None; raises BuildError on failure.
 DiagramRenderer = Callable[[str, Path], None]
 
-D2_RENDER_ARGS = ["--layout=dagre", "--theme=0", "--pad=32"]
+# `--bundle=false` stops d2 fetching remote images; no `_D2_OVERRIDE_FLAGS`
+# key may replace it.
+D2_RENDER_ARGS = ["--layout=dagre", "--theme=0", "--pad=32", "--bundle=false"]
 
 # `overrides` key -> the D2 CLI flag it replaces in `D2_RENDER_ARGS`. Keep in
 # step with `document_build._D2_OVERRIDE_TYPES`, which allowlists and
@@ -214,14 +216,47 @@ def render_svg_to_png(svg_path: Path, png_path: Path) -> None:
     first (see `_resolve_embedded_fonts`).
 
     Shared by every renderer below: the SVG-then-rasterize path needs no
-    browser or network access, unlike a diagram tool's own direct
-    image-export step, which typically drives a headless browser.
+    browser, and makes no network call because an SVG that references an
+    external image raises `BuildError` before the rasterizer sees it (the
+    rasterizer would fetch it).
     """
     svg_text = svg_path.read_text(encoding="utf-8")
+    external = _external_image_refs(svg_text)
+    if external:
+        raise BuildError(
+            "Diagram references external images: "
+            + ", ".join(external)
+            + ". Diagrams render offline; embed each image as a data: URI."
+        )
     font_directory = _font_directory()
     svg_text = _resolve_embedded_fonts(svg_text, font_directory)
     vlc.register_font_directory(str(font_directory))
     png_path.write_bytes(vlc.svg_to_png(svg_text))
+
+
+# Every attribute or CSS value in d2's SVG that points outside the file:
+# `href`, `xlink:href`, `src` and `url(...)`, other than a `#fragment` or a
+# `data:` URI.
+_EXTERNAL_REF_RE = re.compile(
+    r"""(?:\b(?:xlink:)?href|\bsrc)\s*=\s*["'](?P<attr>[^"']*)["']"""
+    r"""|url\(\s*["']?(?P<css>[^"')\s]*)""",
+    re.IGNORECASE,
+)
+
+
+# A shape's `link:` becomes an `<a href>`: navigation, never fetched.
+_ANCHOR_TAG_RE = re.compile(r"<a\b[^>]*>", re.IGNORECASE)
+
+
+def _external_image_refs(svg_text: str) -> list[str]:
+    """Every non-anchor reference in `svg_text` that is neither a
+    `#fragment` nor a `data:` URI, in document order and without duplicates."""
+    refs: list[str] = []
+    for match in _EXTERNAL_REF_RE.finditer(_ANCHOR_TAG_RE.sub("", svg_text)):
+        ref = (match.group("attr") or match.group("css") or "").strip()
+        if ref and not ref.startswith(("#", "data:")) and ref not in refs:
+            refs.append(ref)
+    return refs
 
 
 def _run(command: list[str]) -> subprocess.CompletedProcess[str]:
@@ -265,6 +300,10 @@ def render_d2(
     (see `_d2_args`) -- a caller building from a manifest passes that
     document's own `diagram_overrides["d2"]`, already allowlisted and
     type-checked by `document_build._validate_diagram_overrides`.
+
+    Makes no network call: d2 runs with `--bundle=false`, and a diagram
+    whose SVG still references an external image raises `BuildError`
+    (`render_svg_to_png`).
     """
     d2_source = destination.with_suffix(".d2")
     d2_svg = destination.with_suffix(".svg")

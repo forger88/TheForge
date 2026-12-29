@@ -26,6 +26,8 @@ Put a decision card to the owner, "Run stage 0 (project inception) before this f
 **Running it:** first confirm the issue tracker, triage labels and domain-doc layout are in place (`docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md`, `docs/agents/domain.md`; the bootstrap script created the labels and standing trackers).
 Offer the `impeccable` skill's setup to capture product context: ask the owner once whether to run it now or skip it, and if skipped say so plainly and offer it again the first time a feature introduces or changes a UI.
 Offer `process-map-setup` (the process map and skills index) the same ask-once, say-so-on-skip way.
+Ask the owner once which CI mode the project runs (`scheduled Actions passes plus the local full-suite run`, or `the local full-suite run only`), as a decision card that recommends neither: CI minutes cost money, and `local` leaves the local full-suite run as the only full-suite signal.
+Record the answer with the `copier update --data ci_mode=...` command in `.forge/ci-and-checks.md`, and say so plainly when the owner keeps the default.
 Offer stack-specific skills the same way, once per matching stack, from a stack → skills table; today one row: TypeScript → `setup-ts-deep-modules` and `migrate-to-shoehorn`.
 On opt-in, write a "TypeScript conventions" rule into `CLAUDE.md` naming both skills (new TypeScript packages are wired through `setup-ts-deep-modules`; test files needing `as`-free fixtures use `migrate-to-shoehorn`); then seed each skill's `docs/tools/process-map.yaml` entry without `discretionary: true`, with a why edge to that rule, regenerate with `process_map.py build` and `process_map.py index`, and confirm with `process_map.py check` (as `process-map-setup` step 3 does).
 That needs `process-map-setup` to have run; if it was skipped, write the `CLAUDE.md` rule now and note on the skip record that the process-map entries are owed once that skill runs.
@@ -74,7 +76,7 @@ Tick a stage off as the issue reaches it.
 
 After `to-tickets` publishes a feature's build slices (stage 6), file two more tickets on the same tracker, in dependency order after every **terminal** build slice (one no other slice in this feature lists as a blocker).
 Parallel branches can give a feature several terminal slices; find them all, since blocking on one "last" slice lets the post-merge review pass start while a sibling branch is still open.
-In a multi-repo project a slice may be a ticket in another registered repo, linked to the tracker as a sub-issue and written in blocking edges as `owner/name#N`.
+In a multi-repo project a slice may be a ticket in another registered repo, linked to the tracker as a sub-issue with `python3 scripts/standing_parent.py link <tracker> owner/name#N` (`docs/agents/issue-tracker.md`, "Continuation parents", gives the accepted child forms) and written in blocking edges as `owner/name#N`.
 Read each slice's state, terminal or not, in whichever repo holds it.
 Each repo's own post-merge review covers the slices merged there on its standing cadence; the pass ticket below is blocked by every terminal slice, wherever it lives.
 Stage 8 is scoped to the touched files in whichever repo holds them.
@@ -87,10 +89,11 @@ A retry, or a second direct or retrofit run, never creates a duplicate: reuse th
    - is a one-line pointer to running the post-merge review procedure (`.agents/skills/post-merge-review/SKILL.md`) over every PR this feature merged, scoped to the feature, not the whole backlog;
    - notes **Route: Main Health thread** (review-tier judgement Main Health orchestrates, not a slice build);
    - says whoever closes it ticks checklist item 8 on the feature's tracker in the same close (the instruction travels with the ticket because no skill owns running this pass);
+   - says Main Health's `python3 scripts/markers.py close-covered-passes` closes it and ticks item 8 by itself once `reviewed` covers every terminal slice, so a routine run's coverage is enough;
    - says closing it needs the findings *filed* per the bundling rule (`.forge/post-merge-review.md`, "Findings"), not fixed, and that closing the tracker is a separate, later gate ("Closing the tracker" below) waiting on the Must findings' fix PRs merging.
 2. **`Stage 8 architecture pass for <feature>`**, blocked by the post-merge review pass ticket above.
    Its body:
-   - says to run `improve-codebase-architecture` scoped to the files the design doc's slices named or touched, never the whole codebase, including its shared-idiom check against the design doc's shared-idioms table and, for any user interface in scope, a check against the `impeccable` skill for drift from stage 3 and 5's UI check; it also lists every downstream effect the design doc marked unverified and confirms its guard test exists on `main` and passes, grading a claim still unchecked Strong by default;
+   - says to run `improve-codebase-architecture` scoped to the files the design doc's slices named or touched, never the whole codebase, including its shared-idiom check against the design doc's shared-idioms table and, for any user interface in scope, the `impeccable` `critique` of the running, built surface against stage 5's UI design and mock-up; it also lists every downstream effect the design doc marked unverified and confirms its guard test exists on `main` and passes, grading a claim still unchecked Strong by default;
    - says to triage every finding per `.forge/feature-pipeline.md` stage 8 (Strong → fix now; rejected with a load-bearing reason → ADR; worth exploring → a `needs-decision` ticket; everything else → a `deferred-arch-finding` issue under the architecture-findings epic #343) and post the triage on the feature issue, with the same-shape "is there a principle here?" check;
    - notes **Route: a fresh design-tier thread, briefed with the design doc** (design-tier judgement on merged code, not a slice build);
    - says every Strong-finding and `needs-decision` ticket the triage files becomes a sub-issue of the feature's tracker in the same action that files it, and a `deferred-arch-finding` ticket does not, being deliberately parked;
@@ -123,7 +126,7 @@ The tracker is closed by whoever completes the last of these conditions, in that
 The other stages have no dedicated skill, so each one's completion tick lives in the instructions a thread already follows for that stage:
 
 - **Stages 3-5** (high-level design, requirements approval, detailed design): `.forge/feature-pipeline.md` is these stages' own instructions.
-  Its stage 3, 4 and 5 sections tick their items when posting the design comment, merging the spec-only PR and merging the design-doc PR; stages 3 and 5 also check against the `impeccable` skill whenever the design introduces or changes a user interface, and this skill owns only the checklist.
+  Its stage 3, 4 and 5 sections tick their items when posting the design comment, merging the spec-only PR and merging the design-doc PR; stages 3 and 5 also name and design, with the `impeccable` skill, the whole surface of any non-trivial user-interface change, and this skill owns only the checklist.
   Stage 3, at its start, removes `ready-for-feature-design` with no replacement via the mechanical-tier sub-agent (`docs/agents/triage-labels.md`, "Mechanical label sync after design-type work"), not inline from the design thread's memory; when its single-ticket discernment makes the feature issue the build ticket, that same pass applies `ready-for-build`.
   Every owner-approval request at stage 3 or 4 links directly to the comment or PR diff holding the exact wording and quotes or summarises it inline (`.forge/feature-pipeline.md`, "Every approval request links to the wording it asks about").
 - **Stage 7** (build): `implement-with-merge` step 3's small follow-up PR ticks item 7 once the slice it merged is terminal and every other terminal slice is already merged, not on the first of several terminal slices.

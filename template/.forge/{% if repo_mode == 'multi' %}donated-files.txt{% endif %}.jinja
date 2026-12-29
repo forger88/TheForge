@@ -1,11 +1,14 @@
 # The files the primary repo donates to every companion, one repo-relative path per line.
 # A companion's copy of each must equal the primary's byte for byte (read by forge_values.donated_paths).
+# A `!<path>` line withdraws a path: no companion may carry it, and donation removes it (read by forge_values.withdrawn_paths).
 # Blank lines, absolute paths and `..` are refused.
 .github/pull_request_template.md
-.github/workflows/lint.yml
-.github/workflows/review-gate-check.yml
-.github/workflows/tests.yml
-.pre-commit-config.yaml
+{% if ci_mode != 'local' %}.github/workflows/lint.yml
+{% else %}!.github/workflows/lint.yml
+{% endif %}.github/workflows/review-gate-check.yml
+{% if ci_mode != 'local' %}.github/workflows/tests.yml
+{% else %}!.github/workflows/tests.yml
+{% endif %}.pre-commit-config.yaml
 .claude/settings.json
 .claude/hooks/session-start.sh
 .claude/hooks/worktree_setup_gate.py
@@ -15,7 +18,8 @@ scripts/check_coverage_baseline.py
 scripts/check_dead_code.py
 scripts/check_donated_files.py
 scripts/check_forge_entrypoint.py
-scripts/check_module_size.py
+{% if ci_mode == 'local' %}scripts/check_local_audit_step.py
+{% endif %}scripts/check_module_size.py
 scripts/check_no_snapshots.py
 scripts/check_pins.py
 scripts/check_requirements_evidence.py

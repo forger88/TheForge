@@ -31,5 +31,8 @@ Shared engineering-management content that a companion reads in place from the p
 A file the primary repo pushes into each companion because the tool that reads it only looks inside the repo; it is kept identical to the primary repo's copy.
 _Avoid_: synced file, vendored file
 
+**Withdrawn path**:
+A path the primary repo no longer donates and names on a `!` line of its donated list, so that no companion may carry it; donation deletes it from a companion that still holds it.
+
 **Push-initialise**:
 To register a companion with the primary repo and push its donated files and seed `CLAUDE.md` for the first time.

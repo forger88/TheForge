@@ -349,8 +349,38 @@ class AgeLimitBoundary(ThrowawayRepo):
         at_limit = now - select_guard_tests.PASS_RECORD_MAX_AGE_DAYS * 86400
         os.utime(edge, (at_limit, at_limit))
         with mock.patch.object(select_guard_tests.time, "time", return_value=now):
-            select_guard_tests.PassCache(self.cache_dir, "t", "scripts", "d", True).store("test_a.py")
+            select_guard_tests.PassCache(self.cache_dir, select_guard_tests.tree_id(), "scripts", "d", True).store("test_a.py")
         self.assertTrue(edge.exists())
+
+
+class ATreeEditedDuringTheRun(ThrowawayRepo):
+    def test_a_pass_is_not_stored_for_a_tree_that_changed_during_the_run(self) -> None:
+        """Guard: red if the store drops its comparison of the tree before and after the run."""
+        edits = iter(["two\n"])
+
+        def editing_run(args: list[str]) -> int:
+            (self.root / "other.txt").write_text(next(edits, "one\n"), encoding="utf-8")
+            return 0
+
+        with mock.patch.object(select_guard_tests, "_run", side_effect=editing_run), redirect_stdout(io.StringIO()):
+            with mock.patch.dict(os.environ, {"PATH": os.environ["PATH"], "HOME": str(self.root), **self.hook_env()}, clear=True), \
+                    mock.patch.object(select_guard_tests, "select", return_value=SCOPED):
+                select_guard_tests.main(["-s", "scripts", "-p", "test_*.py", "--", "scripts/a.py"])
+        self.assertEqual(list(self.cache_dir.glob("*.json")), [])
+        self.assertEqual(len(self.run_main(SCOPED, env=self.hook_env())[1]), 1)
+
+    def test_an_unreadable_tree_after_the_run_stores_no_pass(self) -> None:
+        """Guard: red if a failed read of the tree after the run still stores the pass."""
+        cache = select_guard_tests.PassCache(self.cache_dir, select_guard_tests.tree_id(), "scripts", "d", True)
+        with mock.patch.object(select_guard_tests, "tree_id", side_effect=subprocess.CalledProcessError(128, "git")), redirect_stdout(io.StringIO()):
+            cache.store("test_a.py")
+        self.assertEqual(list(self.cache_dir.glob("*.json")), [])
+
+    def test_a_passing_scoped_run_of_several_files_reads_the_tree_twice(self) -> None:
+        """Guard: red if the store re-reads the tree once per file instead of once per run."""
+        with mock.patch.object(select_guard_tests, "tree_id", wraps=select_guard_tests.tree_id) as read:
+            self.run_main((["test_a.py", "test_b.py", "test_c.py"], "r"), env=self.hook_env())
+        self.assertEqual(read.call_count, 2)
 
 
 class CacheReadable(unittest.TestCase):

@@ -546,20 +546,14 @@ class TestAsOf(RepoFixture):
             guard.run_git = real
 
     def test_no_pre_merge_caller_passes_as_of(self) -> None:
-        root = Path(__file__).resolve().parent.parent
-        callers = [root / "scripts" / "check-merge-text.sh", root / ".github" / "workflows" / "review-gate-check.yml"]
-        present = [path for path in callers if path.is_file()]
-        if not present:
+        """Every pre-merge runner calls `check_forge_sync_pr.py`, which is the one place the flag could be added."""
+        driver = Path(__file__).resolve().parent / "check_forge_sync_pr.py"
+        if not driver.is_file():
             self.skipTest("no pre-merge caller of check_integrator_steps.py in this tree")
-        invocations = 0
-        for path in present:
-            # Join backslash continuations so a flag on a later line of the command is seen.
-            text = path.read_text(encoding="utf-8").replace("\\\n", " ")
-            for line in text.splitlines():
-                if "check_integrator_steps.py" in line and "--template" in line:
-                    invocations += 1
-                    self.assertNotIn("--as-of", line, f"{path.name}: {line.strip()}")
-        self.assertGreater(invocations, 0, "a pre-merge caller is present but no invocation was found")
+        text = driver.read_text(encoding="utf-8")
+        self.assertRegex(text, r"""["']check_integrator_steps\.py["']""", "the driver no longer invokes the integrator-steps check")
+        self.assertRegex(text, r"""["']--template["']""")
+        self.assertNotIn("--as-of", text)
 
 
 class TestCheckPrBody(unittest.TestCase):

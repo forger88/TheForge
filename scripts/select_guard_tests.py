@@ -217,14 +217,25 @@ class PassCache:
             return isinstance(data, dict) and data.get("key") == key and data.get("pass") is True
         return False
 
-    def store(self, target: str) -> None:
-        path, key = self._path(target)
+    def store(self, *targets: str) -> None:
+        """Record a pass for each target, only when the tree is still the one `self.tree` named before the run."""
+        # Hazard: a file still changed at the end of the run must not leave a pass for a tree the tests never all saw; an edit undone inside the window is invisible here.
+        try:
+            unchanged = tree_id() == self.tree
+        except Exception:  # noqa: BLE001 - an unreadable tree stores nothing
+            unchanged = False
+        if not unchanged:
+            print("guard-script-tests: the tree changed during the run; not storing a pass", flush=True)
+            return
+        for target in targets:
+            path, key = self._path(target)
+            with contextlib.suppress(OSError):
+                self.directory.mkdir(parents=True, exist_ok=True)
+                fd, tmp = tempfile.mkstemp(dir=self.directory, suffix=".tmp")
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump({"key": key, "pass": True}, handle, sort_keys=True)
+                os.replace(tmp, path)
         with contextlib.suppress(OSError):
-            self.directory.mkdir(parents=True, exist_ok=True)
-            fd, tmp = tempfile.mkstemp(dir=self.directory, suffix=".tmp")
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump({"key": key, "pass": True}, handle, sort_keys=True)
-            os.replace(tmp, path)
             cutoff = time.time() - PASS_RECORD_MAX_AGE_DAYS * 86400
             for old in self.directory.glob("*.json"):
                 if old.stat().st_mtime < cutoff:
@@ -284,8 +295,7 @@ def main(argv: list[str]) -> int:
         print(f"guard-script-tests: scoped run exited {code}" + (" (found no tests)" if code == NO_TESTS else ""))
         return 1
     if cache is not None:
-        for name in todo:
-            cache.store(name)
+        cache.store(*todo)
     return 0
 
 

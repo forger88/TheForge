@@ -20,7 +20,8 @@ fi
 # Pinned: moving this version is its own ticketed PR (.forge/code-shape-rules.md, "Pinned dependencies").
 PRE_COMMIT_VERSION="4.3.0"
 
-if [ -f .git/hooks/pre-commit ] && grep -q pre-commit .git/hooks/pre-commit 2>/dev/null; then
+HOOK_FILE="$(git rev-parse --git-path hooks/pre-commit 2>/dev/null || echo .git/hooks/pre-commit)"
+if [ -f "$HOOK_FILE" ] && grep -q pre-commit "$HOOK_FILE" 2>/dev/null; then
   echo "pre-commit hook: already installed"
   exit 0
 fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Which rows of the threat model a change touches, by path or by identifier.
 
-A row is a table row whose first cell opens with an ID (`T7`, `B11 Public API`); a
+A row is a table row whose first cell opens with an ID (`T7`, `T-API-7`, `B11 Public API`); a
 `### <ID> detail` heading and the bullets under it belong to that ID. Each backticked token in a
 row is matched against the changed paths (a full path, a basename or a stem) and, with a diff,
 against the identifiers on its added and removed lines. Matching is a detector, not a judge:
@@ -18,8 +18,13 @@ import re
 import sys
 from pathlib import Path
 
-ROW_ID_RE = re.compile(r"[A-Z]{1,3}\d+[a-z]?\b")
-DETAIL_HEADING_RE = re.compile(r"###\s+(?P<id>[A-Z]{1,3}\d+[a-z]?)\b")
+# The one row-ID shape: a short capital prefix and a number (`T7`), or a prefix with hyphenated capital
+# segments and a number (`T-API-7`), each with an optional lower-case sibling suffix (`T7a`).
+# A segment must follow the prefix, so `REQ-001`, `SHA-256` and `Cache-size` are not IDs; segments are
+# capped in length and count so scanning an attacker-influenced PR body stays linear.
+ROW_ID = r"(?:[A-Z]{1,3}(?:-[A-Z][A-Z0-9]{0,7}){1,4}-|[A-Z]{1,3})\d+[a-z]?"
+ROW_ID_RE = re.compile(ROW_ID + r"\b")
+DETAIL_HEADING_RE = re.compile(rf"###\s+(?P<id>{ROW_ID})\b")
 TOKEN_RE = re.compile(r"`([^`]+)`")
 IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Paths under this prefix are the model's own home; a change there is graded by the field's shape, never matched to a row.
@@ -60,6 +65,10 @@ def changed_identifiers(diff: str) -> set[str]:
     return found
 
 
+# Hazard: mirrors check_review_gate.py's TEMPLATED_NAME_RE (this tool does not import the checker).
+TEMPLATED_NAME_RE = re.compile(r"\{% if [^%]*%\}(?P<name>[^{}%]+)\{% endif %\}")
+
+
 def match_rows(rows: dict[str, set[str]], paths: list[str], diff: str = "") -> set[str]:
     """IDs of rows holding a token equal to a changed path, basename or stem, or to a changed identifier."""
     names: set[str] = set()
@@ -68,6 +77,10 @@ def match_rows(rows: dict[str, set[str]], paths: list[str], diff: str = "") -> s
             continue
         name = Path(path).name
         names.update((path, name, Path(name).stem))
+        rendered = name.removesuffix(".jinja")
+        m = TEMPLATED_NAME_RE.fullmatch(rendered)
+        rendered = m["name"] if m else rendered
+        names.update((rendered, Path(rendered).stem))
     identifiers = changed_identifiers(diff)
     matched = set()
     for row_id, tokens in rows.items():

@@ -417,6 +417,24 @@ class ParallelRun(unittest.TestCase):
         self.assertIn("units", parallel.stderr)
         self.assertNotIn("units", serial.stderr)
 
+    def test_a_module_that_prepends_a_path_does_not_hijack_a_later_pattern(self) -> None:
+        """Guard: red, in a parallel or a `--jobs 1` run, if one pattern's import-time `sys.path` edit makes a later pattern discover a same-named module elsewhere."""
+        with tempfile.TemporaryDirectory() as suite:
+            root = Path(suite)
+            (root / "decoy").mkdir()
+            (root / "decoy" / "test_b.py").write_text(_module("decoy", {"Decoy": 1}), encoding="utf-8")
+            (root / "test_a.py").write_text(
+                "import os, sys, unittest\nsys.path.insert(0, os.path.join(os.path.dirname(__file__), 'decoy'))\n"
+                "class A(unittest.TestCase):\n    def test_a(self):\n        pass\n",
+                encoding="utf-8",
+            )
+            (root / "test_b.py").write_text(_module("b", {"B": 2}), encoding="utf-8")
+            for jobs in ("1", "2"):
+                result = subprocess.run([sys.executable, str(RUNNER), "-s", suite, "-p", "test_a.py", "-p", "test_b.py", "-f", "--jobs", jobs],
+                                        capture_output=True, text=True, check=False, timeout=120)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.ran(result), 3)
+
     def test_plan_units_splits_modules_then_classes_then_chunks_without_loss(self) -> None:
         """Guard: red if a split drops, repeats or over-sizes a test id."""
         found = {f"m.C{c}.t{n}": ("m", f"C{c}") for c in range(2) for n in range(20)}
@@ -478,13 +496,17 @@ class ParallelRun(unittest.TestCase):
         self.assertEqual(seen[1][2:4], ["-s", "start"])
 
     def test_a_unit_that_times_out_reports_a_timeout_result(self) -> None:
-        """Guard: red if a hung unit raises or reports anything but a timeout carrying its label and size."""
+        """Guard: red if a hung unit raises, reports anything but a timeout carrying its label and size, or runs without `UNIT_TIMEOUT`."""
+
+        timeouts: list[object] = []
 
         def hang(command, **kwargs):
-            raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            timeouts.append(kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(command, kwargs.get("timeout"))
 
         with tempfile.TemporaryDirectory() as scratch, mock.patch.object(subprocess, "run", hang):
             result = run_guard_tests._run_unit(["m.C.t1", "m.C.t2"], "start", None, Path(scratch), 1)
+        self.assertEqual(timeouts, [run_guard_tests.UNIT_TIMEOUT])
         self.assertEqual(
             result,
             {"label": "m.C", "report": None, "code": "timeout", "seconds": 3600,
@@ -739,7 +761,7 @@ class ParallelRun(unittest.TestCase):
             live = peak = 0
             lock = threading.Lock()
 
-            def observe(ids, start, top, scratch, number):
+            def observe(ids, start, top, scratch, number, failfast=False):
                 nonlocal live, peak
                 with lock:
                     live += 1
@@ -789,7 +811,8 @@ class ParallelRun(unittest.TestCase):
             for n in range(6):
                 Path(suite, f"test_slow{n}.py").write_text(_module("s", {"S": 1}, body=body), encoding="utf-8")
             proc = subprocess.Popen([sys.executable, str(RUNNER), "-s", suite, "-p", "test_*.py", "--jobs", "2"],
-                                    env={**os.environ, "MARKS": marks}, stderr=subprocess.PIPE, text=True, start_new_session=True)
+                                    env={**os.environ, "MARKS": marks}, stderr=subprocess.PIPE, text=True, start_new_session=True,
+                                    preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))  # a launcher that ignores SIGINT would be inherited, and Python then installs no KeyboardInterrupt handler
             deadline = time.monotonic() + 30
             while len(os.listdir(marks)) < 2 and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -802,6 +825,46 @@ class ParallelRun(unittest.TestCase):
         self.assertIn("interrupted", err)
         self.assertEqual(started, 2)
         self.assertLess(elapsed, 4)
+
+
+    def test_failfast_stays_parallel_and_stops_each_unit_at_its_first_failure(self) -> None:
+        """Guard: red if `-f` falls to the serial path or is not handed to the units."""
+        files = {"test_bad.py": _module("b", {"Bad": 5}, body="self.fail('boom-marker')"), "test_ok.py": _module("o", {"O": 2})}
+        plain = self.run_runner(files, "--jobs", "2")
+        failfast = self.run_runner(files, "--jobs", "2", "-f")
+        self.assertEqual((plain.returncode, failfast.returncode), (1, 1), failfast.stderr)
+        self.assertIn("units", failfast.stderr)
+        self.assertEqual(plain.stderr.count("AssertionError: boom-marker"), 5)
+        self.assertEqual(failfast.stderr.count("AssertionError: boom-marker"), 1)
+
+    def test_failfast_cancels_pending_units_only_after_a_failure_under_the_flag(self) -> None:
+        """Guard: red if a pass cancelled pending units, if a failure cancelled them without `-f`, or if a cancelled run reported a count mismatch."""
+        slow = "__import__('time').sleep(0.6)"
+        pending = {f"test_p{i}.py": _module(f"p{i}", {"P": 1}, body=slow) for i in range(7)}
+        files = {"test_a_bad.py": _module("b", {"Bad": 1}, body="self.fail('boom-marker')"), **pending}
+        failfast = self.run_runner(files, "--jobs", "2", "-f")
+        plain = self.run_runner(files, "--jobs", "2")
+        passing = self.run_runner(pending, "--jobs", "2", "-f")
+        self.assertEqual(plain.stderr.count("ok   "), 7, plain.stderr)
+        self.assertEqual(passing.stderr.count("ok   "), 7, passing.stderr)
+        self.assertLess(failfast.stderr.count("ok   "), 7, failfast.stderr)
+        self.assertNotIn("units ran", failfast.stderr)
+        self.assertNotIn("CancelledError", failfast.stderr)  # a cancelled unit is skipped, never read for a result
+
+    def test_a_serial_failfast_run_stops_at_the_first_failure(self) -> None:
+        """Guard: red if the serial path drops `-f`."""
+        result = self.run_runner({"test_bad.py": _module("b", {"Bad": 3}, body="self.fail('boom-marker')")}, "--jobs", "1", "-f")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr.count("AssertionError: boom-marker"), 1)
+
+    def test_a_failfast_unit_command_carries_the_flag_only_when_asked(self) -> None:
+        """Guard: red if the flag stops reaching the unit's own command line."""
+        with tempfile.TemporaryDirectory() as scratch, mock.patch.object(run_guard_tests.subprocess, "run") as run:
+            run.return_value = mock.Mock(stderr="", stdout="", returncode=0)
+            run_guard_tests._run_unit(["m.C.t"], "s", None, Path(scratch), 0, True)
+            run_guard_tests._run_unit(["m.C.t"], "s", None, Path(scratch), 1)
+        self.assertIn("-f", run.call_args_list[0].args[0])
+        self.assertNotIn("-f", run.call_args_list[1].args[0])
 
 
 if __name__ == "__main__":

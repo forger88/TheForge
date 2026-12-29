@@ -18,12 +18,14 @@ A feature's own issue is the pipeline's record.
 ## Stage 0: project inception (once per repo)
 
 Stage 0 is a conversation with the owner, not a silent script: before its first ask, the thread gives a short plain-language orientation: what stage 0 is for, that a handful of one-time setup offers come first and then an interview in rounds, and why the answers matter (they seed `docs/principles.md`, settle the guard tooling, and set the project's lint/test/coverage commands).
-It keeps narrating through stage 0's sub-steps (the tracker/label scaffolding, each setup offer, the grilling interview, writing `{{ repo_value('local_full_suite_script') }}`), saying in a line what it does next and why, rather than previewing once and falling silent until done.
+It keeps narrating through stage 0's sub-steps (the tracker/label scaffolding, each setup offer, the CI-mode question, the grilling interview, writing `{{ repo_value('local_full_suite_script') }}`), saying in a line what it does next and why, rather than previewing once and falling silent until done.
 
 Before the first feature, scaffold the issue tracker, triage labels and domain-doc layout the other skills assume (the bootstrap script does most of this; `docs/agents/issue-tracker.md`, `docs/agents/triage-labels.md` and `docs/agents/domain.md` describe the result).
 Offer to run the `impeccable` skill's setup to capture durable product context for the project's UI work: ask once whether to run it now or skip it, say so plainly if skipped, and offer it again the first time a feature introduces or changes a UI.
 That product context captures product truth (users, purpose, positioning, constraints) and points to `CONTEXT.md` for domain vocabulary rather than duplicating its definitions.
 Offer the `doc-build-setup` skill's setup (the project's document/diagram build pipeline) and the `process-map-setup` skill's setup (process map and skills-index generation) in the same ask-once, skip-and-say-so shape.
+Ask the owner once which CI mode the project runs, as a decision card that recommends neither mode, with one line on why: CI minutes cost money, and `local` leaves the local full-suite run as the only full-suite signal, while `review-gate-check.yml` still runs on every pull request in both modes.
+Record the answer with the command `.forge/ci-and-checks.md` gives for changing the mode, and say so plainly when the owner keeps the default.
 Offer stack-specific skills the same way, once per matching stack, from a small stack → skills table whose one row today is TypeScript → `setup-ts-deep-modules` and `migrate-to-shoehorn`.
 On opt-in, write a "TypeScript conventions" rule into `CLAUDE.md` citing both skills by name, seed each skill's `docs/tools/process-map.yaml` entry without `discretionary: true` and with a why edge to that rule, regenerate `docs/process-map.md` and `docs/agents/skills-index.md` with `process_map.py build` and `process_map.py index`, and run `process_map.py check` to confirm.
 When `process-map-setup` was skipped, write the `CLAUDE.md` rule now and note on the skip record that both skills' process-map entries are owed once it runs.
@@ -36,7 +38,7 @@ The interview covers what in the domain will change underneath the project, whic
 Each question states in a line why it is asked, on top of `grilling`'s shared round format, which doesn't require a why.
 Each principle whose exact wording the owner approves is written into `docs/principles.md` (the principles part of `domain-modeling`), with its why and enforcement, in one ticketed docs PR quoting the owner's approval of that wording.
 Stage 0 also chooses the project's real tools for the generic guards (linter, dead-code tool, size-cap measurement, test-coverage tool), sets the `coverage_floor` answer from a measured baseline of the project's own suite, and replaces the template's placeholder commands.
-It also writes `{{ repo_value('local_full_suite_script') }}`, the project's local stand-in for the gap between scheduled CI passes (`.forge/ci-and-checks.md`, which also says how stage 0 sets its answers when its name or switch differs from the defaults; `watch-main-ci`'s Routine 2 names its purpose, schedule and evidence format), rather than leaving it for Main Health to discover later.
+It also writes `{{ repo_value('local_full_suite_script') }}`, {% if ci_mode == 'local' %}the project's only full-suite run{% else %}the project's local stand-in for the gap between scheduled CI passes{% endif %} (`.forge/ci-and-checks.md`, which also says how stage 0 sets its answers when its name or switch differs from the defaults; `watch-main-ci`'s Routine 2 names its purpose, schedule and evidence format), rather than leaving it for Main Health to discover later.
 `docs/principles.md` on `main` holding at least one owner-confirmed principle beyond the forge-seeded ones is the record that stage 0 has run.
 Stage 0 has no line on a feature's checklist.
 
@@ -66,7 +68,7 @@ A design thread (design-tier, which never implements) posts one design comment o
 
 - facts verified against `origin/main` with file references, the architecture, the decisions, the proposed requirement wording (short, one "shall" each), and the requirement IDs it was checked against;
 - a security section (new attack surface, trust boundaries crossed, data stored or exposed, and the STRIDE threats raised with their controls), written against `docs/security/threat-model.md` using `security-docs`' delta mode;
-- a check against the `impeccable` skill when the design introduces or changes a user interface;
+- when the design makes a non-trivial user-interface change (`docs/agents/triage-labels.md`, routing criterion 6), the whole surface it changes, the screen or page as a whole including controls earlier work added to it, so stage 5 designs that surface rather than only the new part, with a first check of the direction against the `impeccable` skill;
 - the ADRs the design needs, drafted as text.
 
 A non-security risk the design accepts or leaves open is filed as a `needs-decision` ticket and linked.
@@ -80,8 +82,8 @@ Tick checklist item 3 in the same edit that posts the design comment.
 The stage 3 thread may itself judge, with no owner decision card, that the whole feature (not a slice of a larger one) is achievable in one ticket with low risk of architectural drift, and record that judgement to skip stages 5 and 8.
 It is whole-feature-only: a feature needing more than one slice, or where only one of several slices would qualify as low-risk, does not qualify, and a single low-risk slice inside a multi-slice feature is routed through `to-tickets`'s per-slice criteria at stage 6 instead.
 
-The test is conjunctive: none of the five `ready-for-structure` routing criteria in `docs/agents/triage-labels.md` apply to the feature's design, and the whole feature fits in one ticket end to end.
-The design comment names which of the five criteria it checked and found not to apply, not merely "none apply".
+The test is conjunctive: none of the six `ready-for-structure` routing criteria in `docs/agents/triage-labels.md` apply to the feature's design, and the whole feature fits in one ticket end to end.
+The design comment names which of the six criteria it checked and found not to apply, not merely "none apply".
 
 The feature issue itself becomes the build ticket: no child ticket is filed through `to-tickets`, and stage 6 does not run for this feature.
 In the same edit that posts the design comment, the thread ticks checklist item 5 as skipped (`[x] 5. Detailed design (skipped — stage 3 discernment)`) and hands `feature-pipeline`'s job (b) to a build-tier sub-agent directly (the "fire it directly ... outside those two paths" case its frontmatter names), treating the feature issue as the sole, terminal build slice.
@@ -129,9 +131,12 @@ The design doc has these parts:
 - a build-versus-buy line for every new module: the library considered and why it was rejected, or the library chosen instead of hand-rolling (`.forge/code-shape-rules.md`, "Adopt the abstraction early, then stay on it");
 - when that line depends on facts about an external library or API, the design thread delegates the reading to `research` and cites its findings in the line;
 - such a decision gets an ADR, drafted in the stage 3 comment and landed with the design doc, with the findings kept beside it (next to its ADR as `docs/adr/NNNN-<slug>.research.md`, or, when it informed no ADR, next to the design doc as `docs/design/<slug>.research-<topic>.md`);
+- for a design making a non-trivial user-interface change (routing criterion 6), a UI design of the whole surface stage 3 named, made with the `impeccable` skill: `shape` for the brief, then `critique` and `distill` of the surface as it will look with every slice built;
+  it records the controls and how they group, the order a user works through them, one control vocabulary drawn from the project's existing components, where labels sit, the states (empty, loading, error, overflow) and the copy;
+- with that UI design, a mock-up of the whole surface as it will look, with its menus and dialogs open, committed beside the design doc as `docs/design/<slug>.mockup.<ext>` and built from invented data, never real records or people's names, or, where no mock-up can be produced, the reason;
 - one section per implementation slice, each with its purpose, module and interface (signatures, error modes), behaviour, the seam it is tested through, and the guard test that must go red when the check is removed;
 - in each slice section, a threat-model delta: the proposed rows for `docs/security/threat-model.md` and any runbook needed, carrying forward stage 3's security section, or "Security: none" with a one-line reason;
-- in each slice section, a UI check against the `impeccable` skill when the slice introduces or changes a user interface, or "UI: none" with a one-line reason;
+- in each slice section, the part of the UI design the slice builds, or "UI: none" or "UI: trivial" with a one-line reason;
 - in each slice section, for every effect the slice's output is claimed to have on a downstream consumer (a reader, a parser, a later slice), the check that tests the claim against the real consumer, at the earliest slice able to run it;
 - a claim no slice can check before its consumer exists is marked unverified in the doc, and the first slice able to check it carries the check as a guard test;
 - in each slice section, its file scope, blocking edges and requirement IDs;
@@ -145,6 +150,8 @@ A row's helper that does not exist yet appears in the module map and is built by
 The doc PR does not open while a cross-cutting concern is unsettled; leaving it for each slice to answer is what this check prevents (`docs/principles.md`, "Don't repeat yourself").
 The design thread also lists every claimed downstream effect across the slice sections and confirms that each names its check or is marked unverified, since a claim stated as expected behaviour with no check is believed until a later slice runs the real consumer and finds it wrong.
 The doc PR does not open while a claim has neither.
+When the design has a mock-up, the design thread puts it to the owner as a product question before the doc PR opens: one decision card that links the mock-up and summarises the surface, following "Every approval request links to the wording it asks about" below, with options to accept it or to change named parts.
+The doc PR opens once the owner accepts, and the owner's answer is recorded on the feature issue.
 Every module-map and build-vs-buy row must be claimed by some slice; `to-tickets` checks this at stage 6, and the design thread can run the same cross-check early to self-check cheaply.
 Tick checklist item 5 in the same action as the design doc PR's merge.
 Stage 5 applies no label of its own to the tracker, which stays an `epic` until stage 6 labels its slice tickets (its `ready-for-feature-design` was removed at the start of stage 3).
@@ -169,7 +176,7 @@ One slice is normally one ticket; a slice is split only along a seam the doc alr
 An orphan found by `to-tickets`' cross-check of the module map and build-vs-buy rows sends the doc back to stage 5 before any ticket is filed.
 Each ticket points at its slice and adds only the standing brief rules (merge rule, scoped tests, requirement IDs, "Blocked by").
 Each ticket is labelled `ready-for-build` or `ready-for-structure` per `docs/agents/triage-labels.md`'s routing criteria, and tickets are handed out one at a time per build thread.
-A slice of this stage 5 design doc defaults to `ready-for-build` under that routing criteria's narrow carve-out, even where criteria 1-5 would otherwise match its subject matter.
+A slice of this stage 5 design doc defaults to `ready-for-build` under that routing criteria's narrow carve-out, even where criteria 1-6 would otherwise match its subject matter.
 A slice whose design-doc section left the question open goes back to stage 5 instead, never to a design-exit pass for nested design inside the ticket.
 The owner's stage 6 word is the acceptance of every ticket this stage files.
 The design thread reports the filed tickets to the coordinator in the same action that ticks item 6; the coordinator then labels each unblocked one `queued` and points its `Request-trace:` line at the feature issue, with no further owner word, and queues a blocked one the moment its blockers close (`.forge/coordinator-core.md`, "The label state machine").
@@ -180,6 +187,7 @@ No further owner word starts stage 7: the slot limits and the coordinator's hand
 Each ticket is built with `implement-with-merge`, re-invoked in full at the start of each ticket.
 A thread that has built several tickets re-reads `implement-with-merge`, `implement` and `tdd`'s guard-removal section before the first test of every next one, because test discipline decays across a long thread.
 When implementation has to deviate from the design doc, the PR updates the doc's section in the same PR and says why in its body; the doc is the record of what was built.
+A slice whose section builds part of a UI design checks the running surface against it before its PR opens (`.agents/skills/implement-with-merge/SKILL.md`, step 1).
 A slice meeting a cross-cutting concern the shared-idioms table does not name does not solve it locally: it goes back to stage 5 to add the row first, like any other question its section left open.
 A gap the builder finds outside the slice's scope is not built and not queued: it is raised to the owner as a `needs-decision` ticket, or filed as a `deferred-arch-finding` when weak (SDLC-116).
 A slice pauses for an owner approval only when it needs an item on the closed approval list, such as a requirement whose wording must change before the slice can satisfy it; that slice waits, with the exact wording linked and quoted, while the feature's other unblocked slices keep building.
@@ -221,7 +229,9 @@ Otherwise, before any other work, the fresh design-tier thread briefed for this 
 > Running on a model above the mapped one is not a problem: note it in one line and proceed.
 
 That thread, briefed with the design doc and the feature issue's design comments, runs `improve-codebase-architecture` scoped to the files the design doc's slices named or touched, never the whole codebase, once per feature.
-For any user interface in that scope it also checks for drift from stage 3 and 5's UI check against the `impeccable` skill.
+For a user interface in that scope that has a stage 5 UI design, it runs the `impeccable` skill's `critique` on the running, built surface as a whole, looking at the rendered result rather than relying on the source-only `detect` scan, and compares it with the UI design and mock-up.
+Drift from that design is graded Strong by default, as a departure from the approved design; any other quality problem the build introduced (grouping, control vocabulary, labels, states) is graded on its merits.
+A surface that could not be checked running, at a slice or here, is a finding graded Strong by default, fixed by making it checkable (seed or fixture data, a way to start it) so the next check runs.
 It also lists every claimed downstream effect the design doc marked unverified, and confirms the guard test that was to check it exists and passes on `main`; a claim still unchecked is a finding, graded Strong by default.
 For a multi-slice design, it also runs that skill's shared-idiom check against the design doc's shared-idioms table: a named idiom a slice bypassed without a reason stated at the site, or a concern two slices each solved with no row naming it, is graded Strong by default, the first departing from the approved design and the second being the duplicate the table exists to prevent.
 

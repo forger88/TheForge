@@ -331,7 +331,7 @@ For each epic that is a feature tracker, list its open sub-issues and keep the o
 
 ```
 $SP children <epic> --state open \
-  | jq -c 'select([.labels[]] | (index("queued") or index("in-flight")) | not) | {number, title}'
+  | jq -c 'select([.labels[]] | (index("queued") or index("in-flight")) | not) | {repo, number, title}'
 ```
 
 Each row is a gap: the coordinator must re-read the epic, file or label the sub-issue, and keep the queue open until it is closed.

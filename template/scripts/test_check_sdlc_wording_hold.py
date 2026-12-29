@@ -296,7 +296,9 @@ class WorkflowInvokesThisGuard(unittest.TestCase):
     def test_workflow_invokes_the_sdlc_wording_hold_guard(self) -> None:
         path = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "review-gate-check.yml"
         text = path.read_text()
-        self.assertIn("check_sdlc_wording_hold.py", text)
+        self.assertIn("scripts/check_forge_sync_pr.py", text)
+        driver = (Path(__file__).resolve().parent / "check_forge_sync_pr.py").read_text()
+        self.assertIn("check_sdlc_wording_hold.py", driver)
 
     def test_workflow_triggers_on_the_answers_file_not_the_lifecycle_doc(self) -> None:
         # A lifecycle-doc-presence trigger can miss a sync whose doc ends up unchanged.

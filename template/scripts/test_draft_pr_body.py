@@ -289,6 +289,14 @@ class FixOfCarriesOnlyWhatStillHolds(unittest.TestCase):
         self.assertNotIn("Security docs: none matched\n\nSecurity", wider)
         self.assertNotIn("Security docs: rows", wider)
 
+    def test_a_hyphenated_matched_row_named_by_the_original_is_carried(self) -> None:
+        """Guard: red if the carry read only plain row IDs, so a hyphenated matched row looked unnamed."""
+        fields = [("Security docs", "<shape>")]
+        original = "Security docs: rows T-API-7 matched, still true: unchanged"
+        carried = draft_pr_body.lane_field("Security docs", "<shape>", 7, original, fields, {"T-API-7"}, False)
+        self.assertEqual(carried, "Security docs: rows T-API-7 matched, still true: unchanged")
+        self.assertIsNone(draft_pr_body.lane_field("Security docs", "<shape>", 7, original, fields, {"T-API-7", "T-DB-4"}, False))
+
     def test_a_security_docs_edit_never_carries_the_original_shape(self) -> None:
         text = self.body({"docs/security/threat-model.md": MODEL + "| T2 | B | S | d | `x` | c | t | r |\n"})
         self.assertNotIn("Security docs: rows T1 matched, still true", text)

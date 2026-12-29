@@ -299,7 +299,9 @@ class ModuleRootPrefix(unittest.TestCase):
         """Guard: red if the baseline is looked for at a second hard-coded path, so a moved baseline reads as no modules."""
         self.put("Path(__file__).resolve().parent.parent", None)
         text = (self.scripts / "check_coverage_baseline.py").read_text(encoding="utf-8")
-        (self.scripts / "check_coverage_baseline.py").write_text(text.replace('Path(__file__).with_name("coverage_baseline.json")', 'Path(__file__).with_name("moved.json")'), encoding="utf-8")
+        moved = re.sub(r"with_name\(['\"]coverage_baseline\.json['\"]\)", 'with_name("moved.json")', text)
+        self.assertNotEqual(moved, text)
+        (self.scripts / "check_coverage_baseline.py").write_text(moved, encoding="utf-8")
         (self.scripts / "moved.json").write_text(json.dumps({"modules": {"a.py": 1}}), encoding="utf-8")
         self.assertEqual(check_review_gate.load_coverage_modules(self.scripts), {"a.py": "a.py"})
 

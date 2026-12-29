@@ -46,8 +46,9 @@ ALLOWED_CHANGED = {"scripts/test_check_module_size.py", "scripts/test_coverage_f
 CORE = ".forge/coordinator-core.md"
 MARKER_LINES = ("Mid-file check word:", "END OF COORDINATOR CORE")
 # `_commit` and `_src_path` name the template the render was made from, which differ by construction; `repo_mode` is
-# stored once the question is asked, and its default is the single mode being compared.
-IGNORED_ANSWER_KEYS = ("_commit:", "_src_path:", "repo_mode:")
+# stored once the question is asked, and its default is the single mode being compared; `ci_mode` is stored the same way,
+# and its default renders what the base did.
+IGNORED_ANSWER_KEYS = ("_commit:", "_src_path:", "repo_mode:", "ci_mode:")
 
 
 def _clean_env() -> dict[str, str]:

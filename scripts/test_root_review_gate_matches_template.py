@@ -21,12 +21,13 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 ROOT_CHECKER = ROOT / "scripts" / "check_review_gate.py"
 # The merge gate (`check-merge-text.sh`) runs the first four, imports the next three (one only
-# transitively, via `check_sdlc_wording_hold.py`); the next is run by `forge-sync`, `check_workflow_yaml.py` by the `workflow-yaml` hook, `run_guard_tests.py` by every guard-test hook, `check_review_gate_premerge.sh` by `implement-with-merge` step 3, `select_guard_tests.py` by the `guard-script-tests` hook, `draft_pr_body.py` by the builder before a PR opens (its body is then graded by `check_review_gate_premerge.sh --draft`), and `markers.py` by Main Health's marker advances and `implement-with-merge` step 3's `record-fix`, none of them the gate.
+# transitively, via `check_sdlc_wording_hold.py`); the next is run by `forge-sync`, `check_workflow_yaml.py` by the `workflow-yaml` hook, `run_guard_tests.py` by every guard-test hook, `check_review_gate_premerge.sh` by `implement-with-merge` step 3, `select_guard_tests.py` by the `guard-script-tests` hook, `draft_pr_body.py` by the builder before a PR opens (its body is then graded by `check_review_gate_premerge.sh --draft`), and `markers.py` by Main Health's marker advances, none of them the gate.
 MIRRORED_GATE_SCRIPTS = (
     "check_review_gate.py",
     "check_review_gate_lane.py",
     "check_sdlc_wording_hold.py",
     "check_forge_sync_trust_record.py",
+    "check_forge_sync_pr.py",
     "check_integrator_steps.py",
     "_git_subprocess.py",
     "bootstrap.py",

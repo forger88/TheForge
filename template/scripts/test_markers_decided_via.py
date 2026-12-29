@@ -352,7 +352,7 @@ class DecidedViaPrClosedFollowUps(DecidedViaCase):
         unlabelled = self.follow_up(11)
         events = [{"event": "closed", "commit_id": None, "created_at": "2026-01-05T00:00:00Z"}]
         call = lambda **kw: markers.fix_record_decision(  # noqa: E731
-            self.pr(11, self.shas[1]), "main", self.shas, unlabelled, events, [], False, ticket_refs={11}, **kw
+            self.pr(11, self.shas[1]), "main", self.shas, unlabelled, events, [], ticket_refs={11}, **kw
         )
         self.assertEqual(call()[0], f"FIX-SKIPPED-NOT-FINDING #{unlabelled['number']}")
         self.assertEqual(call(require_finding=False)[1], self.shas[1])

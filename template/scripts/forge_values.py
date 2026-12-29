@@ -12,7 +12,10 @@ Interface contract:
 - `donated_paths(primary)` reads `.forge/donated-files.txt` under the primary checkout and returns its paths in
   order; an absolute path, a `..` segment, a blank line or a duplicate raises `ValueError`, and an absent file
   raises `FileNotFoundError`, so a caller never falls back to a default set.
-- `parse_donated(text)` is the validation `donated_paths` applies, on a list's text rather than a file.
+- `parse_donated(text)` is the validation `donated_paths` applies, on a list's text rather than a file; it returns the donated paths only.
+- `parse_donated_list(text)` is the one validator for a list's text and returns `(donated, withdrawn)`: a `!<path>` line
+  withdraws a path (no companion may carry it) and gets every check a listed path gets; a path both listed and withdrawn raises `ValueError`.
+- `withdrawn_paths(primary)` reads the withdrawn paths from the same file as `donated_paths`.
 - `registered_companions(root)` is the registry's `companions` list, `[]` when the registry file is absent.
 - `role(root)` is `single` when the file or its `role` key is absent, otherwise `single`, `primary`
   or `companion`; any other value raises `ValueError`, so a typo never reads as a mode.
@@ -133,9 +136,19 @@ def donated_paths(primary: Path) -> list[str]:
     return parse_donated((Path(primary) / DONATED_FILE).read_text())
 
 
+def withdrawn_paths(primary: Path) -> list[str]:
+    return parse_donated_list((Path(primary) / DONATED_FILE).read_text())[1]
+
+
 def parse_donated(text: str) -> list[str]:
-    """The paths in a donated-files list's text; the one validator both the donation and the overrides-log check use."""
-    paths: list[str] = []
+    """The donated paths in a list's text; the callers that only need that set (the overrides-log manifest) keep their meaning."""
+    return parse_donated_list(text)[0]
+
+
+def parse_donated_list(text: str) -> tuple[list[str], list[str]]:
+    """`(donated, withdrawn)` from a donated-files list's text; the one validator the donation, the companion checks and the overrides-log check use."""
+    donated: list[str] = []
+    withdrawn: list[str] = []
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             raise ValueError(f"{DONATED_FILE}:{number}: blank line")
@@ -143,14 +156,18 @@ def parse_donated(text: str) -> list[str]:
             continue
         if line != line.strip():
             raise ValueError(f"{DONATED_FILE}:{number}: leading or trailing space")
-        if line.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", line):
+        is_withdrawal = line.startswith("!")
+        path = line[1:] if is_withdrawal else line
+        if not path or path != path.strip():
+            raise ValueError(f"{DONATED_FILE}:{number}: empty or spaced path after '!' in {line!r}")
+        if path.startswith(("/", "\\")) or re.match(r"[A-Za-z]:", path):
             raise ValueError(f"{DONATED_FILE}:{number}: absolute path {line!r}")
-        if ".." in re.split(r"[/\\]", line):
+        if ".." in re.split(r"[/\\]", path):
             raise ValueError(f"{DONATED_FILE}:{number}: parent segment in {line!r}")
-        if line in paths:
-            raise ValueError(f"{DONATED_FILE}:{number}: {line!r} is listed twice")
-        paths.append(line)
-    return paths
+        if path in donated or path in withdrawn:
+            raise ValueError(f"{DONATED_FILE}:{number}: {path!r} is listed twice, or both donated and withdrawn")
+        (withdrawn if is_withdrawal else donated).append(path)
+    return donated, withdrawn
 
 
 def registered_companions(root: Path) -> list[dict[str, object]]:

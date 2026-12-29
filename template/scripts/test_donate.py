@@ -186,6 +186,13 @@ class PushTests(Fixture):
         self.assertEqual(self.log, [])
         self.assertEqual(self.branches(repo), ["main"])
 
+    def test_a_push_that_withdraws_nothing_never_enters_the_withdrawal_phase(self) -> None:
+        """Guard: red if the withdrawal phase runs with no `!` line, since a failure there reports a merged copy as failed."""
+        repo = self.add_companion("one")
+        with mock.patch.object(donate, "withdraw_donation", side_effect=donate.DonationError("fetch failed")):
+            code, out, _ = self.run_donate("push")
+        self.assertEqual((code, out), (0, f"{repo}: merged https://example.test/{repo}/pull/7\n"))
+
     def test_a_manifest_naming_a_parent_directory_is_refused_before_any_write(self) -> None:
         repo = self.add_companion("one")
         self.set_donated([*DONATED, "../x"])
@@ -639,6 +646,265 @@ class MalformedInputTests(Fixture):
         (self.primary / "forge-companions.json").write_text(json.dumps({"companions": [{"repo": "-x/y", "path": "../y", "active": True}]}))
         self.commit_primary()
         self.assertIn("-x/y: failed: '-x/y' is not an owner/name repository", self.run_donate("check")[1])
+
+
+class MergingGitHub(FakeGitHub):
+    """A FakeGitHub whose merge squashes the pull request's branch onto the bare companion's main, so a second phase sees the first."""
+
+    def __init__(self, repo: str, log: list, bare: Path, heads: list, **kwargs) -> None:
+        super().__init__(repo, log, **kwargs)
+        self.bare, self.heads = bare, heads
+
+    def call(self, method: str, path: str, body: dict | None = None) -> tuple[object, dict]:
+        if method == "POST":
+            self.heads.append(body["head"])
+            super().call(method, path, body)
+            return {"number": len(self.heads), "html_url": f"https://example.test/{self.repo}/pull/{len(self.heads)}"}, {}
+        if method == "PUT":
+            tree = _git(self.bare, "rev-parse", f"refs/heads/{self.heads[-1]}^{{tree}}")
+            squash = _git(self.bare, "commit-tree", tree, "-p", "refs/heads/main", "-m", "squash")
+            _git(self.bare, "update-ref", "refs/heads/main", squash)
+        return super().call(method, path, body)
+
+
+WORKFLOW = ".github/workflows/lint.yml"
+
+
+class WithdrawalTests(Fixture):
+    """A `!` line withdraws a path: it is removed from a companion, in its own pull request, and nothing else is."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.heads: list[str] = []
+        self.withdraw([WORKFLOW])
+
+    def withdraw(self, paths: list[str]) -> None:
+        self.set_donated(DONATED)
+        text = (self.primary / ".forge" / "donated-files.txt").read_text()
+        _write(self.primary / ".forge" / "donated-files.txt", text + "".join(f"!{path}\n" for path in paths))
+        self.commit_primary()
+
+    def configure_github(self, repo: str) -> FakeGitHub:
+        return MergingGitHub(repo, self.log, self.bares[repo], self.heads)
+
+    def test_a_stale_companion_gets_a_copy_pull_request_then_a_withdrawal_that_deletes_only_the_withdrawn_path(self) -> None:
+        repo = self.add_companion("one", extra={WORKFLOW: "old\n", ".github/workflows/own.yml": "own\n"})
+        code, out, _ = self.run_donate("push")
+        self.assertEqual(code, 0, out)
+        self.assertEqual([call[1] for call in self.log if call[1] in ("POST", "PUT")], ["POST", "PUT", "POST", "PUT"])
+        tree = _git(self.bares[repo], "ls-tree", "-r", "--name-only", "main").split()
+        self.assertNotIn(WORKFLOW, tree)
+        for kept in (".github/workflows/own.yml", "own.txt", *DONATED):
+            self.assertIn(kept, tree)
+        bodies = [call[3]["body"] for call in self.log if call[1] == "POST" and "body" in (call[3] or {})]
+        self.assertIn("copied the paths", bodies[0])
+        self.assertNotIn("withdrawn paths are gone", bodies[0])
+        self.assertIn("donated files differ", bodies[0])
+        self.assertIn("removed the paths the primary's", bodies[1])
+        self.assertIn("the withdrawn paths are gone", bodies[1])
+        self.assertIn("holds files the primary repo withdraws", bodies[1])
+        self.assertEqual(out, f"{repo}: merged https://example.test/{repo}/pull/1 https://example.test/{repo}/pull/2\n")
+        sha = _git(self.primary, "rev-parse", "HEAD")[:12]
+        copy, withdrawal = f"forge-donation/{sha}", f"forge-donation/{sha}-withdraw"
+        self.assertIn(withdrawal, self.branches(repo))
+        self.assertEqual(_git(self.bares[repo], "diff", "--name-only", f"{copy}~1", copy).split(), sorted(DONATED))
+        self.assertEqual(_git(self.bares[repo], "diff", "--name-only", f"{withdrawal}~1", withdrawal).split(), [WORKFLOW])
+
+    def test_a_current_companion_holding_a_withdrawn_path_gets_only_the_withdrawal(self) -> None:
+        repo = self.add_companion("one", current=True, extra={WORKFLOW: "old\n"})
+        code, out, _ = self.run_donate("push")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, f"{repo}: merged https://example.test/{repo}/pull/1\n")
+        self.assertEqual(len([call for call in self.log if call[1] == "PUT"]), 1)
+        self.assertNotIn(WORKFLOW, _git(self.bares[repo], "ls-tree", "-r", "--name-only", "main").split())
+
+    def test_a_companion_without_the_withdrawn_path_is_unchanged(self) -> None:
+        repo = self.add_companion("one", current=True)
+        code, out, _ = self.run_donate("push")
+        self.assertEqual((code, out, self.log), (0, f"{repo}: unchanged\n", []))
+
+    def test_a_path_that_is_neither_donated_nor_withdrawn_is_never_deleted(self) -> None:
+        repo = self.add_companion("one", current=True, extra={WORKFLOW: "old\n", ".github/workflows/tests.yml": "kept\n"})
+        self.run_donate("push")
+        self.assertIn(".github/workflows/tests.yml", _git(self.bares[repo], "ls-tree", "-r", "--name-only", "main").split())
+
+    def test_init_refuses_a_companion_holding_a_withdrawn_path_before_any_pull_request(self) -> None:
+        """Guard: red if `init` stops refusing, which would delete a file the primary never donated."""
+        repo = self.add_companion("new", extra={WORKFLOW: "the companion's own\n"})
+        registry = json.loads((self.primary / "forge-companions.json").read_text())
+        registry["companions"] = []
+        _write(self.primary / "forge-companions.json", json.dumps(registry))
+        self.commit_primary()
+        code, out, _ = self.run_donate("init", repo)
+        self.assertEqual(code, 1)
+        self.assertIn(f"{WORKFLOW} already exists", out)
+        self.assertEqual([call for call in self.log if call[1] in ("POST", "PUT")], [])
+        self.assertEqual(self.branches(repo), ["main"])
+        self.assertIn(WORKFLOW, _git(self.bares[repo], "ls-tree", "-r", "--name-only", "main").split())
+        self.assertEqual(json.loads((self.primary / "forge-companions.json").read_text())["companions"], [])
+
+    def new_registry_companion(self, name: str, **kwargs) -> str:
+        repo = self.add_companion(name, **kwargs)
+        registry = json.loads((self.primary / "forge-companions.json").read_text())
+        registry["companions"] = []
+        _write(self.primary / "forge-companions.json", json.dumps(registry))
+        self.commit_primary()
+        return repo
+
+    def test_init_never_runs_the_withdrawal_phase(self) -> None:
+        """Guard: red if `init` re-enters the withdrawal after its copy merged; a failure there strands the seeds."""
+        repo = self.new_registry_companion("new")
+        with mock.patch.object(donate, "withdraw_donation", side_effect=donate.DonationError("fetch failed")):
+            code, out, _ = self.run_donate("init", repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn("register-companion-new", _git(self.primary, "branch", "--list").replace("*", "").split())
+
+    def test_init_accepts_a_withdrawn_path_under_a_symlinked_directory_and_deletes_nothing(self) -> None:
+        repo = self.new_registry_companion("new")
+        work = self.base / "work" / "new"
+        (work / ".github").mkdir()
+        (work / "real").mkdir()
+        (work / ".github" / "workflows").symlink_to("../real")
+        _git(work, "add", "-A")
+        _git(work, "commit", "-q", "-m", "linked dir")
+        _git(work, "push", "-q", "origin", "main")
+        code, out, _ = self.run_donate("init", repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn(".github/workflows", _git(self.bares[repo], "ls-tree", "-r", "--name-only", "main").split())
+
+    def test_init_refuses_a_withdrawn_path_held_by_main_when_the_default_branch_is_another(self) -> None:
+        """Guard: red if the refusal reads the clone's default branch instead of `main`, which the donation targets."""
+        repo = self.new_registry_companion("new", extra={WORKFLOW: "the companion's own\n"})
+        work = self.base / "work" / "new"
+        _git(work, "checkout", "-q", "-b", "trunk")
+        _git(work, "rm", "-q", WORKFLOW)
+        _git(work, "commit", "-q", "-m", "trunk without it")
+        _git(work, "push", "-q", "origin", "trunk")
+        _git(self.bares[repo], "symbolic-ref", "HEAD", "refs/heads/trunk")
+        code, out, _ = self.run_donate("init", repo)
+        self.assertEqual(code, 1)
+        self.assertIn(f"{WORKFLOW} already exists", out)
+        self.assertIn(WORKFLOW, _git(self.bares[repo], "ls-tree", "-r", "--name-only", "main").split())
+        self.assertEqual(self.branches(repo), ["main", "trunk"])
+
+    def test_check_compares_main_when_the_default_branch_is_another(self) -> None:
+        repo = self.add_companion("one")
+        self.assertEqual(self.run_donate("push")[0], 0)
+        work = self.base / "work" / "one"
+        _git(work, "pull", "-q", "origin", "main")
+        _git(work, "checkout", "-q", "-b", "trunk")
+        _write(work / DONATED[0], "changed\n")
+        _git(work, "add", "-A")
+        _git(work, "commit", "-q", "-m", "trunk")
+        _git(work, "push", "-q", "origin", "trunk")
+        _git(self.bares[repo], "symbolic-ref", "HEAD", "refs/heads/trunk")
+        _write(self.primary / DONATED[0], "changed\n")
+        _git(self.primary, "add", "-A")
+        _git(self.primary, "commit", "-q", "-m", "change")
+        code, out, _ = self.run_donate("check")
+        self.assertIn("differs", out)
+
+    def test_init_refuses_a_seed_held_by_main_when_the_default_branch_is_another(self) -> None:
+        """Guard: red if the seed check or the copy branch starts from the default branch, not `main`."""
+        repo = self.new_registry_companion("new", extra={"CLAUDE.md": "the companion's own rules\n"})
+        work = self.base / "work" / "new"
+        _git(work, "checkout", "-q", "-b", "trunk")
+        _git(work, "rm", "-q", "CLAUDE.md")
+        _git(work, "commit", "-q", "-m", "trunk without it")
+        _git(work, "push", "-q", "origin", "trunk")
+        _git(self.bares[repo], "symbolic-ref", "HEAD", "refs/heads/trunk")
+        code, out, _ = self.run_donate("init", repo)
+        self.assertEqual(code, 1)
+        self.assertIn("CLAUDE.md already exists", out)
+
+    def test_a_donation_branch_starts_from_main_when_the_default_branch_is_another(self) -> None:
+        repo = self.add_companion("one")
+        work = self.base / "work" / "one"
+        _git(work, "checkout", "-q", "-b", "trunk")
+        _write(work / "trunk-only.txt", "only on trunk\n")
+        _git(work, "add", "-A")
+        _git(work, "commit", "-q", "-m", "trunk work")
+        _git(work, "push", "-q", "origin", "trunk")
+        _git(self.bares[repo], "symbolic-ref", "HEAD", "refs/heads/trunk")
+        self.assertEqual(self.run_donate("push")[0], 0)
+        self.assertNotIn("trunk-only.txt", _git(self.bares[repo], "ls-tree", "-r", "--name-only", "main").split())
+        sha = _git(self.primary, "rev-parse", "HEAD")[:12]
+        self.assertEqual(_git(self.bares[repo], "diff", "--name-only", f"forge-donation/{sha}~1", f"forge-donation/{sha}").split(), sorted(DONATED))
+
+    def test_init_accepts_a_companion_without_the_withdrawn_path(self) -> None:
+        repo = self.add_companion("new")
+        registry = json.loads((self.primary / "forge-companions.json").read_text())
+        registry["companions"] = []
+        _write(self.primary / "forge-companions.json", json.dumps(registry))
+        self.commit_primary()
+        code, out, _ = self.run_donate("init", repo)
+        self.assertEqual(code, 0, out)
+
+    def test_a_withdrawn_symlink_is_refused_and_main_is_untouched(self) -> None:
+        repo = self.add_companion("one", current=True)
+        work = self.base / "work" / "one"
+        (work / ".github" / "workflows").mkdir(parents=True)
+        (work / WORKFLOW).symlink_to("../../own.txt")
+        _git(work, "add", "-A")
+        _git(work, "commit", "-q", "-m", "link")
+        _git(work, "push", "-q", "origin", "main")
+        before = _git(self.bares[repo], "rev-parse", "main")
+        code, out, _ = self.run_donate("push")
+        self.assertEqual(code, 1)
+        self.assertIn("symlink", out)
+        self.assertEqual(_git(self.bares[repo], "rev-parse", "main"), before)
+
+    def test_a_withdrawn_path_under_a_symlinked_directory_is_refused(self) -> None:
+        repo = self.add_companion("one", current=True)
+        work = self.base / "work" / "one"
+        (work / ".github").mkdir()
+        (work / "real").mkdir()
+        (work / ".github" / "workflows").symlink_to("../real")
+        _git(work, "add", "-A")
+        _git(work, "commit", "-q", "-m", "linked dir")
+        _git(work, "push", "-q", "origin", "main")
+        before = _git(self.bares[repo], "rev-parse", "main")
+        code, out, _ = self.run_donate("push")
+        self.assertEqual(code, 1)
+        self.assertIn("symlink", out)
+        self.assertEqual(_git(self.bares[repo], "rev-parse", "main"), before)
+
+    def test_a_withdrawn_path_that_looks_like_a_pathspec_is_removed_literally(self) -> None:
+        """Guard: red if `git rm` loses `--literal-pathspecs`; a leading colon is pathspec magic."""
+        self.withdraw([WORKFLOW, ":w.txt", "-w.txt", "absent.txt"])
+        repo = self.add_companion("one", current=True, extra={WORKFLOW: "old\n", ":w.txt": "old\n", "-w.txt": "old\n"})
+        code, out, _ = self.run_donate("push")
+        self.assertEqual(code, 0, out)
+        tree = _git(self.bares[repo], "ls-tree", "-r", "--name-only", "main").split()
+        for gone in (":w.txt", "-w.txt", WORKFLOW):
+            self.assertNotIn(gone, tree)
+
+    def test_the_withdrawal_branch_is_one_commit_on_the_companions_fetched_main(self) -> None:
+        """Guard: red if the clone is not reset to the companion's `main` before the withdrawal branch is cut."""
+        repo = self.add_companion("one", extra={WORKFLOW: "old\n"})
+        code, out, _ = self.run_donate("push")
+        self.assertEqual(code, 0, out)
+        sha = _git(self.primary, "rev-parse", "HEAD")[:12]
+        self.assertEqual(_git(self.bares[repo], "rev-list", "--count", f"main~1..forge-donation/{sha}-withdraw"), "1")
+
+    def test_a_path_the_primary_still_holds_is_never_merged_as_withdrawn(self) -> None:
+        """Guard: red if the withdrawal's own pre-merge comparison is dropped."""
+        repo = self.add_companion("one", current=True, extra={WORKFLOW: "old\n"})
+        _write(self.primary / WORKFLOW, "still here\n")
+        self.commit_primary()
+        before = _git(self.bares[repo], "rev-parse", "main")
+        code, out, _ = self.run_donate("push")
+        self.assertEqual(code, 1, out)
+        self.assertIn("after the withdrawal", out)
+        self.assertEqual([call for call in self.log if call[1] == "PUT"], [])
+        self.assertEqual(_git(self.bares[repo], "rev-parse", "main"), before)
+
+    def test_check_reports_differs_for_a_leftover_withdrawn_path(self) -> None:
+        stale = self.add_companion("one", current=True, extra={WORKFLOW: "old\n"})
+        clean = self.add_companion("two", current=True)
+        code, out, _ = self.run_donate("check")
+        self.assertEqual((code, out), (0, f"{stale}: differs\n{clean}: matches\n"))
+        self.assertEqual(self.log, [])
 
 
 class RefusalTests(Fixture):

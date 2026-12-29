@@ -16,6 +16,8 @@ numbers are read from and written to its `*_ref` keys as `#<n>`, and `.copier-an
 Under `--from-copier` it also writes `forge-manifest.json` (upstream's render at `_commit`, the record
 `check_forge_overrides_log.py` judges edits against) from a fresh `--skip-tasks` render, whatever
 the token; any failure there is a printed warning with the manual remedy, never a non-zero exit.
+Every run that reaches the project (not `--dry-run`) also appends what it printed, warnings included, to
+`docs/bootstrap-report.md`, so the record survives a session that never showed the owner the output.
 `--refresh-manifest` rewrites that manifest from a render of the current answers: run it after the
 `copier recopy` that fills in the tracker numbers, whose renders differ from the first manifest's.
 
@@ -45,6 +47,9 @@ repositories.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import datetime
+import io
 import json
 import os
 import re
@@ -63,6 +68,7 @@ API = "https://api.github.com"
 ANSWERS = Path(".copier-answers.yml")
 VALUES = Path(forge_values.VALUES_FILE)
 MANIFEST = Path("forge-manifest.json")
+REPORT = Path("docs/bootstrap-report.md")
 RENDER_TIMEOUT = 600
 
 LABELS = {
@@ -346,12 +352,69 @@ def ensure_trackers(gh: GitHub, answers: dict[str, str]) -> dict[str, str]:
     return numbers
 
 
+# The one shipped workflow that runs on pull requests by design (its own header gives the cost reason), and the
+# only trigger it may carry; any other trigger there is reported like one in any other workflow.
+ALWAYS_ON_WORKFLOWS = {"review-gate-check.yml": frozenset({"pull_request"})}
+EXCEPTION_NOTE = ", bar review-gate-check.yml on pull_request"
+_ON_KEY_RE = re.compile(r"""(['"]?)on\1\s*:\s*(.*)""")
+
+
+def _event_names(text: str) -> set[str]:
+    """Event names in a bare scalar, a flow list (`[push, pull_request]`) or a flow map (`{push: {branches: [main]}}`)."""
+    text = text.strip()
+    if text[:1] in "[{":
+        text = text[1:-1]
+    pieces, depth, piece = [], 0, ""
+    for char in text:
+        depth += char in "[{"
+        depth -= char in "]}"
+        if char == "," and depth == 0:
+            pieces.append(piece)
+            piece = ""
+        else:
+            piece += char
+    pieces.append(piece)
+    return {name for name in (p.split(":", 1)[0].strip().strip("'\"") for p in pieces) if name}
+
+
+def workflow_triggers(text: str) -> set[str]:
+    """The event names a workflow's top-level `on:` lists, in scalar, flow-list, flow-map, block-list or block-map form."""
+    lines = [re.sub(r"(^|\s)#.*", "", line).rstrip() for line in text.splitlines()]
+    for index, line in enumerate(lines):
+        match = _ON_KEY_RE.fullmatch(line)
+        if not match:
+            continue
+        inline = match.group(2).strip()
+        if inline[:1] in ("[", "{"):
+            # A flow list or map may run over several lines: read on until its brackets balance.
+            for more in lines[index + 1 :]:
+                if sum((c in "[{") - (c in "]}") for c in inline) <= 0:
+                    break
+                inline += " " + more.strip()
+        if inline:
+            return _event_names(inline)
+        events, child_indent = set(), None
+        for child in lines[index + 1 :]:
+            if not child.strip():
+                continue
+            indent = len(child) - len(child.lstrip())
+            if indent == 0 and not child.startswith("-"):
+                break
+            child_indent = indent if child_indent is None else child_indent
+            if indent != child_indent:
+                continue
+            item = child.strip()
+            events |= _event_names(item[1:] if item.startswith("-") else item.split(":", 1)[0])
+        return events
+    return set()
+
+
 def manual_dispatch_only() -> list[str]:
-    """Workflow files that trigger on anything other than workflow_dispatch."""
+    """Workflow files with a trigger other than workflow_dispatch, bar the one ALWAYS_ON_WORKFLOWS names for its file."""
     offenders = []
     for wf in sorted(Path(".github/workflows").glob("*.y*ml")):
-        text = wf.read_text()
-        if re.search(r"^\s*(push|pull_request|pull_request_target|schedule|workflow_run)\s*:", text, re.M):
+        extra = workflow_triggers(wf.read_text()) - {"workflow_dispatch"} - ALWAYS_ON_WORKFLOWS.get(wf.name, frozenset())
+        if extra:
             offenders.append(str(wf))
     return offenders
 
@@ -365,12 +428,12 @@ def print_checklist(repo: str, numbers: dict[str, str], dry_run: bool, companion
     print(f"  {mark} triage labels created or confirmed ({len(LABELS)})")
     for key, (title, _) in TRACKERS.items():
         print(f"  {mark} {title}: #{numbers.get(key, '?')} recorded in {VALUES if companion else ANSWERS}")
-    print(f"  {'[ ]' if offenders else '[x]'} every workflow is manual-dispatch only" + (f": fix {', '.join(offenders)}" if offenders else ""))
+    print(f"  {'[ ]' if offenders else '[x]'} every workflow is manual-dispatch only{EXCEPTION_NOTE}" + (f": fix {', '.join(offenders)}" if offenders else ""))
     if not companion:
         print("  [ ] re-render with the tracker numbers: copier recopy --trust --skip-tasks --defaults --overwrite")
         print("  [ ] then refresh the overrides manifest: python3 scripts/bootstrap.py --refresh-manifest")
     print("\nFor the manual steps this script has no permission to do (repository settings,")
-    print("harness follow-ups, stage 0), see scripts/project_init_checklist.md.")
+    print(f"harness follow-ups, stage 0), see scripts/project_init_checklist.md; this run is saved in {REPORT}.")
 
 
 # A scheme, a Copier shortcut (`gh:`), `user@host:` or an absolute or home path; anything else is a
@@ -451,7 +514,7 @@ def _target(args: argparse.Namespace) -> tuple[bool, str, dict[str, str]] | int:
     return True, repo, {key: values.get(ref, "").removeprefix("#") for key, ref in REF_KEYS.items()}
 
 
-def main() -> int:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--dry-run", action="store_true", help="show what would change; write nothing")
     parser.add_argument("--repo", help="owner/name; defaults to the answers file's repo_owner/repo_name")
@@ -474,12 +537,15 @@ def main() -> int:
         action="store_true",
         help="rewrite forge-manifest.json from a render of the current answers, then stop (after the recopy that records tracker numbers)",
     )
-    args = parser.parse_args()
+    return parser
+
+
+def _run(args: argparse.Namespace) -> int:
     target = _target(args)
     if isinstance(target, int):
         return target
     companion, repo, answers = target
-    token = os.environ.get("GITHUB_TOKEN")
+    token = (os.environ.get("GITHUB_TOKEN") or "").strip()
     if not token and not args.dry_run:
         print("GITHUB_TOKEN is not set, so nothing was created on GitHub.")
         print("Create the repository, then run: GITHUB_TOKEN=<fine-grained token> python3 scripts/bootstrap.py")
@@ -487,6 +553,9 @@ def main() -> int:
         return 0
     gh = GitHub(token, repo, args.dry_run)
     try:
+        if not (token.isascii() and token.isprintable() and " " not in token):
+            # An inner CR or newline makes http.client raise an error quoting the token, so refuse first and never quote it.
+            raise Refused("GITHUB_TOKEN contains a space, control or non-ASCII character; copy the token again without them.")
         if token:
             check_token(gh, args.allow_broad_token)
         print(f"Labels on {repo}:")
@@ -519,6 +588,68 @@ def main() -> int:
                 write_answer(key, number)
     print_checklist(repo, numbers, args.dry_run, companion)
     return 0
+
+
+class _Tee(io.TextIOBase):
+    """Writes to the real stream and keeps a copy, so the run report holds exactly what was printed."""
+
+    def __init__(self, real, copy: io.StringIO) -> None:
+        self._real, self._copy = real, copy
+
+    def write(self, text: str) -> int:
+        self._real.write(text)
+        return self._copy.write(text)
+
+    def flush(self) -> None:
+        self._real.flush()
+
+
+REPORT_HEADING = (
+    "# Bootstrap run report\n\n"
+    "Each run of `scripts/bootstrap.py` appends a section below: what it printed, warnings included.\n"
+    "The steps it cannot do are listed in `scripts/project_init_checklist.md`.\n"
+)
+
+
+def save_report(output: str, code: int, note: str) -> None:
+    """Append one dated section to REPORT, the token value redacted. A failed write is a warning and never changes the exit code (a
+    non-zero exit under `--from-copier` makes Copier delete the project)."""
+    raw = os.environ.get("GITHUB_TOKEN") or ""
+    flags = " ".join(sys.argv[1:]) or "no flags"
+    when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    section = f"\n## {when} \u2014 bootstrap.py {flags}\n\nExit: {code}\n\n````text\n{output}{note}````\n"
+    # The stripped value (which any raw occurrence contains) and the repr-escaped form an exception message quotes.
+    for form in sorted({repr(raw)[1:-1], raw.strip()} if raw.strip() else (), key=len, reverse=True):
+        section = section.replace(form, "<redacted>")
+    try:
+        fresh = not REPORT.exists()
+        REPORT.parent.mkdir(parents=True, exist_ok=True)
+        with REPORT.open("a", encoding="utf-8", errors="backslashreplace") as report:
+            report.write((REPORT_HEADING if fresh else "") + section)
+    except OSError as err:
+        print(f"Could not save this run's report to {REPORT} ({err}); the output above is the only record.")
+        return
+    print(f"Saved this run's report to {REPORT}; commit it.")
+
+
+def main() -> int:
+    args = _parser().parse_args()
+    captured, code, note = io.StringIO(), 0, ""
+    try:
+        with contextlib.redirect_stdout(_Tee(sys.stdout, captured)):
+            code = _run(args)
+        return code
+    except SystemExit as err:
+        code = err.code if isinstance(err.code, int) else 0 if err.code is None else 1
+        note = f"{err.code}\n" if isinstance(err.code, str) else ""
+        raise
+    except BaseException as err:  # an interrupt is no SystemExit
+        code = 130 if isinstance(err, KeyboardInterrupt) else 1
+        note = f"{type(err).__name__}: {err}\n"
+        raise
+    finally:
+        if not args.dry_run and (ANSWERS.exists() or VALUES.exists()):
+            save_report(captured.getvalue(), code, note)
 
 
 if __name__ == "__main__":

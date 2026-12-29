@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -254,7 +253,7 @@ class RunTests(RepoCase):
         self.write("scripts/guard.py", GUARD + "\n# edit\n")
         code, _, err = self.run_cli("--all", "scripts/guard.py")
         self.assertEqual(code, 2)
-        self.assertIn("not clean", err)
+        self.assertIn("not committed", err)
 
     def test_baseline_red_is_refused(self):
         self.write("scripts/test_guard.py", TESTS + "\n    def test_broken(self):\n        self.fail('x')\n")
@@ -262,6 +261,9 @@ class RunTests(RepoCase):
         code, _, err = self.run_cli("--all", "scripts/guard.py")
         self.assertEqual(code, 2)
         self.assertIn("baseline not green", err)
+        self.assertIn("baseline not green for scripts/guard.py (", err)
+        self.assertIn("on the unmodified file too", err)
+        self.assertIn("a missing tool or a broken test, not the unparse round trip", err)
 
     def test_unimportable_neutering_is_manual_not_red(self):
         self.write("scripts/guard.py", "def f():\n    pass\nK = [1, 2][0]\nX = (1,)\nY = X[0] + K\n" "import sys\nassert len(sys.argv) > 0 or True\nZ = {'a': 1}['a']\n")
@@ -284,14 +286,10 @@ class RunTests(RepoCase):
     def test_timeout_is_not_red(self):
         real = guard_rules._run
 
-        calls = {"n": 0}
-
-        def second_run_times_out(cmd, cwd, timeout, sandbox=None):
-            if "unittest" in cmd:
-                calls["n"] += 1
-                if calls["n"] == 3:  # baseline, the one module's timing run, then the first rule
-                    return "timeout"
-            return real(cmd, cwd, timeout, sandbox)
+        def second_run_times_out(cmd, cwd, timeout, sandbox=None, group=False):
+            if group:  # the first module-scope run of a rule
+                return "timeout"
+            return real(cmd, cwd, timeout, sandbox, group)
 
         with mock.patch.object(guard_rules, "_run", side_effect=second_run_times_out):
             code, out, _ = self.run_cli("--all", "scripts/guard.py")
@@ -411,11 +409,11 @@ class SandboxTests(RepoCase):
         self.write("scripts/guard.py", "X = 1 if True else 2\n")
         self.write(
             "scripts/test_guard.py",
-            "import subprocess\nimport unittest\nfrom pathlib import Path\n\nimport guard\n\n\n"
+            "import subprocess\nimport tempfile\nimport unittest\nfrom pathlib import Path\n\nimport guard\n\n\n"
             "class GuardTests(unittest.TestCase):\n"
             "    def test_git_commit_succeeds_with_no_credential_helper(self):\n"
-            "        repo = Path(__file__).resolve().parent / 'fixture-repo'\n"
-            "        repo.mkdir()\n"
+            "        self.assertEqual(guard.X, 1)\n"
+            "        repo = Path(tempfile.mkdtemp())\n"
             "        run = lambda *a: subprocess.run(['git', *a], cwd=repo, capture_output=True, text=True, check=True)\n"
             "        run('init', '-q')\n"
             "        helper = subprocess.run(['git', 'config', '--global', 'credential.helper'], capture_output=True, text=True)\n"
@@ -427,6 +425,11 @@ class SandboxTests(RepoCase):
         self.commit("git fixture")
         code, out, _ = self.run_cli("--all", "scripts/guard.py")
         self.assertEqual(code, 0, out)
+
+
+def runner_modules(cmd: list[str]) -> list[str]:
+    """The test modules a `run_guard_tests.py` command line names."""
+    return [cmd[i + 1][: -len(".py")] for i, arg in enumerate(cmd) if arg == "-p"]
 
 
 def neutered(pattern: str, kind: str) -> list[str]:
@@ -783,9 +786,9 @@ class DriverEdgeTests(RepoCase):
         seen = []
         real = guard_rules._run
 
-        def spy(cmd, cwd, timeout, sandbox=None):
+        def spy(cmd, cwd, timeout, sandbox=None, group=False):
             seen.append(cmd)
-            return real(cmd, cwd, timeout, sandbox)
+            return real(cmd, cwd, timeout, sandbox, group)
 
         with mock.patch.object(guard_rules, "_run", side_effect=spy):
             self.run_cli("--all", "scripts/guard.py")
@@ -1121,54 +1124,6 @@ class NeuterTests(unittest.TestCase):
             self.assertNotEqual(guard_rules.neuter(GUARD, rule), base, rule.desc)
 
 
-class FastestFirstTests(RepoCase):
-    def test_every_rule_runs_the_fast_module_before_the_slow_one(self):
-        """Guard: red if the rules ran the modules in the given order, not the measured one."""
-        self.write("scripts/test_a_slow.py", "import time\nimport unittest\n\n\nclass S(unittest.TestCase):\n    def test_wait(self):\n        time.sleep(0.6)\n")
-        self.commit("add a slow module")
-        calls: list[list[str]] = []
-        timing: list[str] = []
-        real = guard_rules._run
-
-        def spy(cmd, cwd, timeout, sandbox=None):
-            if "-f" in cmd and len(cmd[cmd.index("-f") + 1 :]) > 1:
-                calls.append(cmd[cmd.index("-f") + 1 :])
-            elif "-f" in cmd:
-                timing.extend(cmd[cmd.index("-f") + 1 :])
-            return real(cmd, cwd, timeout, sandbox)
-
-        guard_rules._run = spy
-        self.addCleanup(setattr, guard_rules, "_run", real)
-        code, out, _ = self.run_cli("--all", "scripts/guard.py", "--tests", "test_a_slow", "test_guard")
-        self.assertEqual(code, 0, out)
-        self.assertTrue(calls)
-        self.assertEqual({tuple(c) for c in calls[1:]}, {("test_guard", "test_a_slow")})
-        self.assertEqual(sorted(timing), ["test_a_slow", "test_guard"])
-
-    def test_the_set_of_modules_is_unchanged(self):
-        """Guard: red if ordering dropped or added a module."""
-        self.write("scripts/test_other.py", "import unittest\n\n\nclass O(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n")
-        self.commit("add a module")
-        ordered = guard_rules.fastest_first(self.root, "scripts/guard.py", ["test_other", "test_guard"], 60)
-        self.assertEqual(sorted(ordered), ["test_guard", "test_other"])
-
-    def test_a_module_that_does_not_pass_alone_goes_last(self):
-        """Guard: red if a module failing or timing out alone kept its elapsed time and so could sort first."""
-        results = {"test_bad": "fail", "test_hang": "timeout", "test_slow": "pass", "test_fast": "pass"}
-        delays = {"test_slow": 0.3, "test_fast": 0.02}
-        real = guard_rules._run
-
-        def fake(cmd, cwd, timeout, sandbox=None):
-            name = cmd[-1]
-            time.sleep(delays.get(name, 0))
-            return results[name]
-
-        guard_rules._run = fake
-        self.addCleanup(setattr, guard_rules, "_run", real)
-        ordered = guard_rules.fastest_first(self.root, "scripts/guard.py", ["test_bad", "test_hang", "test_slow", "test_fast"], 60)
-        self.assertEqual(ordered, ["test_fast", "test_slow", "test_bad", "test_hang"])
-
-
 class CoveringClassTests(RepoCase):
     GATE = "def gate(x):\n    if x < 0:\n        raise ValueError(x)\n    return x\n\n\ndef entry(x):\n    return gate(x)\n"
 
@@ -1179,10 +1134,12 @@ class CoveringClassTests(RepoCase):
         runs: list[list[str]] = []
         real = guard_rules._run
 
-        def spy(cmd, cwd, timeout, sandbox=None):
-            if "-f" in cmd:
+        def spy(cmd, cwd, timeout, sandbox=None, group=False):
+            if group:
+                runs.append(runner_modules(cmd))
+            elif "-f" in cmd:
                 runs.append(cmd[cmd.index("-f") + 1 :])
-            return real(cmd, cwd, timeout, sandbox)
+            return real(cmd, cwd, timeout, sandbox, group)
 
         guard_rules._run = spy
         self.addCleanup(setattr, guard_rules, "_run", real)
@@ -1285,24 +1242,49 @@ class CoveringClassTests(RepoCase):
 
 class SandboxReachesEveryRunTests(RepoCase):
     def test_every_subprocess_that_runs_pr_head_code_gets_the_sandbox(self):
-        """Guard: red if any import, timing or unittest run (baseline or per-rule) lost its `sandbox` argument."""
+        """Guard: red if any import, unittest or runner run (baseline or per-rule) lost its `sandbox` argument."""
         self.write("scripts/test_other.py", "import unittest\n\n\nclass O(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n")
         self.commit("add a second module")
         seen: list[tuple[str, object]] = []
         real = guard_rules._run
 
-        def spy(cmd, cwd, timeout, sandbox=None):
-            kind = "import" if "-c" in cmd else "timing" if len(cmd) == cmd.index("-f") + 2 else "tests"
+        def spy(cmd, cwd, timeout, sandbox=None, group=False):
+            kind = "import" if "-c" in cmd else "runner" if group else "tests"
             seen.append((kind, sandbox))
-            return real(cmd, cwd, timeout, sandbox)
+            return real(cmd, cwd, timeout, sandbox, group)
 
         guard_rules._run = spy
         self.addCleanup(setattr, guard_rules, "_run", real)
         code, out, _ = self.run_cli("--all", "scripts/guard.py", "--tests", "test_guard", "test_other")
         self.assertEqual(code, 0, out)
-        self.assertEqual({kind for kind, _ in seen}, {"import", "timing", "tests"})
-        self.assertGreater(len(seen), 6)  # import, baseline, two timing runs and several rules
+        self.assertEqual({kind for kind, _ in seen}, {"import", "tests"})
+        code, out, _ = self.run_cli("--all", "--no-hints", "scripts/guard.py")
+        self.assertEqual(code, 0, out)
+        self.assertEqual({kind for kind, _ in seen}, {"import", "tests", "runner"})
+        self.assertGreater(len(seen), 12)
         self.assertEqual([kind for kind, sandbox in seen if sandbox is None], [])
+
+    def test_the_verbatim_baseline_diagnosis_run_gets_the_sandbox(self):
+        """Guard: red if the unmodified-file run that explains a failing baseline lost its `sandbox` argument, on either run shape."""
+        self.write("scripts/test_guard.py", TESTS + "\n    def test_broken(self):\n        self.fail('x')\n")
+        self.commit("break")
+        real = guard_rules._run
+        for args in (["--no-hints"], ["--tests", "test_guard"]):
+            seen: list[tuple[bool, object]] = []
+
+            def spy(cmd, cwd, timeout, sandbox=None, group=False):
+                seen.append((group, sandbox))
+                return real(cmd, cwd, timeout, sandbox, group)
+
+            guard_rules._run = spy
+            self.addCleanup(setattr, guard_rules, "_run", real)
+            code, _, err = self.run_cli("--all", "scripts/guard.py", *args)
+            guard_rules._run = real
+            self.assertEqual(code, 2)
+            self.assertIn("on the unmodified file too", err)
+            self.assertGreaterEqual(len(seen), 3)
+            self.assertEqual([entry for entry in seen if entry[1] is None], [], args)
+            self.assertEqual(seen[-1][0], args == ["--no-hints"], args)
 
 
 if __name__ == "__main__":

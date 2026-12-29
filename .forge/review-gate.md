@@ -29,7 +29,7 @@ The full and light gates are the only two paths, apart from the small-fix lane's
 `scripts/check_review_gate.py`, run by the always-on `review-gate-check` PR check, reads a PR's body and changed-file list, fails a body that lacks or leaves unfilled any field of `.github/pull_request_template.md`, and fails unless the `Review:` field clears the gate those files require.
 From the date set in the script, it also fails a `Process:` entry that is neither a numbered `SDLC-` statement nor `none` on a PR that changes a path the template's `Process:` field names, and a `Tests:` entry that lacks a `<module>: baseline <pct> → branch <pct>` entry for a changed module the coverage baseline lists, so an `n/a` cannot stand in for either.
 It recognizes only the full-gate and light-gate shapes above, the small-fix lane's `resumed` shape and the donation shape below, so a `Review:` line citing any other exemption fails unless it independently satisfies one of them, and an invented exemption fails closed without being anticipated by name.
-It judges a donation's shape (role, branch, file list), never its file contents, which `donate.py` and the companion pre-merge script compare byte for byte.
+It judges a donation's shape (role, branch, file list), never its file contents, which `donate.py` and the companion pre-merge script compare byte for byte (a withdrawn path is checked for absence instead).
 It fails any Standards or Spec entry containing `builder's own` or `no sub-agent tool`, the wording below for an axis the builder reviewed itself, so that axis cannot clear the full gate; a real sub-agent's entry never uses either phrase, even to negate it.
 It also fails a Standards or Spec entry, other than the light gate's `n/a`, that does not record `clean-context` (or `clean sub-agent`), so an axis reviewed only in chat cannot clear the full gate.
 From 2026-12-27 it also fails a clean-context Standards or Spec entry whose performer slot does not name `sub-agent <id> of <session>`, so the keyword alone, or an unrelated sentence that happens to contain it, cannot read as a recorded reviewer; nothing reads the session part, a slot naming several sub-agents names each as `sub-agent <id> of <session>`, and a `resumed` entry on a lane PR is held to the lane rules instead.
@@ -47,6 +47,7 @@ It fails one without such an id that denies a clean-context review through a neg
 Known residuals: an entry that mentions the phrase without negating it still passes, as does a negation placed after the phrase or outside that vocabulary.
 A performer slot that names a sub-agent by id exempts its entry from both the waiting-words check and the denial check, so `not yet run` after an id passes.
 It also fails an accepted Standards, Spec or Self-review entry whose performer slot names no tier, or claims design-tier or review-tier beside a model family that `.forge/model-tiers.md` maps only to other tiers, or names any one sub-agent id in the performer slots of two of the three entries, reading every id in a slot; it reads the mapping from `.forge/model-tiers.md` and fails closed when that file names no family.
+From the date set in the script, it also fails a full-gate PR whose Self-review performer slot names mechanical-tier and no other tier, or names only a model family that file maps to mechanical-tier alone, because the mandatory self-review runs at build-tier or above (`.forge/orchestration.md`, "Capability tiers").
 It cannot tell whether a recorded review really ran; that is the merger's check below, and the post-merge review's.
 The pre-merge wrapper, `scripts/check_review_gate_premerge.sh`, also fails a Standards or Spec sub-agent id that names a Standards or Spec performer on one of the 20 most recently updated closed PRs (its `CROSS_PR_HORIZON`), so a sub-agent reused across PRs cannot read as clean-context.
 Reuse beyond that horizon, or an id reworded between PRs, is seen only by the post-merge review.
@@ -79,10 +80,11 @@ A green, a timeout and a manual rule are never reused.
 A donation pull request is the one change that carries no Standards, Spec or Self-review entry: `donate.py` opens it to copy files the primary repo already reviewed under its own gate (SDLC-124).
 Its `Review:` field reads `Review: donation; <reason>`, and `donate.py` writes the reason `reviewed once in the primary repo (SDLC-124)`.
 The gate accepts any non-empty reason, because the role, branch, file list and byte comparison below bound the exemption, and the reason carries no weight in the grade.
-The gate accepts a `Review:` field of that shape only when the repo's role is `companion`, the head branch starts `forge-donation/`, and every changed file is on the primary's `.forge/donated-files.txt`.
-Before it merges, every changed file equals the primary's `origin/main` copy byte for byte.
-`donate.py` checks this before its own merge, and the companion's `scripts/check_review_gate_premerge.sh` checks it for any other merge.
-`donate.py init`'s first PR, which also carries the companion's seed files, is not exempt, and neither is any PR carrying a file that is not donated.
+The gate accepts a `Review:` field of that shape only when the repo's role is `companion`, the head branch starts `forge-donation/`, and every changed file is on the primary's `.forge/donated-files.txt`, either listed there or withdrawn by a `!<path>` line.
+Before it merges, every listed changed file equals the primary's `origin/main` copy byte for byte, and every withdrawn file is absent from both repos.
+`donate.py` checks this before its own merge (the copy pull request's check leaves the withdrawn files out, since only the later withdrawal removes them), and the companion's `scripts/check_review_gate_premerge.sh` checks it for any other merge.
+`donate.py init`'s first PR, which also carries the companion's seed files, is not exempt, and neither is any PR carrying a file that is neither donated nor withdrawn.
+A withdrawal is its own pull request, opened only after the copy pull request has merged, so the companion's own copy of the checkers, which it donated itself, already understands a deletion.
 A build thread never writes the donation field.
 
 ## Skills are used, never substituted
@@ -146,6 +148,7 @@ A performer's `<session>` is the harness's link to the session where it gives on
 That tier is the one the performer actually ran at, by `.forge/model-tiers.md`'s mapping for the model it reports, never the tier of the thread that started it.
 A sub-agent running on a build-tier model records build-tier, whatever tier the thread that launched it runs at.
 Standards, Spec and the self-review each have their own performer, and one sub-agent never records two of them (SDLC-098).
+A builder running at mechanical-tier on a full-gate PR hands the self-review to a build-tier sub-agent it starts for that PR alone, and records that sub-agent as the Self-review performer, because the self-review runs at build-tier or above and the review-gate check fails a mechanical-tier one (SDLC-010).
 
 ## Triage findings by MoSCoW
 

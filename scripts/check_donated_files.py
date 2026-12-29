@@ -21,6 +21,9 @@ Interface contract:
   same path at `--primary-rev` in the verified primary, by blob id and file mode with replace objects off, never by
   working-tree content. It fails closed outside the companion role. The caller picks the revisions; this module owns
   how each side is read and compared.
+- A path the primary withdraws (a `!` line in its donated list) must be absent: `differences` fails one present in the
+  companion, `differences_at` one present at either revision, and `--donated-list FILE` supplies that list's text to
+  `--compare-at` so its withdrawn set comes from the caller's trusted copy, never the companion's PR head.
 """
 
 from __future__ import annotations
@@ -31,6 +34,7 @@ import os
 import re
 import stat
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -109,8 +113,13 @@ def _git_mode(path: Path) -> str:
     return "100755" if os.lstat(path).st_mode & stat.S_IXUSR else "100644"
 
 
-def differences(companion: Path, primary: Path, paths: list[str]) -> list[str]:
-    """Each donated path absent on either side, a symlink on either side, differing in git file mode, or not byte-identical."""
+def withdrawn_present(companion: Path, withdrawn: Sequence[str]) -> list[str]:
+    """Each withdrawn path that exists in the companion's working tree, a dangling symlink included."""
+    return [f"{path} (withdrawn by the primary, still present)" for path in withdrawn if os.path.lexists(companion / path)]
+
+
+def differences(companion: Path, primary: Path, paths: list[str], withdrawn: Sequence[str] = ()) -> list[str]:
+    """Each donated path absent on either side, a symlink on either side, differing in git file mode or not byte-identical, and each withdrawn path still present."""
     differing: list[str] = []
     for path in paths:
         theirs, ours = primary / path, companion / path
@@ -124,7 +133,7 @@ def differences(companion: Path, primary: Path, paths: list[str]) -> list[str]:
             differing.append(f"{path} (absent from this repo)")
         elif _git_mode(theirs) != _git_mode(ours) or not filecmp.cmp(theirs, ours, shallow=False):
             differing.append(path)
-    return differing
+    return differing + withdrawn_present(companion, withdrawn)
 
 
 def _rev_parse(repo: Path, *args: str) -> str:
@@ -134,7 +143,7 @@ def _rev_parse(repo: Path, *args: str) -> str:
     return result.stdout.strip()
 
 
-def _tree_entries(repo: Path, sha: str, paths: list[str]) -> dict[str, tuple[str, str]]:
+def tree_entries(repo: Path, sha: str, paths: list[str]) -> dict[str, tuple[str, str]]:
     """`path -> (mode, blob id)` for each of `paths` that is a blob at `sha`; a missing path, a directory and a gitlink are left out."""
     result = run_git(
         ["git", "-C", str(repo), "--no-replace-objects", "--literal-pathspecs", "ls-tree", "-z", "--full-tree", sha, "--", *paths],
@@ -150,8 +159,13 @@ def _tree_entries(repo: Path, sha: str, paths: list[str]) -> dict[str, tuple[str
     return entries
 
 
-def differences_at(companion: Path, companion_rev: str, primary: Path, primary_rev: str, paths: list[str]) -> list[str]:
+def differences_at(
+    companion: Path, companion_rev: str, primary: Path, primary_rev: str, paths: list[str], withdrawn: Sequence[str] = (),
+) -> list[str]:
     """`differences` for two commits: each path whose blob id or mode differs between `companion_rev` and `primary_rev`, or is absent from either.
+
+    A path in `withdrawn` passes only when it is absent at both revisions; present at either is reported. A withdrawn path
+    in `paths` (a withdrawal pull request lists the files it deletes) is judged only by that rule.
 
     Blob ids, not contents, are compared (equal ids in one object format mean equal bytes), so a CRLF file, a symlink and
     an exec-bit change are each seen. Raises `ValueError` for a flag-shaped or unresolvable rev, mixed object formats, or a git failure.
@@ -163,7 +177,10 @@ def differences_at(companion: Path, companion_rev: str, primary: Path, primary_r
         primary_sha = _rev_parse(primary, "--verify", "--end-of-options", f"{primary_rev}^{{commit}}")
         if _rev_parse(companion, "--show-object-format") != _rev_parse(primary, "--show-object-format"):
             raise ValueError("the companion and the primary use different git object formats")
-        ours, theirs = _tree_entries(companion, companion_sha, paths), _tree_entries(primary, primary_sha, paths)
+        paths = [path for path in paths if path not in withdrawn]
+        ours, theirs = tree_entries(companion, companion_sha, paths), tree_entries(primary, primary_sha, paths)
+        gone_ours = tree_entries(companion, companion_sha, list(withdrawn)) if withdrawn else {}
+        gone_theirs = tree_entries(primary, primary_sha, list(withdrawn)) if withdrawn else {}
     except UnicodeDecodeError as err:
         raise ValueError(f"git output was not valid text: {err}") from err
     differing: list[str] = []
@@ -174,6 +191,7 @@ def differences_at(companion: Path, companion_rev: str, primary: Path, primary_r
             differing.append(f"{path} (absent from this repo)")
         elif ours[path] != theirs[path]:
             differing.append(path)
+    differing += [f"{path} (withdrawn by the primary, still present)" for path in withdrawn if path in gone_ours or path in gone_theirs]
     return differing
 
 
@@ -208,10 +226,11 @@ def check(root: Path, session_start: bool, values_root: Path | None = None) -> l
         return [f"{FAILED} {err}"]
     try:
         paths = forge_values.donated_paths(primary)
+        withdrawn = forge_values.withdrawn_paths(primary)
     except (OSError, ValueError) as err:
         return [f"{FAILED} the primary's donated list is unreadable: {err}"]
     try:
-        differing = differences(root, primary, paths)
+        differing = differences(root, primary, paths, withdrawn)
     except OSError as err:
         return [f"{FAILED} a donated file could not be read: {err}"]
     if differing:
@@ -219,12 +238,13 @@ def check(root: Path, session_start: bool, values_root: Path | None = None) -> l
     return []
 
 
-def compare_at(root: Path, values_root: Path, revision: str, primary_rev: str, paths_file: Path) -> list[str]:
-    """Output lines for `--compare-at`: `[]` when every listed path is identical in both commits."""
+def compare_at(root: Path, values_root: Path, revision: str, primary_rev: str, paths_file: Path, donated_list: Path | None = None) -> list[str]:
+    """Output lines for `--compare-at`: `[]` when every listed path is identical in both commits and every withdrawn path is absent from both."""
     try:
         primary = verified_primary(root, values_root)
         paths = [line for line in paths_file.read_text(encoding="utf-8").splitlines() if line]
-        differing = differences_at(root, revision, primary, primary_rev, paths)
+        withdrawn = forge_values.parse_donated_list(donated_list.read_text(encoding="utf-8"))[1] if donated_list is not None else []
+        differing = differences_at(root, revision, primary, primary_rev, paths, withdrawn)
     except (OSError, ValueError) as err:
         return [f"{FAILED} {err}"]
     if differing:
@@ -241,6 +261,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--compare-at", metavar="REV", default=None)
     parser.add_argument("--primary-rev", metavar="REV", default=None)
     parser.add_argument("--paths-from", type=Path, default=None)
+    parser.add_argument("--donated-list", type=Path, default=None)
     args = parser.parse_args(argv)
     compare_flags = (args.compare_at, args.primary_rev, args.paths_from)
     if any(flag is not None for flag in compare_flags) and any(flag is None for flag in compare_flags):
@@ -257,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     if role != "companion":
         return 0
     if args.compare_at is not None:
-        lines = compare_at(args.root, values_root, args.compare_at, args.primary_rev, args.paths_from)
+        lines = compare_at(args.root, values_root, args.compare_at, args.primary_rev, args.paths_from, args.donated_list)
         for line in lines:
             print(line)
         return 1 if lines else 0

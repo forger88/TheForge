@@ -8,6 +8,7 @@ Arguments are those of `unittest discover` (`-s DIR -p PATTERN [-t TOP]`); `-p` 
 By default the tests run in parallel: the parent discovers every test id, splits them into units (a module, or below a size threshold its classes or chunks of methods),
 and runs each unit as a fresh runner process (`--ids FILE`) with its own hermetic git config and run tag.
 The parent fails the run unless the units' test counts add up to the discovered count, so a sharding bug never reads as a smaller green run.
+`-f` (failfast) stops each unit at its first failure and, in a parallel run, starts no further unit once one has failed.
 Ctrl-C (SIGINT to the runner) starts no further unit, kills the running ones and exits 130.
 `--jobs 1`, an active coverage tracer, or an argument the runner does not parse keeps the serial `unittest discover` path.
 After the result is printed it kills what the tests left running and ends the process with `os._exit`.
@@ -83,7 +84,11 @@ def _discover(start: str, patterns: list[str], top: str | None) -> tuple[dict[st
     """Every discovered test id mapped to its (module, class), the patterns that found nothing, and the modules that skipped themselves at import."""
     loader, found, empty, module_skips = unittest.TestLoader(), {}, [], 0
     for pattern in patterns:
-        tests = list(_flatten(loader.discover(start, pattern, top)))
+        saved_path = list(sys.path)
+        try:
+            tests = list(_flatten(loader.discover(start, pattern, top)))
+        finally:
+            sys.path[:] = saved_path  # a test module's import-time sys.path edit must not decide where the next pattern's modules import from
         if not tests:
             empty.append(pattern)
         for test in tests:
@@ -122,10 +127,10 @@ def _label(ids: list[str]) -> str:
     return ids[0].rsplit(".", 1)[0]
 
 
-def _run_unit(ids: list[str], start: str, top: str | None, scratch: Path, number: int) -> dict:
+def _run_unit(ids: list[str], start: str, top: str | None, scratch: Path, number: int, failfast: bool = False) -> dict:
     ids_file = scratch / f"unit-{number}.ids"
     ids_file.write_text("\n".join(ids), encoding="utf-8")
-    command = [sys.executable, str(Path(__file__).resolve()), "-s", start, "--ids", str(ids_file), "--jobs", "1"] + (["-t", top] if top else [])
+    command = [sys.executable, str(Path(__file__).resolve()), "-s", start, "--ids", str(ids_file), "--jobs", "1"] + (["-t", top] if top else []) + (["-f"] if failfast else [])
     began = time.monotonic()
     try:
         done = subprocess.run(command, capture_output=True, text=True, check=False, timeout=UNIT_TIMEOUT, errors="replace")
@@ -152,11 +157,15 @@ def _run_parallel(opts: argparse.Namespace, jobs: int) -> int:
         return 5
     bad: list[str] = [f"pattern {p!r} found no tests" for p in empty]
     ran = failed = executed = skipped = skips = 0
+    cancelled = False
     with tempfile.TemporaryDirectory(prefix="guard-units-") as scratch, concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         units = plan_units(found, jobs)
-        futures = [pool.submit(_run_unit, ids, opts.start, opts.top, Path(scratch), n) for n, ids in enumerate(units)]
+        futures = [pool.submit(_run_unit, ids, opts.start, opts.top, Path(scratch), n, opts.failfast) for n, ids in enumerate(units)]
         try:
             for future in futures:
+                if future.cancelled():
+                    cancelled = True
+                    continue
                 unit = future.result()
                 report = unit["report"]
                 ok = report is not None and unit["code"] == 0
@@ -168,6 +177,9 @@ def _run_parallel(opts: argparse.Namespace, jobs: int) -> int:
                     skipped += report["skipped"]
                     skips += report["skips"]
                 failed += not ok
+                if not ok and opts.failfast:
+                    for pending in futures:
+                        pending.cancel()  # a unit already running finishes; none further starts
                 sys.stdout.write(unit["stdout"])  # what the tests themselves printed, as a serial run shows it
                 if ok:
                     print(f"ok   {unit['label']} ({report['run']} tests, {unit['seconds']:.1f}s)", file=sys.stderr, flush=True)
@@ -175,7 +187,7 @@ def _run_parallel(opts: argparse.Namespace, jobs: int) -> int:
                     print(f"FAIL {unit['label']} (exit {unit['code']})\n{unit['output']}", file=sys.stderr, flush=True)
         except KeyboardInterrupt:
             return _interrupted(pool)
-    if ran != len(found):
+    if ran != len(found) and not cancelled:
         bad.append(f"units ran {ran} tests but discovery found {len(found)}")
     for problem in bad:
         print(f"run_guard_tests: {problem}", file=sys.stderr)
@@ -200,7 +212,7 @@ def _run_ids(opts: argparse.Namespace) -> int:
     """One unit: run the named test ids, then print the machine-readable result line the parent counts."""
     sys.path.insert(0, os.path.abspath(opts.top or opts.start))
     names = Path(opts.ids).read_text(encoding="utf-8").split("\n")
-    program = unittest.main(module=None, argv=["unittest", *names], exit=False)
+    program = unittest.main(module=None, argv=["unittest", *(["-f"] if opts.failfast else []), *names], exit=False)
     result = program.result
     sys.stderr.flush()
     unrun = _class_level_skips(result, names)
@@ -212,18 +224,22 @@ def _run_ids(opts: argparse.Namespace) -> int:
 
 def _run_serial(opts: argparse.Namespace, extra: list[str]) -> int:
     if len(opts.pattern) == 1:
-        rebuilt = ["-s", opts.start, "-p", *opts.pattern, *(["-t", opts.top] if opts.top else []), *extra]
+        rebuilt = ["-s", opts.start, "-p", *opts.pattern, *(["-t", opts.top] if opts.top else []), *(["-f"] if opts.failfast else []), *extra]
         program = unittest.main(module=None, argv=["unittest", "discover", *rebuilt], exit=False)
         result = program.result
     else:
         loader, suite = unittest.TestLoader(), unittest.TestSuite()
         empty = []
         for pattern in opts.pattern:
-            found = loader.discover(opts.start, pattern, opts.top)
+            saved_path = list(sys.path)
+            try:
+                found = loader.discover(opts.start, pattern, opts.top)
+            finally:
+                sys.path[:] = saved_path  # same hazard as `_discover`
             if not any(True for _ in _flatten(found)):
                 empty.append(pattern)
             suite.addTests(found)
-        result = unittest.TextTestRunner(stream=sys.stderr).run(suite)
+        result = unittest.TextTestRunner(stream=sys.stderr, failfast=opts.failfast).run(suite)
         for pattern in empty:
             print(f"run_guard_tests: pattern {pattern!r} found no tests", file=sys.stderr)
         if empty:
@@ -238,6 +254,7 @@ def _parse(argv: list[str]) -> tuple[argparse.Namespace, list[str]]:
     parser.add_argument("-t", "--top-level-directory", dest="top", default=None)
     parser.add_argument("--jobs", type=int, default=None)
     parser.add_argument("--ids", default=None)
+    parser.add_argument("-f", "--failfast", action="store_true")
     opts, extra = parser.parse_known_args(argv)
     opts.pattern = opts.pattern or ["test*.py"]
     return opts, extra

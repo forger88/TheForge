@@ -39,5 +39,46 @@ class RootVersusTemplate(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+class TriageTrigger(unittest.TestCase):
+    """The core names a per-tick trigger for tickets already labelled `needs-triage`."""
+
+    @staticmethod
+    def _section(text: str) -> str:
+        return text.split("## Tickets with no state label", 1)[1].split("\n## ", 1)[0]
+
+    def test_both_cores_name_the_listing_and_the_triage_thread(self) -> None:
+        for core in (ROOT_CORE, TEMPLATE_CORE):
+            section = self._section(core.read_text(encoding="utf-8"))
+            self.assertIn("Triage trigger:", section, core.name)
+            self.assertIn("already labelled `needs-triage`", section, core.name)
+            self.assertIn("on that same tick", section, core.name)
+            self.assertIn("K needs-triage tickets found", section, core.name)
+            self.assertNotIn("if a slot and tool allow", section, core.name)
+
+    def test_the_source_doc_carries_the_rule_the_core_condenses(self) -> None:
+        for doc in (
+            REPO / "docs" / "agents" / "triage-labels.md",
+            REPO / "template" / "docs" / "agents" / "triage-labels.md.jinja",
+        ):
+            self.assertIn("**Triage trigger.**", doc.read_text(encoding="utf-8"), doc.name)
+
+
+class TimerArmsForTriage(unittest.TestCase):
+    """The 30-minute timer arms and re-arms while a `needs-triage` ticket is open, so the triage trigger always has a next tick."""
+
+    PHRASES = (
+        "or any open ticket carries `needs-triage`, and no wake is pending",
+        "or any ticket carries `queued`, `in-flight` or `needs-triage`, check every 30 minutes",
+        "or queued or an open ticket carries `needs-triage`, so it stops by itself",
+        "on labelling or learning of a `needs-triage` ticket, and at every session start",
+    )
+
+    def test_both_cores_arm_and_rearm_the_timer_for_needs_triage(self) -> None:
+        for core in (ROOT_CORE, TEMPLATE_CORE):
+            text = " ".join(core.read_text(encoding="utf-8").split())
+            for phrase in self.PHRASES:
+                self.assertIn(phrase, text, f"{core.name}: {phrase}")
+
+
 if __name__ == "__main__":
     unittest.main()

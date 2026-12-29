@@ -13,13 +13,16 @@ Usage: python3 scripts/markers.py <subcommand> [args]
                                   with --commit, a report that does not cover that commit is SCREENSHOTS-STALE
   advance-clean-green [--release-prep]
                                   move `clean-green` to the newest passed commit at or behind `review-clean`
-  record-fix <pr> [--issue <n>]...
-                                  after a PR merged to main, post the trusted `post-merge-fix` comment on each
-                                  `post-merge-finding` ticket it closed (or on the tickets named by --issue)
+  record-fix-by-owner <issue> --card <id> --choice <label> --date <date> --reason <already-fixed|stale|decided>
+                                  on a closed `post-merge-finding` ticket resolved with no fixing PR (already
+                                  fixed, stale, or decided), post the trusted `post-merge-fix` comment against
+                                  `origin/main`'s tip, quoting the owner's decision-card choice and the reason category as an audit record
   record-decided-via <issue> --via <n>[,<n>]...
                                   on a decided `needs-decision` finding with no closing PR of its own, post
                                   the trusted `post-merge-decided-via` comment naming the follow-up tickets
                                   that implemented the decision
+  close-covered-passes            close each open `Post-merge review pass for <feature>` ticket whose blocking
+                                  slices all landed at or before `reviewed`, and tick item 8 on its tracker
 
 A marker is a branch moved only forward by an ordinary push, so an ancestry check and a
 refusal to force are the whole safety argument: a wrong move ships unreviewed or untested
@@ -39,7 +42,6 @@ import json
 import re
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
@@ -54,20 +56,37 @@ BOUNDED_BY = {"review-clean": "reviewed", "clean-green": "review-clean"}
 TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 GIT_TIMEOUT = 120
 FINDING_LABEL = "post-merge-finding"
+PASS_LABEL = "main-health"
+PASS_TITLE_PREFIX = "Post-merge review pass for "
+ARCHIVE_RE = re.compile(r"<!-- post-merge-review-archive reviewed=([0-9a-f]{40}) ")
+# A list line's bullet, quote marks and checkbox; the `Blocked by` pattern then allows bold or italic marks (`**Blocked by:**`).
+LIST_PREFIX_RE = re.compile(r"[ \t]*(?:>[ \t]*)*(?:(?:[-*+]|\d+[.)])[ \t]*)?(?:\[[ xX]\][ \t]*)?")
+BLOCKED_BY_LINE_RE = re.compile(r"[*_]*Blocked by(.*)", re.IGNORECASE)
+# `(?![^\W\d])`, not `\b`: a digit after `by` (`blocked by5`) is still the label, so its references are read.
+BLOCKED_BY_MENTION_RE = re.compile(r"\bBlocked by(?![^\W\d])(.*)", re.IGNORECASE)
+# Groups: the leading whitespace, the quote run, the hashes, the text.
+HEADING_RE = re.compile(r"([ \t]*)((?:>[ \t]*)*)(#{1,6})\s(.*)")
+BLOCKED_BY_HEADING_RE = re.compile(r"[*_]*Blocked by[*_:\s]*(?:\([^)]*\)[*_:\s]*)?", re.IGNORECASE)
+PASS_ERRORS = (RuntimeError, ValueError, KeyError, subprocess.SubprocessError)  # one ticket failing never stops the sweep
+ISSUE_URL_RE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)")
+ISSUE_REF_RE = re.compile(r"(?<![\w/])((?:[\w.-]+/[\w.-]+)?)#(\d+)")
+NOTE_LABEL_PATTERN = r"\b(?i:slice|part|stage|phase|step)s?\s+\d+(?:\s*-\s*\d+)?\b"  # `part 4`, `parts 2-3`
+BLOCKER_NOTE_RE = re.compile(rf"({ISSUE_URL_RE.pattern}|{ISSUE_REF_RE.pattern})\s*\((?:[^()\d#]|\b[A-Za-z]\d+\b|{NOTE_LABEL_PATTERN})*\)")  # `#<n> (part 4)`: a note is dropped only when every digit is labelled or in a one-letter id, so any other digit stays unread and fails closed
+RULE_LINE_RE = re.compile(r"\s*(?:-{3,}|\*{3,}|_{3,})\s*")  # a thematic break ends the list; a footer after it is not list content
 
 FINDING_RE = re.compile(r"<!-- post-merge-finding severity=(must|should) against=([0-9a-f]{7,40}) -->")
 FIX_RE = re.compile(r"<!-- post-merge-fix sha=([0-9a-f]{7,40}) -->")
 DECIDED_VIA_RE = re.compile(r"<!-- post-merge-decided-via issues=([0-9,\s]+) -->")
 DUPLICATE_OF_RE = re.compile(r"<!-- post-merge-duplicate-of #(\d+) -->")
 CLOSE_RE = re.compile(r"(?<![\w/#])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+((?:[\w.-]+/[\w.-]+)?#\d+|https://github\.com/[\w.-]+/[\w.-]+/issues/\d+)", re.IGNORECASE)
-FIX_POLL_SECONDS = 3
 EVIDENCE_RE = re.compile(r"<!-- local-full-suite-evidence sha=([0-9a-f]{40}) finished=\S+ aggregate=(pass|fail) -->")
 SCREENSHOTS_RE = re.compile(r"<!-- local-full-suite-screenshots sha=([0-9a-f]{40}) changed=(\d+) -->")
 REFRESH_BRANCH_PREFIX = "refresh-screenshots-"
 # A finding closed for one of these reasons records no fix: nothing was changed to fix it.
-# `build_finding` also stops it blocking, except a duplicate-closed Must, which `resolve_duplicates` settles.
+# `build_finding` also stops a not-planned one blocking; a duplicate-closed finding is settled by `resolve_duplicates`.
 NEVER_BLOCKING_CLOSE_REASONS = frozenset({"not_planned", "duplicate"})
 DUPLICATE_CLOSE_REASON = "duplicate"
+OWNER_FIX_REASONS = frozenset({"already-fixed", "stale", "decided"})
 LEGACY_WATERMARK_RE = re.compile(r"\*\*Watermark:\*\*\s*`?([0-9a-f]{7,40})")
 
 
@@ -81,7 +100,7 @@ class Finding:
     labels: frozenset[str]
     fix: str | None  # closing commit, or None
     waived: bool = False  # closed with a trusted owner-waiver comment, so no fix is owed
-    duplicate: bool = False  # a Must closed as a duplicate: it blocks until `resolve_duplicates` settles it
+    duplicate: bool = False  # a finding closed as a duplicate: it blocks until `resolve_duplicates` settles it
     duplicate_of: int | None = None  # the original that closed duplicate names, if a trusted comment names one
 
 
@@ -91,9 +110,9 @@ def is_parked(labels: frozenset[str] | set[str]) -> bool:
 
 
 def blocks(finding: Finding) -> bool:
-    """A Must always blocks; a Should blocks unless parked; one closed as not planned, or waived, or a Should closed as a duplicate, never does.
+    """A Must always blocks; a Should blocks unless parked; one closed as not planned, or waived, never does.
 
-    A duplicate-closed Must keeps blocking until `resolve_duplicates` finds its original covers it.
+    A duplicate-closed finding keeps blocking until `resolve_duplicates` finds its original covers it.
     """
     if finding.not_planned or finding.waived:
         return False
@@ -471,8 +490,8 @@ def build_finding(
     severity: Literal["must", "should"] = "must" if any(sev == "must" for sev, _ in resolved) else "should"
     closed = issue.get("state") == "closed"
     reason = issue.get("state_reason")
-    # A duplicate-closed Must is not "never blocking": it waits on its original (`resolve_duplicates`).
-    never_blocks = reason == "not_planned" or (reason == DUPLICATE_CLOSE_REASON and severity == "should")
+    # A duplicate-closed finding, Must or Should, is not "never blocking": it waits on its original (`resolve_duplicates`).
+    never_blocks = reason == "not_planned"
     return Finding(
         number=issue["number"],
         severity=severity,
@@ -482,8 +501,8 @@ def build_finding(
         labels=frozenset(label["name"] for label in issue.get("labels", [])),
         fix=fix,
         waived=waived,
-        duplicate=closed and reason == DUPLICATE_CLOSE_REASON and severity == "must",
-        duplicate_of=duplicate_original(issue, comments) if severity == "must" else None,
+        duplicate=closed and reason == DUPLICATE_CLOSE_REASON,
+        duplicate_of=duplicate_original(issue, comments),
     )
 
 
@@ -501,7 +520,7 @@ def duplicate_original(issue: dict, comments: list[dict]) -> int | None:
 
 
 def resolve_duplicates(findings: list[Finding], order: list[str]) -> list[Finding]:
-    """Settle each duplicate-closed Must against its named original; one the original does not cover keeps blocking.
+    """Settle each duplicate-closed finding against its named original; one the original does not cover keeps blocking.
 
     Fails closed (SDLC-121). The original covers the duplicate when it is a finding that is closed with a fix
     that lands after the duplicate's own `against` (the duplicate takes that fix), or that itself still blocks from a commit at or behind it.
@@ -627,17 +646,16 @@ def fix_record_decision(
     issue: dict,
     events: list[dict],
     comments: list[dict],
-    explicit: bool,
     *,
-    ticket_refs: set[int] | None,
+    ticket_refs: set[int],
     require_finding: bool = True,
 ) -> tuple[str, str | None]:
     """`(log token, sha to record or None)` for one ticket a merged PR may have fixed.
 
-    GitHub's `closed` event carries no commit when a PR's closing keyword closes the issue, so the merger
-    records the fix as a trusted comment (TheForge's ADR-0017, decision 4). Every refusal leaves the ticket blocking
-    `review-clean`. The order of the checks is part of the contract; each `FIX-REFUSED` is exit 2.
-    `ticket_refs` is what the PR's `Ticket:` line closes, or None when a person named the ticket (`--issue`).
+    GitHub's `closed` event carries no commit when a PR's closing keyword closes the issue, so `advance-review-clean`
+    derives the fix from the PR and caches it as a trusted comment (TheForge's ADR-0017, decision 4). Every refusal leaves the ticket blocking
+    `review-clean`. The order of the checks is part of the contract.
+    `ticket_refs` is what the PR's `Ticket:` line closes; a ticket it does not name is refused.
     `require_finding=False` skips only the finding-label check, for a decided-via follow-up, which carries no label.
     """
     number = issue["number"]
@@ -649,12 +667,10 @@ def fix_record_decision(
     if not trusted(pr.get("author_association")):
         return f"FIX-REFUSED #{number}: PR author is not trusted; the coordinator or owner records the fix", None
     if require_finding and FINDING_LABEL not in {label["name"] for label in issue.get("labels", [])}:
-        if explicit:
-            return f"FIX-REFUSED #{number}: not a {FINDING_LABEL} ticket", None
         return f"FIX-SKIPPED-NOT-FINDING #{number}", None
     if issue.get("state") == "closed" and issue.get("state_reason") in NEVER_BLOCKING_CLOSE_REASONS:
         return f"FIX-SKIPPED-NOT-PLANNED #{number}", None
-    if ticket_refs is not None and number not in ticket_refs:
+    if number not in ticket_refs:
         return f"FIX-REFUSED #{number}: closing keyword is not on the PR's Ticket: line", None
     if issue.get("state") != "closed":
         return f"FIX-REFUSED #{number}: not closed", None
@@ -689,7 +705,7 @@ def derive_fix(
     """The newest merged PR's commit that both its `Ticket:` line and its own squash message close this issue.
 
     Invariant: a `Ticket:`-line claim counts only once its own squash commit message agrees (TheForge's ADR-0017),
-    checked by reusing `fix_record_decision` so this path and the manual `--issue` path never disagree.
+    checked by reusing `fix_record_decision`.
     `cross-referenced` events are Timeline-API-only (the Events API this module otherwise reads never emits them), so this
     fetches the issue's timeline itself rather than reusing the `events` parameter, which stays for `fix_record_decision`'s
     own closed/reopened checks.
@@ -718,7 +734,7 @@ def derive_fix(
         message = must_git("log", "-1", "--format=%B", sha)
         ticket_refs = ticket_line_refs(pr.get("body"), repo) & closing_refs(message, repo)
         _, fix = fix_record_decision(
-            pr, default_branch, order, issue, events, comments, False, ticket_refs=ticket_refs, require_finding=require_finding
+            pr, default_branch, order, issue, events, comments, ticket_refs=ticket_refs, require_finding=require_finding
         )
         if fix is not None:
             candidates.append((pr.get("merged_at"), fix))
@@ -742,42 +758,50 @@ def follow_up_fix(repo: str, order: list[str], default_branch: str, number: int)
     return derive_fix(repo, order, default_branch, issue, events, [], require_finding=False)
 
 
-def record_fix(repo: str, pr_number: int, issues: list[int], *, wait: float = 30.0) -> int:
-    """Post the trusted fix comment on each finding ticket PR `pr_number` closed; 2 when any is refused."""
+def fix_record_decision_by_owner(issue: dict, card: str, choice: str, date: str, reason: str) -> tuple[str, str | None]:
+    """`(log token, text to quote in the fix comment)` for a finding resolved with no fixing PR.
+
+    The owner's decision-card id, chosen option and date stand in for a commit, quoted in
+    the comment as an audit record (nothing checks the card). Every refusal leaves the finding blocking `review-clean`; a ticket closed as
+    not planned or a duplicate is skipped with nothing recorded here (a duplicate-closed finding still waits on its original).
+    """
+    number = issue["number"]
+    if FINDING_LABEL not in {label["name"] for label in issue.get("labels", [])}:
+        return f"FIX-REFUSED #{number}: not a {FINDING_LABEL} ticket", None
+    if issue.get("state") != "closed":
+        return f"FIX-REFUSED #{number}: not closed", None
+    if issue.get("state_reason") in NEVER_BLOCKING_CLOSE_REASONS:
+        return f"FIX-SKIPPED-NOT-PLANNED #{number}", None
+    if not card.strip() or not choice.strip() or not date.strip():
+        return f"FIX-REFUSED #{number}: card, choice and date are all required", None
+    if reason not in OWNER_FIX_REASONS:
+        return f"FIX-REFUSED #{number}: reason must be one of {', '.join(sorted(OWNER_FIX_REASONS))}", None
+    return f"FIX-RECORDED-BY-OWNER #{number}", f'Owner chose "{choice}" on decision card {card}, {date}. Reason: {reason}.'
+
+
+FIX_NOTE_NO_COMMIT = "No commit closed this finding; recorded against the current `origin/main` tip."
+FIX_NOTE_ALREADY_FIXED = "A change on `main` already fixed this finding without claiming it; recorded against the current `origin/main` tip."
+
+
+def record_fix_by_owner(repo: str, issue_number: int, card: str, choice: str, date: str, reason: str) -> int:
+    """Post the trusted fix comment on a finding the owner resolved on a decision card, anchored to `origin/main`'s tip.
+
+    Contract: runs only once the owner has chosen on a decision card, whose choice it quotes; nothing checks the card.
+    """
     git("fetch", "origin", "main")
     order = order_of_main()
-    default_branch = gh_json(f"repos/{repo}")["default_branch"]
-    pr = gh_json(f"repos/{repo}/pulls/{pr_number}")
-    explicit = bool(issues)
-    ticket_refs = None if explicit else ticket_line_refs(pr.get("body") or "", repo)
-    if not explicit:
-        sha = pr.get("merge_commit_sha") or ""
-        message = must_git("log", "-1", "--format=%B", sha) if sha in order else ""
-        issues = sorted(closing_refs(f"{pr.get('title') or ''}\n{pr.get('body') or ''}\n{message}", repo))
-    status = 0
-    for number in issues:
-        waited = 0.0
-        while True:
-            issue = gh_json(f"repos/{repo}/issues/{number}")
-            if issue.get("state") == "closed" or waited >= wait:
-                break
-            time.sleep(FIX_POLL_SECONDS)  # GitHub closes the issue a few seconds after the merge
-            waited += FIX_POLL_SECONDS
-        events = gh_json(f"repos/{repo}/issues/{number}/events?per_page=100", paginate=True)
-        comments = gh_json(f"repos/{repo}/issues/{number}/comments?per_page=100", paginate=True)
-        token, fix = fix_record_decision(pr, default_branch, order, issue, events, comments, explicit, ticket_refs=ticket_refs)
-        print(token, file=sys.stderr)
-        if token.startswith("FIX-REFUSED"):
-            status = 2
-        if fix is not None:
-            posted = subprocess.run(
-                ["gh", "api", "--silent", f"repos/{repo}/issues/{number}/comments", "-f", f"body=<!-- post-merge-fix sha={fix} -->"],
-                capture_output=True, text=True, timeout=GIT_TIMEOUT,
-            )
-            if posted.returncode != 0:
-                print(f"FIX-RECORD-FAILED #{number}: {posted.stderr.strip()}", file=sys.stderr)
-                status = 2
-    return status
+    issue = gh_json(f"repos/{repo}/issues/{issue_number}")
+    token, quote = fix_record_decision_by_owner(issue, card, choice, date, reason)
+    print(token, file=sys.stderr)
+    if quote is None:
+        return 0 if token.startswith("FIX-SKIPPED") else 2
+    note = FIX_NOTE_ALREADY_FIXED if reason == "already-fixed" else FIX_NOTE_NO_COMMIT
+    body = f"<!-- post-merge-fix sha={order[-1]} -->\n{quote} {note}"
+    posted = gh_write(f"repos/{repo}/issues/{issue_number}/comments", "POST", body=body)
+    if posted.returncode != 0:
+        print(f"FIX-RECORD-FAILED #{issue_number}: {posted.stderr.strip()}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def record_decided_via(repo: str, issue_number: int, via: list[int]) -> int:
@@ -798,6 +822,247 @@ def record_decided_via(repo: str, issue_number: int, via: list[int]) -> int:
         return 2
     print(f"DECIDED-VIA-RECORDED #{issue_number} via {','.join(str(n) for n in via)}", file=sys.stderr)
     return 0
+
+
+@dataclasses.dataclass(frozen=True)
+class Blocker:
+    number: int
+    same_repo: bool
+    closed: bool
+    fix: str | None  # the commit that closed it, from `follow_up_fix`; None when none is known
+
+
+def pass_coverage(order: list[str], reviewed: str | None, blockers: list[Blocker]) -> tuple[Literal["covered", "open", "manual"], str]:
+    """Whether a feature's pass ticket is already covered by `reviewed`: `covered` only when every blocker's fix is at or behind it.
+
+    Fails closed: anything this cannot judge from `order` alone (no marker, no blockers, a blocker in another repo,
+    a close with no fix commit, a fix off `order`) is `manual`, never `covered`. `open` is the normal wait.
+    """
+    index = {sha: i for i, sha in enumerate(order)}
+    if reviewed not in index:
+        return "manual", "`reviewed` is missing or not on main"
+    if not blockers:
+        return "manual", "the ticket lists no blockers"
+    for blocker in blockers:
+        if not blocker.same_repo:
+            return "manual", f"blocker #{blocker.number} is in another repo"
+    if any(not b.closed for b in blockers):
+        return "open", "a blocker is still open"
+    for blocker in blockers:
+        if blocker.fix not in index:
+            return "manual", f"blocker #{blocker.number} is closed with no fix commit on main"
+    if any(index[b.fix] > index[reviewed] for b in blockers if b.fix):
+        return "open", "a blocker's fix is after `reviewed`"
+    return "covered", ""
+
+
+def tick_item_8(body: str, note: str) -> str | None:
+    """Tick `8. Post-merge review pass` inside `## Feature pipeline` only, appending ` (<note>)`; no other line changes.
+
+    Returns None when the section or the unticked item is missing, and `body` unchanged when it is already ticked.
+    """
+    lines = body.splitlines(keepends=True)
+    start = next((i for i, line in enumerate(lines) if line.rstrip() == "## Feature pipeline"), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    for i in range(start + 1, end):
+        if re.match(r"- \[[xX]\] 8\. Post-merge review pass", lines[i]):
+            return body
+    for i in range(start + 1, end):
+        found = re.match(r"- \[ \]( 8\. Post-merge review pass.*?)(\r?\n?)$", lines[i])
+        if found:
+            lines[i] = f"- [x]{found.group(1)} ({note}){found.group(2)}"
+            return "".join(lines)
+    return None
+
+
+class UnreadableBlockers(RuntimeError):
+    """A `Blocked by` list the body parser cannot read whole; the ticket is reported, never closed."""
+
+
+def scan_blocker_refs(scope: str, repo: str) -> list[tuple[str, int]]:
+    """Every `#N`, `owner/name#N` or issue URL in `scope`, after dropping a note whose digits are all labelled; raises when it holds none or leaves a number unread."""
+    cleaned = BLOCKER_NOTE_RE.sub(lambda m: m.group(1) + " ", scope)
+    refs = [(slug, int(num)) for slug, num in ISSUE_URL_RE.findall(cleaned)]
+    rest = ISSUE_URL_RE.sub(" ", cleaned)
+    refs.extend((slug or repo, int(num)) for slug, num in ISSUE_REF_RE.findall(rest))
+    if not refs or re.search(r"\d", ISSUE_REF_RE.sub(" ", rest)):
+        raise UnreadableBlockers(f"cannot read the `Blocked by` line {scope.strip()!r}")
+    return refs
+
+
+def names_reference(text: str) -> bool:
+    """True when `text` carries an issue URL, a `#<n>` reference or an upper-case `ID-<n>` form."""
+    return bool(ISSUE_URL_RE.search(text) or ISSUE_REF_RE.search(text) or re.search(r"[A-Z]-\d", text))
+
+
+def body_blockers(body: str, repo: str) -> list[tuple[str, int]]:
+    """Blockers a body lists under a `Blocked by` heading or on `Blocked by` lines, fail-closed on anything unreadable."""
+    refs: list[tuple[str, int]] = []
+    list_level = 0
+    continued = False
+    last_level = 0  # level of the latest heading of any kind; a bare `Blocked by` line's list takes it
+    bare_since: int | None = None  # refs held when a `Blocked by` line that names nothing opened its list
+    after_rule = False  # a rule ended an open list; a reference below it is not read, so it raises
+
+    def end_bare() -> None:
+        if bare_since == len(refs):
+            raise UnreadableBlockers("a `Blocked by` line with no list under it")
+
+    for line in body.splitlines():
+        heading = HEADING_RE.match(line)
+        if heading:
+            lead, quotes, hashes, rest = heading.groups()
+            level, text = len(hashes), rest.strip()
+            last_level = level
+            if list_level and level > list_level:
+                raise UnreadableBlockers(f"a heading inside the `Blocked by` list: {line.strip()!r}")
+            end_bare()
+            bare_since = None
+            after_rule = False
+            is_list = BLOCKED_BY_HEADING_RE.fullmatch(text) is not None
+            named = BLOCKED_BY_LINE_RE.match(text)
+            if named and (ISSUE_URL_RE.search(named.group(1)) or ISSUE_REF_RE.search(named.group(1))):
+                raise UnreadableBlockers(f"a heading that names its own `Blocked by` references: {line.strip()!r}")
+            if named and not is_list and re.search(r"\d", named.group(1)):
+                raise UnreadableBlockers(f"a `Blocked by` heading with an unread number: {line.strip()!r}")
+            # One space after the last `>` is the quote marker's own; anything else, or any lead, indents the heading.
+            indented = bool(lead) or (bool(quotes) and quotes.rsplit(">", 1)[1] not in ("", " "))
+            if (list_level or continued) and not is_list and indented:
+                raise UnreadableBlockers(f"an indented heading inside the `Blocked by` list: {line.strip()!r}")
+            list_level = level if is_list else 0
+            continued = False
+            continue
+        if RULE_LINE_RE.fullmatch(line):
+            end_bare()
+            after_rule = after_rule or bool(list_level or continued)
+            list_level, continued = 0, False
+            continue
+        if not line.strip():
+            continued = False
+            continue
+        content = line[LIST_PREFIX_RE.match(line).end():]
+        inline = BLOCKED_BY_LINE_RE.match(content)
+        if inline and not inline.group(1).strip(" \t:*_"):
+            end_bare()
+            list_level, continued, bare_since = last_level or 2, False, len(refs)
+            continue
+        if inline:
+            end_bare()
+            bare_since = None
+            scope, continued = inline.group(1), True
+        elif list_level or continued:
+            scope = content
+        else:
+            if after_rule and names_reference(line):
+                raise UnreadableBlockers(f"a reference below the rule that ended the `Blocked by` list: {line.strip()!r}")
+            mention = BLOCKED_BY_MENTION_RE.search(line)
+            if mention and (ISSUE_URL_RE.search(mention.group(1)) or ISSUE_REF_RE.search(mention.group(1))):
+                raise UnreadableBlockers(f"a `Blocked by` inside a sentence: {line.strip()!r}")
+            continue
+        refs.extend(scan_blocker_refs(scope, repo))
+    end_bare()
+    return refs
+
+
+def listed_blockers(issue: dict, repo: str) -> list[tuple[str, int]]:
+    """`(repo, number)` blockers of `issue`: the native dependency list united with a trusted author's body list."""
+    api = gh_json(f"repos/{repo}/issues/{issue['number']}/dependencies/blocked_by?per_page=100", paginate=True)
+    refs = [(item["repository_url"].split("/repos/")[-1], item["number"]) for item in api]
+    if trusted(issue.get("author_association")):
+        refs.extend(body_blockers(issue.get("body") or "", repo))
+    return list(dict.fromkeys(refs))
+
+
+def archive_after(order: list[str], comments: list[dict], fix_index: int) -> dict | None:
+    """The earliest trusted archive comment whose `reviewed` sha sits at or after `fix_index`."""
+    index = {sha: i for i, sha in enumerate(order)}
+    found = []
+    for comment in comments:
+        match = ARCHIVE_RE.search(comment.get("body") or "")
+        if match and trusted(comment.get("author_association")) and index.get(match.group(1), -1) >= fix_index:
+            found.append((index[match.group(1)], comment))
+    return min(found, key=lambda pair: pair[0])[1] if found else None
+
+
+def gh_write(path: str, method: str, **fields: str) -> subprocess.CompletedProcess[str]:
+    args = ["gh", "api", "--silent", "-X", method, path] + [part for key, value in fields.items() for part in ("-f", f"{key}={value}")]
+    return subprocess.run(args, capture_output=True, text=True, timeout=GIT_TIMEOUT)
+
+
+def pass_blockers(repo: str, issue: dict, order: list[str], default_branch: str) -> list[Blocker]:
+    result = []
+    for slug, number in listed_blockers(issue, repo):
+        if slug != repo:
+            result.append(Blocker(number, False, False, None))
+            continue
+        closed = gh_json(f"repos/{repo}/issues/{number}").get("state") == "closed"
+        result.append(Blocker(number, True, closed, follow_up_fix(repo, order, default_branch, number) if closed else None))
+    return result
+
+
+def close_covered_pass(repo: str, issue: dict, order: list[str], reviewed: str, default_branch: str) -> None:
+    number = issue["number"]
+    try:
+        blockers = pass_blockers(repo, issue, order, default_branch)
+    except UnreadableBlockers as exc:
+        print(f"FEATURE-PASS-MANUAL #{number}: {exc}", file=sys.stderr)
+        return
+    verdict, reason = pass_coverage(order, reviewed, blockers)
+    if verdict == "open":
+        return
+    parent = re.fullmatch(r".*/repos/(.+)/issues/(\d+)", issue.get("parent_issue_url") or "")
+    tracker = parent.group(2) if parent and parent.group(1) == repo else ""
+    if verdict == "manual" or not tracker:
+        print(f"FEATURE-PASS-MANUAL #{number}: {reason or 'no parent tracker in this repo'}", file=sys.stderr)
+        return
+    tracker_issue = gh_json(f"repos/{repo}/issues/{tracker}")
+    note = f"post-merge review pass #{number}, covered by `reviewed`"
+    if tick_item_8(tracker_issue.get("body") or "", note) is None:
+        print(f"FEATURE-PASS-MANUAL #{number}: tracker #{tracker} has no unticked item 8 under `## Feature pipeline`", file=sys.stderr)
+        return
+    index = {sha: i for i, sha in enumerate(order)}
+    newest = max(index[b.fix] for b in blockers if b.fix)
+    archive = archive_after(order, gh_json(f"repos/{repo}/issues/{answer('post_merge_review_tracker')}/comments?per_page=100", paginate=True), newest)
+    cited = archive["html_url"] if archive else f"`reviewed` at {reviewed}"
+    fixes = ", ".join(f"#{b.number} at {b.fix}" for b in blockers)
+    comment = f"Closing: a routine post-merge review run already covered every blocking slice ({fixes}). Run record: {cited}."
+    for path, fields in (("/comments", {"body": comment}), ("", {"state": "closed", "state_reason": "completed"})):
+        step = gh_write(f"repos/{repo}/issues/{number}{path}", "POST" if path else "PATCH", **fields)
+        if step.returncode != 0:
+            print(f"FEATURE-PASS-MANUAL #{number}: {step.stderr.strip()}", file=sys.stderr)
+            return
+    # Re-read after the close so a body edited meanwhile is not overwritten with a stale copy.
+    try:
+        fresh = gh_json(f"repos/{repo}/issues/{tracker}").get("body") or ""
+        ticked = tick_item_8(fresh, note)
+        done = ticked is not None and (ticked == fresh or gh_write(f"repos/{repo}/issues/{tracker}", "PATCH", body=ticked).returncode == 0)
+    except PASS_ERRORS:
+        done = False
+    if not done:
+        print(f"FEATURE-PASS-TICK-FAILED #{tracker}", file=sys.stderr)
+        return
+    print(f"FEATURE-PASS-CLOSED #{number} tracker #{tracker}", file=sys.stderr)
+
+
+def cmd_close_covered_passes() -> int:
+    repo = repo_slug()
+    order = order_of_main()
+    reviewed = remote_marker("reviewed")
+    if reviewed is None:
+        return 0
+    default_branch = gh_json(f"repos/{repo}")["default_branch"]
+    issues = gh_json(f"repos/{repo}/issues?labels={PASS_LABEL}&state=open&per_page=100", paginate=True)
+    status = 0
+    for issue in issues:
+        if "pull_request" not in issue and (issue.get("title") or "").startswith(PASS_TITLE_PREFIX):
+            try:
+                close_covered_pass(repo, issue, order, reviewed, default_branch)
+            except PASS_ERRORS as exc:
+                print(f"FEATURE-PASS-MANUAL #{issue['number']}: {exc}", file=sys.stderr)
+                status = 2
+    return status
 
 
 def blocked_unfixed(findings: list[Finding], order: list[str]) -> list[str]:
@@ -993,14 +1258,17 @@ def main(argv: list[str]) -> int:
             return cmd_screenshots_current(argv[2])
         if argv == ["advance-review-clean"]:
             return cmd_advance_review_clean()
-        if len(argv) >= 2 and argv[0] == "record-fix" and argv[1].isdigit():
+        if len(argv) == 10 and argv[0] == "record-fix-by-owner" and argv[1].isdigit():
             rest = argv[2:]
-            if len(rest) % 2 == 0 and all(rest[i] == "--issue" and rest[i + 1].isdigit() for i in range(0, len(rest), 2)):
-                return record_fix(repo_slug(), int(argv[1]), [int(n) for n in rest[1::2]])
+            flags = {rest[i]: rest[i + 1] for i in range(0, len(rest), 2)}
+            if set(flags) == {"--card", "--choice", "--date", "--reason"}:
+                return record_fix_by_owner(repo_slug(), int(argv[1]), flags["--card"], flags["--choice"], flags["--date"], flags["--reason"])
         if len(argv) == 4 and argv[0] == "record-decided-via" and argv[1].isdigit() and argv[2] == "--via":
             parts = argv[3].split(",")
             if parts and all(part.strip().isdigit() for part in parts):
                 return record_decided_via(repo_slug(), int(argv[1]), [int(part) for part in parts])
+        if argv == ["close-covered-passes"]:
+            return cmd_close_covered_passes()
         if argv in (["advance-clean-green"], ["advance-clean-green", "--release-prep"]):
             return cmd_advance_clean_green(len(argv) == 2)
     except (RuntimeError, ValueError, KeyError, OSError, subprocess.TimeoutExpired) as exc:

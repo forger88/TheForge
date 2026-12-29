@@ -9,6 +9,110 @@ skill (Enhancements, Bug fixes, Known issues and For integrators, with
 notes as its tag message, per `CLAUDE.md`'s "Tagging a release of this
 repository."
 
+## v0.6.0 (2026-12-29)
+
+This release makes a freshly initialised project easier to understand and to run without GitHub Actions, adds a design-and-check step for non-trivial user interfaces to the feature pipeline, makes the post-merge review more reliable, and has Main Health close a feature's post-merge review pass ticket itself. After syncing, a project is asked one new setup question, `ci_mode`, whose default keeps today's behaviour; no change breaks an existing project.
+
+### Enhancements
+
+#### Changes the project owner will notice
+
+##### Feature pipeline and tickets
+
+- A non-trivial user-interface change now gets a UI design of the whole surface made with `impeccable` at stage 5 (or the design-exit pass on the direct path), a mock-up put to the owner for acceptance, a check of the running surface before merge, and a rendered `critique` at the stage 8 architecture pass; a new lifecycle statement, SDLC-126, records that UI changes are designed against the whole surface. (#1496)
+
+##### Release process
+
+- The project's setup now asks whether it uses scheduled GitHub Actions passes or relies on the local full-suite run alone, through a new `ci_mode` answer (`actions` by default, or `local`), and the CI rules, the Main Health skill, the shipped workflows and the setup checklist follow the answer; the pull-request check workflow `review-gate-check` stays in both modes. (#1888)
+- A project's `scripts/bootstrap.py` now saves what each run did, warnings included, to `docs/bootstrap-report.md` for the owner to commit, and the README tells an agent that runs the setup for the owner to pass Copier's whole output back and walk the setup checklist with them. (#1887)
+
+##### Post-merge review and markers
+
+- A Should finding closed as a duplicate now holds `review-clean` back until its original finding is fixed, as a Must already did. (#1829)
+- Main Health can record a closed post-merge finding that was resolved without a fixing pull request (already fixed, stale or decided), quoting the owner's decision card choice, with the new `markers.py record-fix-by-owner` command. (#1450)
+- A feature's post-merge review pass ticket now closes itself, and ticks its item on the feature tracker, once a routine run has covered the feature's slices; the closer reads the usual shapes of a `Blocked by` list (a note after a reference, a `---` footer, a deeper heading), keeps the ticket open while a cross-repo or unreadable blocker is listed, and reports a ticket it cannot read for a person instead of closing it. (#1560)
+
+##### Coordinator and orchestration
+
+- The coordinator's routine now triages a ticket that has no state label on every timer tick, and the timer keeps ticking while a ticket waits for triage. (#1649, #1837)
+
+##### Review and merge gate
+
+- The merge-time check on a pull request now also fails a full-gate change whose self-review was done at mechanical tier, from 3 January 2027. (#1512)
+- A mechanical-tier builder on a full-gate change now hands the self-review to a build-tier sub-agent instead of being unable to clear the gate. (#1825)
+- The closing-keyword rule now covers every commit on the branch of a partial-fix pull request, and the build brief says a coverage baseline that was not lowered is not a coverage record. (#791, #864)
+- The pre-merge wrapper now runs the forge-sync trust-record, SDLC-wording-hold and integrator-steps checks on a sync pull request and refuses the merge when one fails, so a project with no CI credits no longer merges a sync pull request unchecked. (#1934)
+
+##### Toolchain and guards
+
+- The coverage-baseline check now rejects an entry for a tool the project has not configured; it stays inert until a project adds a row. (#801)
+
+### Bug fixes
+
+#### Toolchain and guards
+
+- The session-start hook's check for the commit hook did not work in a linked worktree. (#726)
+- Main Health's guidance never named the green-push outcomes `GREEN-PUSH-OK` and `GREEN-PUSH-FETCH-FAILED`, so a failed fetch could be read as a script bug or a stuck ref and answered with a force-push. (#1900)
+- Setup text and skill wording listed a TheForge project's triage labels instead of reading them from the project. (#681)
+- `scripts/standing_parent.py link` stopped at a parent already holding exactly 100 sub-issues without saying how to continue. (#1769)
+- The review-gate check's threat-model matcher missed rows whose IDs contain hyphens (for example `T-EXAMPLE-1`), so `Security docs: none matched` could pass when a row applied. (#1930)
+- The documentation workflow's checkout persisted the git credential in the runner's git configuration. (#1936)
+- The document-consistency check skipped a requirement row whose table had a Notes column or whose ID was in backticks; it now reads rows by table header, so a synced project may see new findings. (#1865)
+- The commit hook and the document build fetched a remote D2 image over the network; both now refuse one. (#1866)
+- The guard-test runner let a test module's `sys.path` edit change where the next pattern's test modules were imported from, and its pass cache stored a pass for the tree the run started on even when files changed during the run, so untested content could later count as passed. (#1839, #1823)
+
+#### Multi-repo projects
+
+- A companion repository kept a file after its primary stopped donating it, including the `lint.yml` and `tests.yml` workflows after the project switched to `ci_mode` `local`; a donation now withdraws such files through a reviewable pull request. (#1913)
+
+#### Review and merge gate
+
+- The setup checklist told every new project to fix `review-gate-check.yml` as if it broke the manual-dispatch-only rule, although that workflow deliberately runs on pull requests. (#1889)
+
+### Known issues
+
+- A sync pull request head that keeps the base's `_commit` line and adds a duplicate `_commit` key below it in another YAML spelling (quoted, a space before the colon, a `!!str` tag, a `? _commit` explicit key, or an anchored key) reads as "not a sync" to the sync-check driver, so none of the three sync checks run for it; it needs write access to a head that is then merged, and the owner has accepted the risk as one to revisit. (#1961)
+- The multi-repo mode is unit tested but has not been run end to end on a real project. (#1304)
+- It is not verified that an agent reads the primary repository's rules when a harness drops a companion's external `@` import, so such an agent may work without them. (#1781)
+- Mermaid rendering still needs a Chromium installed on the machine, and the Mermaid and pandoc document builds can still fetch a remote image before the refusal runs. (#468, #1881, #1872)
+- A harness that does not resolve `@` imports may load only `.forge/entrypoint.md` and not the rule files it imports, so an agent in it can follow the framing without the rules; `AGENTS.md` tells it to open each imported file by hand. (#86)
+- This repository's root copies of shipped guard scripts are byte-compared with their template sources for the merge-gate scripts and a few others, but a logged hand edit to most other root copies is not tested, so a weakening edit that is logged passes every hook. (#606)
+- A crafted pull request body can make the pre-merge review-gate check's pattern for the `Review:` field backtrack for about ten seconds per run. (#819)
+- Nothing mechanical stops a pull request that skipped `pre-commit` before merge. (#925)
+- The worktree setup script installs the commit hook with whichever `pre-commit` is first on the path, which may not be the version the project pins. (#812)
+- The manifest that lets the overrides-log check exempt logged edits to Forge-owned files can be rebuilt in a commit that also makes a cosmetic change to the Copier answers file, which would exempt an edit that was never logged; moving the manifest without a changed `_commit` now also needs a manifest entry in the overrides log. (#889)
+- A generated project's pull requests may edit files the Forge owns without the matching overrides-log entry only where both the commit hook and the pre-merge wrapper are skipped, and the next sync then silently reverts the edit or conflicts on it. (#792)
+- A new guard test added by a feature, rather than by a fix, is not required to be shown failing with its guard removed. (#789)
+- The reference file the Forge ships for the Main Health thread lacks one lesson about re-running a full sweep after a path-based search. (#718)
+- Whether the example branch name used in the shipped branch-naming text is generic enough is undecided. (#724)
+- In this repository, the check of a squash-merged commit's message runs after the merge, so it can only detect a landed message that differs from the scanned one. (#539)
+- A commit made without the document toolchain skips the render's document-consistency step, and the render gate's changed-path reader passes `PRE_COMMIT_FROM_REF` and `PRE_COMMIT_TO_REF` to git without an option separator. (#1666, #1739)
+- In this repository, the platform's merge commit on the public repository's `main` is never scanned, and the publish branch is public before its pull request is reviewed. (#1047, #1037)
+- Nothing server-side protects the `reviewed`, `review-clean`, `green` and `clean-green` marker branches. (#1083)
+- A project whose own full test suite never runs its guard tests has no full run behind the scoped commit-time guard-test hook, so a weakened guard is not caught mechanically where the covering test does not name the changed file. (#1790)
+- Smaller multi-repo gaps: the `Policy:` line's sha is not verified, a donation reuses a branch and an open pull request without checking their base or body, a companion's visibility is not compared with the primary's before donating, and donation inputs are read without refusing a symlink. (#1783, #1321)
+- 27 architecture findings, some listed above, are deferred rather than scheduled (epic #343): they cover guard helpers that miss a deleted or renamed guard script, the no-network scan missing a timeout wrapper with a separate flag argument, hooks left unlogged at the root, and the worktree setup script's own git calls honouring replace objects. (#343)
+
+### For integrators
+
+**Breaking changes: none**
+
+- `copier update` now asks a `ci_mode` question; the default `actions` leaves a project's render unchanged, and `local` removes the `tests.yml`, `lint.yml`, `documentation.yml` and `dependency-audit.yml` workflows and, in a multi-repo primary, their donated-list lines, and keeps `review-gate-check.yml`; change it later with `copier update --trust --defaults --skip-tasks --vcs-ref <_commit> --data ci_mode=<actions|local>` plus a `forge-manifest.json` entry in `docs/forge-overrides.md`. (#1888)
+- A bootstrap run now appends a dated section to `docs/bootstrap-report.md` with the GitHub token redacted; commit the file. (#1887)
+- A project that sets `ci_mode` to `local` must make its local full-suite script name a `dependency-audit` step, or carry a `dependency-audit: omitted — <reason>` line, or its commits fail the new `local-audit-step` hook; projects on the default `actions` mode are unaffected. (#1908)
+- The `markers.py record-fix` subcommand is removed: a finding's fix is now derived from its closing pull request, and `record-fix-by-owner` remains for a finding resolved without one. (#1199)
+- The review-gate check fails a full-gate pull request whose Self-review performer slot names mechanical tier only, from 3 January 2027; record a build-tier or higher performer. (#1512)
+- `scripts/standing_parent.py link` and `detach` now accept a child written `owner/name#N`. (#1414)
+- The companion setup text now recommends a narrow fine-grained token for `scripts/donate.py`. (#1782)
+- The document-consistency check reads requirement rows by table header and refuses a remote D2 image; after syncing, run `pre-commit run --all-files` once, since a synced project may see new findings. (#1865, #1866)
+- Main Health's new pass-ticket closer reports `FEATURE-PASS-MANUAL` for a pass ticket whose `Blocked by` list it cannot read, and ticks the feature's post-merge review item when it closes one. (#1856, #1560)
+- A project may add a coverage-baseline row for a tool; the new check rejects a row for a tool the project has not configured. (#801)
+- A consumer's review-gate check now matches threat-model rows with hyphenated IDs (for example `T-EXAMPLE-1`), so a pull request there that changes code such a row cites can newly fail `Security docs: none matched` and must name the row. (#1930)
+- The documentation workflow's checkout no longer persists the git credential; a project that carries a logged override of it can drop the entry on its next sync. (#1936)
+- On the sync pull request that first brings `scripts/check_forge_sync_pr.py` (the sync to v0.6.0), the driver is not yet on the base, so the three sync checks do not run for that pull request; before merging it, run by hand from the synced branch, against the old and new answers files, lifecycle documents and the pull request body, `check_forge_sync_trust_record.py <body> <old-answers> <new-answers>`, `check_sdlc_wording_hold.py <body> <old-answers> <new-answers> <old-doc> <new-doc> <upstream-old-doc> <upstream-new-doc>` and `check_integrator_steps.py --template <clone of _src_path> --old <old _commit> --new <new _commit> --pr-body <body>`; every later sync is checked automatically. (#1955)
+
+Plus 44 internal changes.
+
 ## v0.5.0 (2026-12-27)
 
 This release lets one project span several repositories that share a single set of Forge rules, fixes the always-loaded rule files never actually loading in agent sessions, and makes merging, releasing and the commit-time checks safer and faster. After syncing, expect these changes to how you run your project. `copier update` asks a new `repo_mode` question (answer `single` for a project of one repository). Agents now state two verification words from the loaded rule files in their first message and shout `FORGE RULES DID NOT LOAD` when they cannot find them, and the `forge-entrypoint` hook fails until you add that load check to `CLAUDE.md` and `AGENTS.md`. The post-merge review (a second review of every merged pull request, run by Main Health, the thread that watches `main`) now moves four marker branches (`reviewed`, `review-clean`, `green` and `clean-green`) in place of pending notes on its tracker, and a release is tagged on the tip of `clean-green` while merging to `main` is frozen. The check agents run on a pull request just before merging it grades more fields of the pull request description, each from a stated date (13 December, 20 December and 27 December). Any branch name is accepted. The commit-time guard tests run only the tests that cover what a commit changed, in parallel, and reuse an earlier pass over identical content. The multi-repo mode has been unit tested but not tested on a real project (see Known issues).

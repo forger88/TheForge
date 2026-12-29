@@ -26,6 +26,10 @@ copier copy --trust gh:forger88/TheForge my-new-project
 Read that script before trusting it; it is one short file.
 It needs a `GITHUB_TOKEN` scoped to issues and labels on the one new repository only. It skips its GitHub steps cleanly (printing what to do later) when no token is set, and prints a warning and exits cleanly, without touching the generated project, when a token is set but is refused or the repository does not exist yet.
 Run it again at any time with `python3 scripts/bootstrap.py` (add `--dry-run` to see what it would do).
+Each run also appends what it printed, warnings included, to `docs/bootstrap-report.md` in the new project, so the record outlives the terminal; commit it.
+
+**If an agent runs this for you,** it must pass Copier's whole output back to you, including bootstrap's "What this run did" block and every warning (a refused token, a 404 because the repository did not exist yet, no `GITHUB_TOKEN`), because under `copier copy` each of those is a printed warning with exit 0.
+It must also tell you where the saved copy is (`docs/bootstrap-report.md`) and walk `scripts/project_init_checklist.md` with you, marking each item done, failed or still manual.
 
 To pull later improvements from TheForge into a generated project, use the generated project's `forge-sync` skill, which wraps `copier update`.
 TheForge's own release notes are in [`docs/release-notes.md`](docs/release-notes.md), with one section per release; each tag's message carries that section. The `release-notes` skill, shipped to generated projects under `template/.agents/skills/release-notes/`, describes how such notes are written.
@@ -40,6 +44,8 @@ TheForge isn't only for a brand-new repository. It can also be adopted into one 
 cd my-existing-project
 copier copy --trust --overwrite gh:forger88/TheForge .
 ```
+
+If an agent runs it for you, the "If an agent runs this for you" paragraph under "Using it" applies here too.
 
 `--overwrite` skips the per-file "this already exists, overwrite?" prompt Copier would otherwise ask for every colliding file; it still asks the template's real questions, so answer them for the project actually being adopted rather than taking Copier's defaults.
 

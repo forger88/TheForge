@@ -141,6 +141,14 @@ class MultiRepoRender(unittest.TestCase):
         self.assertIn("approves its external imports once", (self.multi / "instructing-agents.md").read_text())
         self.assertNotIn(heading, (self.single / "instructing-agents.md").read_text())
 
+    def test_the_companion_setup_recommends_a_fine_grained_token_limited_to_the_companions(self) -> None:
+        """Guard: red if the setup text stops steering the donation token to a narrow fine-grained one, or drops the no-reach-check warning."""
+        text = (self.multi / "instructing-agents.md").read_text()
+        section = text[text.index("## Adding a companion repository"):]
+        self.assertIn("fine-grained personal access token limited to the companion repositories only", section)
+        self.assertIn("Contents, Pull requests and Workflows set to read and write and nothing else", section)
+        self.assertIn("nothing checks its reach", section.split("- **Register it.**")[0])
+
     def test_the_donate_script_is_not_on_the_donated_list(self) -> None:
         self.assertNotIn("scripts/donate.py", forge_values.donated_paths(self.multi))
 

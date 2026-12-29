@@ -27,7 +27,7 @@ Start with **stage 0, project inception**, before any feature work.
 Ask the coordinator (or your single session) to "run stage 0".
 It will:
 
-1. confirm the issue tracker, triage labels and domain-doc layout are in place (the bootstrap script has done most of this; see `scripts/project_init_checklist.md`);
+1. confirm the issue tracker, triage labels and domain-doc layout are in place (the bootstrap script has done most of this; see `scripts/project_init_checklist.md`; each bootstrap run saves what it did, warnings included, to `docs/bootstrap-report.md`, so if an agent ran `copier copy` for you, read that file with it);
 2. offer to run the `impeccable` skill's setup, which captures durable product context for UI work, and accept a "not now";
 3. run a **grilling interview** with you (`grill-me`), a round of numbered questions at a time, each with a recommended answer, drawing out the principles every later feature must respect: what in your domain will change underneath you, which external systems you trust and how far, which frameworks you build on rather than write, size and complexity budgets, your test philosophy and your security posture;
 4. write each principle you confirm into `docs/principles.md`, with why it holds and what enforces it, in one ticketed docs PR that quotes your confirmation.

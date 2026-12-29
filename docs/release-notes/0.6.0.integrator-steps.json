@@ -1,0 +1,87 @@
+{
+  "version": "0.6.0",
+  "items": [
+    {
+      "id": "1888",
+      "refs": [],
+      "breaking": false,
+      "summary": "`copier update` now asks a `ci_mode` question; the default `actions` leaves a project's render unchanged, and `local` removes the `tests.yml`, `lint.yml`, `documentation.yml` and `dependency-audit.yml` workflows and, in a multi-repo primary, their donated-list lines, and keeps `review-gate-check.yml`; change it later with `copier update --trust --defaults --skip-tasks --vcs-ref <_commit> --data ci_mode=<actions|local>` plus a `forge-manifest.json` entry in `docs/forge-overrides.md`."
+    },
+    {
+      "id": "1887",
+      "refs": [],
+      "breaking": false,
+      "summary": "A bootstrap run now appends a dated section to `docs/bootstrap-report.md` with the GitHub token redacted; commit the file."
+    },
+    {
+      "id": "1908",
+      "refs": [],
+      "breaking": false,
+      "summary": "A project that sets `ci_mode` to `local` must make its local full-suite script name a `dependency-audit` step, or carry a `dependency-audit: omitted — <reason>` line, or its commits fail the new `local-audit-step` hook; projects on the default `actions` mode are unaffected."
+    },
+    {
+      "id": "1199",
+      "refs": [],
+      "breaking": false,
+      "summary": "The `markers.py record-fix` subcommand is removed: a finding's fix is now derived from its closing pull request, and `record-fix-by-owner` remains for a finding resolved without one."
+    },
+    {
+      "id": "1512",
+      "refs": [],
+      "breaking": false,
+      "summary": "The review-gate check fails a full-gate pull request whose Self-review performer slot names mechanical tier only, from 3 January 2027; record a build-tier or higher performer."
+    },
+    {
+      "id": "1414",
+      "refs": [],
+      "breaking": false,
+      "summary": "`scripts/standing_parent.py link` and `detach` now accept a child written `owner/name#N`."
+    },
+    {
+      "id": "1782",
+      "refs": [],
+      "breaking": false,
+      "summary": "The companion setup text now recommends a narrow fine-grained token for `scripts/donate.py`."
+    },
+    {
+      "id": "1865",
+      "refs": [
+        "1866"
+      ],
+      "breaking": false,
+      "summary": "The document-consistency check reads requirement rows by table header and refuses a remote D2 image; after syncing, run `pre-commit run --all-files` once, since a synced project may see new findings."
+    },
+    {
+      "id": "1856",
+      "refs": [
+        "1560"
+      ],
+      "breaking": false,
+      "summary": "Main Health's new pass-ticket closer reports `FEATURE-PASS-MANUAL` for a pass ticket whose `Blocked by` list it cannot read, and ticks the feature's post-merge review item when it closes one."
+    },
+    {
+      "id": "801",
+      "refs": [],
+      "breaking": false,
+      "summary": "A project may add a coverage-baseline row for a tool; the new check rejects a row for a tool the project has not configured."
+    },
+    {
+      "id": "1930",
+      "refs": [],
+      "breaking": false,
+      "summary": "A consumer's review-gate check now matches threat-model rows with hyphenated IDs (for example `T-EXAMPLE-1`), so a pull request there that changes code such a row cites can newly fail `Security docs: none matched` and must name the row."
+    },
+    {
+      "id": "1936",
+      "refs": [],
+      "breaking": false,
+      "summary": "The documentation workflow's checkout no longer persists the git credential; a project that carries a logged override of it can drop the entry on its next sync."
+    },
+    {
+      "id": "1955",
+      "refs": [],
+      "breaking": false,
+      "summary": "On the sync pull request that first brings `scripts/check_forge_sync_pr.py` (the sync to v0.6.0), the driver is not yet on the base, so the three sync checks do not run for that pull request; before merging it, run by hand from the synced branch, against the old and new answers files, lifecycle documents and the pull request body, `check_forge_sync_trust_record.py <body> <old-answers> <new-answers>`, `check_sdlc_wording_hold.py <body> <old-answers> <new-answers> <old-doc> <new-doc> <upstream-old-doc> <upstream-new-doc>` and `check_integrator_steps.py --template <clone of _src_path> --old <old _commit> --new <new _commit> --pr-body <body>`; every later sync is checked automatically."
+    }
+  ]
+}

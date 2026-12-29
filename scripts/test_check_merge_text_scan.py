@@ -1114,7 +1114,7 @@ class RunsTheReviewGuardsAtTheMerge(unittest.TestCase):
                 pr_files={".copier-answers.yml": b"x\n"},
                 extra_env={"FAKE_GH_CONTENTS_DIR": tmp},
             )
-        self.assertIn("forge-sync trust record guard", result.stderr + result.stdout)
+        self.assertIn("check_forge_sync_pr: forge-sync trust record", result.stderr + result.stdout)
 
     def test_an_unheld_sdlc_wording_change_in_a_sync_pr_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1140,7 +1140,32 @@ class RunsTheReviewGuardsAtTheMerge(unittest.TestCase):
                 extra_env={"FAKE_GH_CONTENTS_DIR": tmp},
             )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("SDLC wording hold guard failed", result.stderr)
+        self.assertIn("check_forge_sync_pr: SDLC wording hold FAILED", result.stderr)
+        self.assertIn("forge-sync PR guard failed", result.stderr)
+
+    def test_a_local_edit_between_the_base_and_head_lifecycle_docs_is_refused(self) -> None:
+        """Guard: red if the base doc is given the head's text, so a statement reworded locally reads as untouched."""
+        upstream_old = "- **SDLC-001**: a.\n- **SDLC-002**: c.\n"
+        upstream_new = "- **SDLC-001**: b.\n- **SDLC-002**: c.\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            upstream_path, old_sha, new_sha = _upstream_repo(Path(tmp), upstream_old, upstream_new)
+            docs = {"basesha": upstream_old, "deadbeef": "- **SDLC-001**: a.\n- **SDLC-002**: edited locally.\n"}
+            for ref, commit in (("basesha", old_sha), ("deadbeef", new_sha)):
+                d = Path(tmp) / ref
+                d.mkdir(parents=True)
+                (d / ".copier-answers.yml").write_text(f"_commit: {commit}\n_src_path: '{upstream_path}'\n")
+                (d / "docs").mkdir()
+                (d / "docs" / "software-development-lifecycle.md").write_text(docs[ref])
+            body = CLEAN_BODY.replace(
+                "A clean PR body.",
+                f"Trust diff: {old_sha}..{new_sha} clean\n\nSDLC upstream changes: {old_sha}..{new_sha} held: SDLC-001; current: none.\nSDLC wording held: SDLC-001",
+            )
+            result = run_check_merge_text(
+                body=body, pr_files={".copier-answers.yml": b"x\n"}, extra_env={"FAKE_GH_CONTENTS_DIR": tmp}
+            )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("SDLC-002", result.stderr)
+        self.assertIn("check_forge_sync_pr: SDLC wording hold FAILED", result.stderr)
 
     def test_an_upstream_change_the_lifecycle_doc_never_shows_in_the_file_list_is_still_caught(self) -> None:
         # The exact regression this fix targets: the project's own
@@ -1171,7 +1196,8 @@ class RunsTheReviewGuardsAtTheMerge(unittest.TestCase):
                 extra_env={"FAKE_GH_CONTENTS_DIR": tmp},
             )
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("SDLC wording hold guard failed", result.stderr)
+        self.assertIn("check_forge_sync_pr: SDLC wording hold FAILED", result.stderr)
+        self.assertIn("forge-sync PR guard failed", result.stderr)
 
     def test_a_missing_base_sha_refuses_rather_than_fetching_the_default_branch(self) -> None:
         result = run_check_merge_text(
@@ -1207,7 +1233,8 @@ class RunsTheReviewGuardsAtTheMerge(unittest.TestCase):
                 extra_env={"FAKE_GH_CONTENTS_DIR": tmp},
             )
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("integrator steps guard failed", result.stderr)
+        self.assertIn("check_forge_sync_pr: integrator steps FAILED", result.stderr)
+        self.assertIn("forge-sync PR guard failed", result.stderr)
 
     def test_an_addressed_integrator_step_in_a_sync_pr_passes(self) -> None:
         release_notes = (
