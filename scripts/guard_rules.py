@@ -4,16 +4,22 @@
 A builder runs this before opening a PR that changes a guard script under
 `template/scripts/` or `scripts/`. It enumerates each rule on the lines the diff
 changed, turns that rule off in a throwaway git worktree, runs only the guard's own
-tests (the covering test classes first, a green confirmed at module scope), and reports which rules show red. A rule that stays green is a rule no test
+tests (the covering test classes first, a green confirmed at module scope, where the tests run in parallel through
+`run_guard_tests.py`), and reports which rules show red. A rule that stays green is a rule no test
 needs, so the PR's `Evidence:` line cannot honestly claim it is covered.
 
-Contract: the builder's checkout is never modified (a clean tree is required, and
-every neutered file is written only inside the throwaway worktree); the baseline
-(the unparse round trip, nothing neutered) must pass first; `red` means a test failed
+Contract: the builder's checkout is never modified (every neutered file is written only
+inside the throwaway worktree, and an evidence run requires the graded files and their tests
+to be committed); `--draft` grades the uncommitted working files instead, in the same
+throwaway worktree, and prints a summary that is not evidence (the `Evidence:` line
+needs a run on the commit); the baseline
+(the unparse round trip, nothing neutered) must pass: each red found at module scope is proved on its own
+failing test (passes unneutered, fails neutered), and the full baseline runs only when a red cannot be
+isolated that way (with `--tests`, it runs first); `red` means a test failed
 after the neutered module still imported. The throwaway copy is `ast.unparse` output, so comments and formatting are gone there. A rule the helper cannot neuter safely is
 reported `manual`, never skipped.
 
-Cache: `--cache-dir DIR` keeps, per run key, the rules already shown red, so a later run of this same copy
+Cache: by default (`--cache-dir DIR` moves it, `--no-cache` turns it off; a `--draft` run never uses it) the run keeps, per run key, the rules already shown red, so a later run of this same copy
 on the same head, merge base and tests reuses them instead of neutering again; only `red` is ever stored,
 and a rule whose enclosing code is unchanged since an earlier run is replayed by rerunning the one test
 that failed then (the hint index; `--no-hints` turns that off). Both stores live inside the git common dir
@@ -21,8 +27,9 @@ or entirely outside the checkout, never in the tree under test.
 
 Exit codes: 0 every rule red (manual items still need a hand result on `Evidence:`,
 which `check_review_gate_premerge.sh`'s pre-merge run now enforces) or `--list`; 1 a
-rule is green or timed out; 2 refused (dirty tree, baseline not green, no git
-repository, a target outside the repository, bad usage).
+rule is green or timed out; 2 refused (graded files or their tests uncommitted without `--draft`, baseline not green, no git
+repository, a target outside the repository, bad usage). An evidence run also refuses any uncommitted
+guard script, graded or not, and an untracked or ignored explicit target.
 """
 
 from __future__ import annotations
@@ -37,10 +44,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
-import time
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import TypeGuard
 
@@ -49,7 +58,7 @@ from _git_env import clean_git_env  # noqa: E402
 
 # Hazard: check_review_gate_premerge.sh fetches _git_subprocess.py in its overrides-checker block
 # (non-companion roles), not beside guard_rules.py; if that fetch stops, this import fails and the
-# merge is refused rather than running PR-head tests unscrubbed.
+# merge is refused rather than running PR-head tests unscrubbed. run_guard_tests.py imports it too.
 from _git_subprocess import hermetic_git_env  # noqa: E402
 
 KINDS_HELP = """\
@@ -90,7 +99,12 @@ RED_PAIR_RE = re.compile(r"(?:\u2192|->)\s*red\s*:\s*[`*_]*(?P<test>[^\s`*_,;]+)
 PLACEHOLDER_TEST_IDS = frozenset({"n/a", "na", "none", "tbd", "todo", "-", "?"})
 CACHE_FORMAT = 1
 HINT_FORMAT = 1
-TOOL_FILES = ("guard_rules.py", "_git_env.py", "_git_subprocess.py")
+TOOL_FILES = ("guard_rules.py", "_git_env.py", "_git_subprocess.py", "run_guard_tests.py")
+# Hazard: the trusted runner is the copy beside this file, never the worktree's: a PR-head runner that always
+# exits 1 would turn every rule red. check_review_gate_premerge.sh fetches it from origin/main with this file.
+RUNNER = Path(__file__).resolve().parent / "run_guard_tests.py"
+RUN_LINE_RE = re.compile(r"^Ran \d+ tests? in ", re.M)  # the runner's closing line; a run that dies never prints it
+UNIT_DIED = "ended without a result"  # the runner's note for a unit that exited with no result line
 FAIL_ID_RE = re.compile(r"^(?:FAIL|ERROR): \w+ \(([\w.]+)\)", re.M)
 
 
@@ -466,12 +480,34 @@ def _git(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         raise Refused(f"git {' '.join(args)} failed: {exc}") from exc
 
 
-def changed_lines(root: Path, base: str, file: str, old: str | None = None) -> set[int]:
+def merge_base(root: Path, base: str) -> str:
+    out = _git(["merge-base", base, "HEAD"], root)
+    if out.returncode != 0:
+        raise Refused(f"cannot find the merge base with {base}: {out.stderr.strip()}")
+    return out.stdout.strip()
+
+
+def _diff_span(root: Path, base: str, draft: bool) -> str:
+    return merge_base(root, base) if draft else f"{base}...HEAD"
+
+
+def _is_untracked(root: Path, file: str) -> bool:
+    return _git(["ls-files", "--error-unmatch", "--", file], root).returncode != 0
+
+
+def changed_lines(root: Path, base: str, file: str, old: str | None = None, draft: bool = False) -> set[int]:
     """Lines `file` changed since `base`. With `old` (a rename's pre-image), diffs both
     paths with rename detection so git pairs them; diffing the new path alone would
-    report every line of a renamed file as added, neutering every pre-existing rule."""
+    report every line of a renamed file as added, neutering every pre-existing rule.
+    With `draft`, the diff runs from the merge base to the working file, and an untracked file is all new."""
     paths = [old, file] if old else [file]
-    out = _git(["diff", "-U0", "-M", f"{base}...HEAD", "--", *paths], root).stdout
+    if _is_untracked(root, file):
+        return set(range(1, len((root / file).read_text(encoding="utf-8").splitlines()) + 1))
+    span = _diff_span(root, base, draft)
+    done = _git(["diff", "-U0", "-M", span, "--", *paths], root)
+    if done.returncode != 0:
+        raise Refused(f"cannot diff {file} against {base}: {done.stderr.strip()}")
+    out = done.stdout
     lines: set[int] = set()
     for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", out, re.M):
         start, count = int(m.group(1)), int(m.group(2) or 1)
@@ -479,19 +515,55 @@ def changed_lines(root: Path, base: str, file: str, old: str | None = None) -> s
     return lines
 
 
-def default_targets(root: Path, base: str) -> list[tuple[str, str | None]]:
+def deleted_line_count(root: Path, base: str, file: str, old: str | None = None, draft: bool = False) -> int:
+    """Lines `file` lost since `base`, which `changed_lines` does not report (a deletion leaves no line in the new file)."""
+    done = _git(["diff", "--numstat", "-M", _diff_span(root, base, draft), "--", *([old, file] if old else [file])], root)
+    if done.returncode != 0:
+        raise Refused(f"cannot diff {file} against {base}: {done.stderr.strip()}")
+    return sum(int(row.split("\t")[1]) for row in done.stdout.splitlines())
+
+
+# Hazard: mirrors check_review_gate.py's TEMPLATED_NAME_RE (that checker ships to consuming projects, so it cannot import this).
+TEMPLATED_NAME_RE = re.compile(r"\{% if [^%]*%\}(?P<name>[^{}%]+)\{% endif %\}")
+
+
+def rendered_name(name: str) -> str:
+    """A file name with its trailing `.jinja` and its Jinja conditional wrapper (`{% if ... %}donate.py{% endif %}`) removed; any other name unchanged."""
+    name = name.removesuffix(".jinja")
+    m = TEMPLATED_NAME_RE.fullmatch(name)
+    return m["name"] if m else name
+
+
+def script_stem(file: str) -> str:
+    """The module name of guard script `file`, taken from its rendered name."""
+    return Path(rendered_name(Path(file).name)).stem
+
+
+def _is_guard_script(path: str) -> bool:
+    p = Path(path)
+    name = rendered_name(p.name)
+    return name.endswith(".py") and str(p.parent) in SCRIPT_DIRS and not name.startswith("test_")
+
+
+def default_targets(root: Path, base: str, draft: bool = False) -> list[tuple[str, str | None]]:
     """(new path, old path or None) for each changed, added or renamed guard script;
-    the old path lets `changed_lines` pair a rename instead of reporting it as all-new."""
-    out = _git(["diff", "--name-status", "-M", "--diff-filter=AMR", f"{base}...HEAD"], root)
+    the old path lets `changed_lines` pair a rename instead of reporting it as all-new.
+    With `draft`, changes are taken from the merge base to the working files, untracked scripts included."""
+    span = _diff_span(root, base, draft)
+    out = _git(["diff", "--name-status", "-M", "--diff-filter=AMR", span], root)
     if out.returncode != 0:
         raise Refused(f"cannot diff against {base}: {out.stderr.strip()}")
     targets: list[tuple[str, str | None]] = []
     for line in out.stdout.splitlines():
         status, *names = line.split("\t")
         old, new = (names[0], names[1]) if status.startswith("R") else (None, names[0])
-        path = Path(new)
-        if new.endswith(".py") and str(path.parent) in SCRIPT_DIRS and not path.name.startswith("test_"):
+        if _is_guard_script(new):
             targets.append((new, old))
+    if draft:
+        listed = _git(["ls-files", "--others", "--exclude-standard", "-z"], root)
+        if listed.returncode != 0:
+            raise Refused(f"cannot list untracked files: {listed.stderr.strip()}")
+        targets.extend((f, None) for f in listed.stdout.split("\0") if _is_guard_script(f))
     return targets
 
 
@@ -562,27 +634,65 @@ class Verdict(str):
     """A status string that also carries the first failing test id of the run that produced it, when known."""
 
     test_id: str | None = None
+    code: int | None = None
+    complete: bool = True  # the runner's closing line was printed and no unit died
 
 
-def _verdict(text: str, test_id: str | None = None) -> Verdict:
+def _verdict(text: str, test_id: str | None = None, code: int | None = None, complete: bool = True) -> Verdict:
     out = Verdict(text)
     out.test_id = test_id
+    out.code = code
+    out.complete = complete
     return out
 
 
-def _run(cmd: list[str], cwd: Path, timeout: int, sandbox: Sandbox | None = None) -> Verdict:
+def _run(cmd: list[str], cwd: Path, timeout: int, sandbox: Sandbox | None = None, group: bool = False) -> Verdict:
     """'pass', 'fail' or 'timeout' for `cmd` (a `fail` carries the first failing test id): a neutered module's import and tests
     (PR-head code, under `sandbox`'s allow-listed environment when given), or this
-    module's own trusted subprocess (`clean_git_env()`, the pre-sandbox default)."""
+    module's own trusted subprocess (`clean_git_env()`, the pre-sandbox default).
+
+    `group` runs `cmd` in its own process group and kills the whole group on a timeout and afterwards,
+    since a runner's test units are grandchildren that killing the runner alone leaves running.
+    """
     env = sandbox_env(sandbox.home, sandbox.git_config_dir) if sandbox is not None else clean_git_env()
+    if group:
+        return _run_group(cmd, cwd, timeout, env)
     try:
         done = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired:
         return _verdict("timeout")
-    if done.returncode == 0:
-        return _verdict("pass")
-    found = FAIL_ID_RE.search(done.stderr.decode("utf-8", "replace") + done.stdout.decode("utf-8", "replace"))
-    return _verdict("fail", found.group(1) if found else None)
+    return _outcome(done.returncode, done.stdout, done.stderr)
+
+
+def _outcome(code: int, out: bytes, err: bytes) -> Verdict:
+    text = err.decode("utf-8", "replace") + out.decode("utf-8", "replace")
+    if code == 0:
+        return _verdict("pass", code=code, complete=RUN_LINE_RE.search(text) is not None)
+    found = FAIL_ID_RE.search(text)
+    # Only a normal failing run (exit 1, closing line printed, no lost unit) is complete; a kill or usage error is not.
+    complete = code == 1 and UNIT_DIED not in text and RUN_LINE_RE.search(text) is not None
+    return _verdict("fail", found.group(1) if found else None, code, complete)
+
+
+def _run_group(cmd: list[str], cwd: Path, timeout: int, env: dict[str, str]) -> Verdict:
+    # -B reaches only the runner: its units are fresh interpreters, and a stale .pyc from the previous rule could pass for this one.
+    proc = subprocess.Popen(cmd, cwd=cwd, env={**env, "PYTHONDONTWRITEBYTECODE": "1"}, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        return _verdict("timeout")
+    except BaseException:
+        # The runner has its own session, so a signal to the helper's group never reaches it or its units.
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        raise
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)  # whatever a test left running
+    return _outcome(proc.returncode, out, err)
 
 
 def repo_relative(root: Path, name: str) -> str:
@@ -594,6 +704,27 @@ def repo_relative(root: Path, name: str) -> str:
         raise Refused(f"{name} is outside the repository at {root}") from None
 
 
+def _write_neutered(work: Path, file: str, source: str, rule: Rule | None, verbatim: bool = False) -> Path:
+    """Write `source` neutered by `rule` (None: the unparse round trip; `verbatim`: the text unchanged) to `file` inside the throwaway worktree."""
+    target = work / file
+    # Hazard: this write must never leave `work`, or it neuters the builder's real checkout.
+    if not target.resolve().is_relative_to(work.resolve()):
+        raise Refused(f"{file} would be written outside the throwaway worktree")
+    target.write_text(source if verbatim else neuter(source, rule), encoding="utf-8")
+    return target
+
+
+def _imports(target: Path, timeout: int, sandbox: Sandbox | None) -> bool:
+    # -B: a stale .pyc from the previous rule could pass for this one when sizes and mtimes match.
+    # Loaded by path, since a templated file name is no importable module name.
+    code = (
+        "import importlib.machinery as m, importlib.util as u, sys\n"
+        "l = m.SourceFileLoader('target', sys.argv[1]); mod = u.module_from_spec(u.spec_from_loader('target', l))\n"
+        "sys.modules['target'] = mod; l.exec_module(mod)"
+    )
+    return _run([sys.executable, "-B", "-c", code, target.name], target.parent, timeout, sandbox) == "pass"
+
+
 def run_rule(
     work: Path, file: str, source: str, rule: Rule | None, tests: list[str], timeout: int, sandbox: Sandbox | None = None
 ) -> str:
@@ -601,21 +732,73 @@ def run_rule(
 
     A `red` is a `Verdict` carrying the first failing test id.
     """
-    target = work / file
-    # Hazard: this write must never leave `work`, or it neuters the builder's real checkout.
-    if not target.resolve().is_relative_to(work.resolve()):
-        raise Refused(f"{file} would be written outside the throwaway worktree")
-    target.write_text(neuter(source, rule), encoding="utf-8")
-    cwd = target.parent
-    stem = target.stem
-    # -B: a stale .pyc from the previous rule could pass for this one when sizes and mtimes match.
-    imported = _run([sys.executable, "-B", "-c", f"import {stem}"], cwd, timeout, sandbox)
-    if imported != "pass":
+    target = _write_neutered(work, file, source, rule)
+    if not _imports(target, timeout, sandbox):
         return "manual: neutered module does not import" if rule is not None else "baseline-fail"
-    result = _run([sys.executable, "-B", "-m", "unittest", "-f", *tests], cwd, timeout, sandbox)
+    result = _run(_serial_command(tests), target.parent, timeout, sandbox)
     if rule is None:
         return "pass" if result == "pass" else "baseline-fail"
     return _verdict({"fail": "red", "pass": "green", "timeout": "timeout"}[result], getattr(result, "test_id", None))
+
+
+def _serial_command(modules: list[str]) -> list[str]:
+    return [sys.executable, "-B", "-m", "unittest", "-f", *modules]
+
+
+def _runner_command(target: Path, modules: list[str]) -> list[str]:
+    patterns = [arg for module in modules for arg in ("-p", f"{module}.py")]
+    return [sys.executable, "-B", str(RUNNER), "-s", str(target.parent), *patterns, "-f"]
+
+
+def run_modules(
+    work: Path, file: str, source: str, rule: Rule | None, modules: list[str], timeout: int, sandbox: Sandbox | None = None
+) -> str:
+    """`run_rule`'s verdict over whole test `modules`, run in parallel by the trusted `run_guard_tests.py` with failfast.
+
+    A run that printed no closing line, or that lost a unit, is never a pass: `baseline-fail` for the baseline, `Refused` at a rule.
+    """
+    target = _write_neutered(work, file, source, rule)
+    if not _imports(target, timeout, sandbox):
+        return "manual: neutered module does not import" if rule is not None else "baseline-fail"
+    result = _run(_runner_command(target, modules), target.parent, timeout, sandbox, group=True)
+    code = getattr(result, "code", None)
+    if rule is None:
+        return "pass" if result == "pass" and result.complete else "baseline-fail"
+    if result == "timeout":
+        return _verdict("timeout")
+    if not result.complete:
+        raise Refused(f"the test runner gave no usable result for {file} (exit {code}); a run that ran nothing or lost a unit is not a verdict")
+    return _verdict("red" if result == "fail" else "green", getattr(result, "test_id", None))
+
+
+def run_unmodified(
+    work: Path, file: str, source: str, modules: list[str], timeout: int, sandbox: Sandbox | None, serial: bool
+) -> Verdict:
+    """The failed baseline's run (`serial`: one unittest process, else the parallel runner) on `source` written unchanged.
+
+    Tells a broken suite, a timeout or an unimportable file from a broken unparse round trip ('noimport' when the file itself does not import).
+    """
+    target = _write_neutered(work, file, source, None, verbatim=True)
+    if not _imports(target, timeout, sandbox):
+        return _verdict("noimport")
+    if serial:
+        return _run(_serial_command(modules), target.parent, timeout, sandbox)
+    return _run(_runner_command(target, modules), target.parent, timeout, sandbox, group=True)
+
+
+def baseline_refusal(file: str, plain: Verdict) -> Refused:
+    """The refusal for a failed baseline, by what the same tests did on the unmodified file (`run_unmodified`'s verdict)."""
+    head = f"baseline not green for {file}"
+    if plain == "noimport":
+        return Refused(f"{head} (the file does not import even unmodified, so the unparse round trip is not the cause)")
+    if plain == "timeout":
+        return Refused(f"{head} (the covering tests also timed out on the unmodified file)")
+    if not (plain == "pass" and plain.complete):
+        return Refused(
+            f"{head} (the covering tests fail, or gave no usable result, on the unmodified file too: "
+            "a missing tool or a broken test, not the unparse round trip)"
+        )
+    return Refused(f"{head} (the unparse round trip fails its own tests, or the suite is flaky or near the timeout)")
 
 
 def run_scoped(
@@ -628,39 +811,29 @@ def run_scoped(
     baselines: dict[tuple[str, ...], bool],
     timeout: int,
     sandbox: Sandbox | None = None,
+    module_scope: Callable[[Rule], str] | None = None,
 ) -> str:
     """`run_rule`'s verdict, found over the covering test classes first.
 
     A red at class scope is red at module scope; a green or timeout is only reported from the module-scope rerun.
     No covering class, or a class set that fails unneutered, runs the module list as before.
+    `module_scope` runs the whole module list for a rule (default: serial `run_rule`).
     """
+
+    def whole(r: Rule) -> str:
+        return module_scope(r) if module_scope is not None else run_rule(work, file, source, r, chosen, timeout, sandbox)
+
     ids = tuple(covering_classes(directory, chosen, rule_names(source, rule)))
     if not ids:
-        return run_rule(work, file, source, rule, chosen, timeout, sandbox)
+        return whole(rule)
     if ids not in baselines:
         baselines[ids] = run_rule(work, file, source, None, list(ids), timeout, sandbox) == "pass"
     if not baselines[ids]:
-        return run_rule(work, file, source, rule, chosen, timeout, sandbox)
+        return whole(rule)
     status = run_rule(work, file, source, rule, list(ids), timeout, sandbox)
     if status == "red":
         return status
-    return run_rule(work, file, source, rule, chosen, timeout, sandbox)
-
-
-def fastest_first(work: Path, file: str, tests: list[str], timeout: int, sandbox: Sandbox | None = None) -> list[str]:
-    """`tests` ordered by each module's own baseline run time, fastest first; the set is unchanged.
-
-    Every rule reruns `unittest -f` over this list, so a red rule stops at its first failing module:
-    with the slowest module first, each rule pays for it.
-    A module that does not pass alone has no usable time and goes last; ties keep their given order.
-    """
-    cwd = (work / file).parent
-    timed: dict[str, float] = {}
-    for name in tests:
-        started = time.monotonic()
-        passed = _run([sys.executable, "-B", "-m", "unittest", "-f", name], cwd, timeout, sandbox) == "pass"
-        timed[name] = time.monotonic() - started if passed else float("inf")
-    return sorted(tests, key=timed.__getitem__)
+    return whole(rule)
 
 
 # --- red-only cache and replay hints ---------------------------------------------------------
@@ -790,30 +963,61 @@ class Memo:
     base: str
     tool: dict[str, str]
     loaded: dict[str, tuple[dict[str, object], set[str]]] = dataclasses.field(default_factory=dict)
+    cache_line: str = ""  # printed before any long work, so a killed run has already said where its progress is
 
 
 NO_MEMO = Memo(None, None, "", "", {})
 
 
+# Hazard: check_review_gate_premerge.sh passes the same directory name, so a builder's own run pre-fills the merge-time run's reds.
+DEFAULT_CACHE_NAME = "guard-rules-cache"
+
+
+def _usable_dir(directory: Path) -> str | None:
+    """None when `directory` can be created and written, else the reason it cannot."""
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        fd, probe = tempfile.mkstemp(dir=directory)
+    except OSError as e:
+        return str(e)
+    os.close(fd)
+    os.unlink(probe)
+    return None
+
+
 def build_memo(args: argparse.Namespace, root: Path) -> Memo:
-    """Validates `--cache-dir` and sets up the hint directory; refuses a cache inside the tree under test."""
-    if args.list or (args.cache_dir is None and args.no_hints):
+    """Validates `--cache-dir`, defaults the red cache to `<git common dir>/guard-rules-cache` and sets up the hint directory.
+
+    Refuses a cache inside the tree under test; an unusable cache directory fails open (no cache, one note).
+    A `--draft` run grades uncommitted files under a key naming HEAD, so it never reads or fills the red cache.
+    """
+    if args.list:
         return NO_MEMO
+    cache_off = args.no_cache or args.draft
     common = _git(["rev-parse", "--git-common-dir"], root).stdout.strip()
     if not common:
         raise Refused("cannot find the git common directory")
     common_dir = (root / common).resolve()
     cache_dir = None
-    if args.cache_dir is not None:
-        cache_dir = Path(args.cache_dir)
-        if not cache_dir.is_absolute():
-            raise Refused(f"--cache-dir must be an absolute path, not {args.cache_dir}")
-        resolved = cache_dir.resolve()
-        if resolved.is_relative_to(root.resolve()) and not resolved.is_relative_to(common_dir):
-            raise Refused(f"{cache_dir} is inside the checkout under test; use a path under the git directory or outside the checkout")
+    cache_line = "guard_rules: cache off (--no-cache)" if args.no_cache else "guard_rules: cache off for a --draft run"
+    if not cache_off:
+        cache_dir = common_dir / DEFAULT_CACHE_NAME
+        if args.cache_dir is not None:
+            cache_dir = Path(args.cache_dir)
+            if not cache_dir.is_absolute():
+                raise Refused(f"--cache-dir must be an absolute path, not {args.cache_dir}")
+            resolved = cache_dir.resolve()
+            if resolved.is_relative_to(root.resolve()) and not resolved.is_relative_to(common_dir):
+                raise Refused(f"{cache_dir} is inside the checkout under test; use a path under the git directory or outside the checkout")
+        reason = _usable_dir(cache_dir)
+        if reason is None:
+            cache_line = f"guard_rules: cache {cache_dir} (rules shown red are kept for a rerun; --no-cache turns this off)"
+        else:
+            cache_line = f"guard_rules: cache {cache_dir} is not writable ({reason}); running without it, so an interrupted run starts again"
+            cache_dir = None
     base = _git(["rev-parse", args.base], root).stdout.strip()  # an unresolvable name is echoed back, which --all tolerates
     hints_dir = None if args.no_hints else common_dir / "guard-rules-hints"
-    return Memo(cache_dir, hints_dir, _git(["rev-parse", "HEAD"], root).stdout.strip(), base, tool_blobs())
+    return Memo(cache_dir, hints_dir, _git(["rev-parse", "HEAD"], root).stdout.strip(), base, tool_blobs(), cache_line=cache_line)
 
 
 # --- driver ----------------------------------------------------------------------------------
@@ -858,6 +1062,24 @@ def _hit_note(file: str, memo: Memo, total: int, cached: int, replayed: int, ful
     return f"guard_rules: {file}: {cached} cached, {replayed} replayed, {full} full-run ({ident})"
 
 
+def jinja_report(file: str, source: str, lines: set[int] | None, deleted: bool = False) -> FileReport:
+    """A `.py.jinja` template does not parse as Python, so no rule is graded: each changed non-blank line is a manual item,
+    neutered by hand and paired on `Evidence:` like any other manual rule.
+    Lines the change deleted have no line to name, so they are one manual item at line 0."""
+    report = FileReport(file)
+    if deleted:
+        report.manual.append("line 0: Jinja template lines deleted, not graded: neuter by hand")
+        report.manual_lines.append(0)
+        report.lines.append(f"{file}:0 manual: Jinja template lines deleted, not graded: neuter by hand")
+    for number, text in enumerate(source.splitlines(), 1):
+        if text.strip() and (lines is None or number in lines):
+            report.manual.append(f"line {number}: Jinja template, not graded: neuter by hand")
+            report.manual_lines.append(number)
+            report.lines.append(f"{file}:{number} manual: Jinja template line, not graded: neuter by hand")
+    report.counts["manual"] = len(report.manual)
+    return report
+
+
 def report_file(
     root: Path,
     work: Path | None,
@@ -867,45 +1089,75 @@ def report_file(
     timeout: int,
     sandbox: Sandbox | None = None,
     memo: Memo = NO_MEMO,
+    deleted: bool = False,
 ) -> FileReport:
     """Enumerate `file`'s rules; with a throwaway worktree `work`, also run each one."""
-    source = (root / file).read_text(encoding="utf-8")
+    data = (root / file).read_bytes()
+    source = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    if file.endswith(".jinja"):
+        return jinja_report(file, source, lines, deleted)
     rules = enumerate_rules(source, lines)
     report = FileReport(file)
     if work is None:
         report.lines = [f"{file}:{r.line} {r.kind} {r.desc}" + (f": manual: {r.manual}" if r.manual else "") for r in rules]
         return report
-    chosen = tests or find_tests(root / Path(file).parent, Path(file).stem)
+    chosen = tests or find_tests(root / Path(file).parent, script_stem(file))
     if not chosen:
         raise Refused(f"no tests found for {file}; pass --tests")
     scoped = tests is None
     baselines: dict[tuple[str, ...], bool] = {}
-    ordered: list[list[str]] = []
+    state = {"baseline": False, "imports": False}
 
-    def module_tests() -> list[str]:
-        # The baseline and the timing runs are paid only by a rule that has to be neutered for real.
-        if not ordered:
-            if run_rule(work, file, source, None, chosen, timeout, sandbox) != "pass":
-                raise Refused(f"baseline not green for {file} (the unparse round trip fails its own tests)")
-            ordered.append(fastest_first(work, file, chosen, timeout, sandbox))
-        return ordered[0]
+    def baseline_error(serial: bool) -> Refused:
+        return baseline_refusal(file, run_unmodified(work, file, source, chosen, timeout, sandbox, serial))
+
+    def full_baseline(serial: bool = False) -> None:
+        """The whole suite against the unneutered round trip, run at most once per file and only when a result needs it."""
+        if not state["baseline"]:
+            run = run_rule if serial else run_modules
+            if run(work, file, source, None, chosen, timeout, sandbox) != "pass":
+                raise baseline_error(serial)
+            state["baseline"] = True
+
+    def check_imports(status: str) -> None:
+        """A neutered module that does not import is `manual` only when the unneutered one imports."""
+        if status.startswith("manual") and not state["imports"]:
+            if not _imports(_write_neutered(work, file, source, None), timeout, sandbox):
+                raise baseline_error(False)
+            state["imports"] = True
 
     key: dict[str, object] = {}
     reds: set[str] = set()
     if memo.cache_dir is not None:
         key, reds = memo.loaded[file]  # filled by run() before any PR-head code ran
+    # The key was taken before `source` was read: a red is stored only while the tree still matches it, so an edit made and undone mid-run stores nothing.
+    read_matches_key = blob_sha(data) == key.get("file_blob")  # key is empty with no cache dir, so this is False then
+
+    def key_still_current() -> bool:
+        return read_matches_key and _cache_key_for(memo, root, file, lines, chosen) == key
+
     hints = load_hints(memo.hints_dir, file) if memo.hints_dir is not None else {}
     modules = {c.split(".")[0] for c in chosen}
     unneutered: dict[str, bool] = {}
     tally = {"cached": 0, "replayed": 0, "full": 0}
 
-    def replay(rule: Rule, fingerprint: str) -> bool:
-        test_id = hints.get(fingerprint, "")
+    def isolated_red(rule: Rule, test_id: str) -> bool:
+        """`test_id` alone passes unneutered and fails neutered: both sides in the same command shape."""
         if not is_hinted_test_id(test_id, modules):
             return False
         if test_id not in unneutered:
             unneutered[test_id] = run_rule(work, file, source, None, [test_id], timeout, sandbox) == "pass"
         return unneutered[test_id] and run_rule(work, file, source, rule, [test_id], timeout, sandbox) == "red"
+
+    def replay(rule: Rule, fingerprint: str) -> bool:
+        return isolated_red(rule, hints.get(fingerprint, ""))
+
+    def module_scope(rule: Rule) -> str:
+        """Every module-scope verdict: a red counts when its failing test is red on its own, else the full baseline must pass."""
+        status = run_modules(work, file, source, rule, chosen, timeout, sandbox)
+        if status == "red" and not isolated_red(rule, getattr(status, "test_id", None) or ""):
+            full_baseline()
+        return status
 
     for rule in rules:
         rid = rule_id(rule)
@@ -923,12 +1175,14 @@ def report_file(
             else:
                 tally["full"] += 1
                 if scoped:
-                    status = run_scoped(work, root / Path(file).parent, file, source, rule, module_tests(), baselines, timeout, sandbox)
+                    status = run_scoped(work, root / Path(file).parent, file, source, rule, chosen, baselines, timeout, sandbox, module_scope)
                 else:
-                    status = run_rule(work, file, source, rule, module_tests(), timeout, sandbox)
+                    full_baseline(serial=True)
+                    status = run_rule(work, file, source, rule, chosen, timeout, sandbox)
+                check_imports(status)
                 test_id = getattr(status, "test_id", None)
             if status.startswith("red"):
-                if memo.cache_dir is not None:
+                if key_still_current():  # False with no cache dir
                     store_red(memo.cache_dir, key, rid)
                 if memo.hints_dir is not None and test_id:
                     hints[fingerprint] = test_id
@@ -955,8 +1209,8 @@ def unpaired_manual(file: str, lines: list[int], evidence: str) -> list[int]:
     )
 
 
-def summary(root: Path, base: str, report: FileReport, scope: str) -> str:
-    """The one line a builder pastes onto `Evidence:`."""
+def summary(root: Path, base: str, report: FileReport, scope: str, draft: bool = False) -> str:
+    """The one line a builder pastes onto `Evidence:`; a draft run's line names no commit and is refused there."""
     head = _git(["rev-parse", "--short", "HEAD"], root).stdout.strip()
     base_sha = _git(["rev-parse", "--short", base], root).stdout.strip() or base
     c = report.counts
@@ -964,6 +1218,12 @@ def summary(root: Path, base: str, report: FileReport, scope: str) -> str:
     extra = f" ({'; '.join(report.manual)})" if report.manual else ""
     if report.unpaired is not None:
         extra += f", {len(report.manual_lines) - len(report.unpaired)} of {len(report.manual_lines)} manual paired"
+    if draft:
+        return (
+            f"guard-rules DRAFT of UNCOMMITTED working files, NOT EVIDENCE (base {base_sha}): {report.file} "
+            f"{sum(c.values())} rules {scope}: {c['red']} red, {c['green']} green{timeout}, {c['manual']} manual{extra}; "
+            "commit, then rerun without --draft for the Evidence: line"
+        )
     return (
         f"guard-rules @ {head} (base {base_sha}): {report.file} {sum(c.values())} rules {scope}: "
         f"{c['red']} red, {c['green']} green{timeout}, {c['manual']} manual{extra}; "
@@ -971,27 +1231,93 @@ def summary(root: Path, base: str, report: FileReport, scope: str) -> str:
     )
 
 
-def _require_clean(root: Path, files: list[str]) -> None:
-    dirs = sorted({str(Path(f).parent) for f in files})
-    status = _git(["status", "--porcelain", "--", *dirs], root).stdout.strip()
+def _graded_paths(targets: list[tuple[str, str | None]]) -> list[str]:
+    """The pathspecs an evidence run's verdict rests on: each graded script and every test module in its directory,
+    so a deleted or edited test counts as uncommitted as much as an edited script does."""
+    paths = {f for f, _ in targets}
+    paths.update(f"{Path(f).parent}/test_*.py" for f, _ in targets)
+    return sorted(paths)
+
+
+def _status(root: Path, args: list[str]) -> str:
+    """`git status` output; a failing status is refused, never read as a clean tree."""
+    out = _git(["status", *args], root)
+    if out.returncode != 0:
+        raise Refused(f"git status failed ({out.returncode}): {out.stderr.strip()}")
+    return out.stdout
+
+
+def _require_clean(root: Path, paths: list[str]) -> None:
+    if not paths:
+        return
+    status = _status(root, ["-z", "-uall", "--", *paths]).replace("\0", "\n").strip()
     if status:
-        raise Refused(f"working tree is not clean under {', '.join(dirs)}; commit or stash first:\n{status}")
+        raise Refused(f"the graded files or their directory's tests are not committed; commit them, or pass --draft to grade the working files:\n{status}")
+
+
+def _require_no_dirty_guard_scripts(root: Path) -> None:
+    """An uncommitted guard script is refused (a graded one already was), so exit 0 never means 'nothing was looked at'."""
+    present, removed = _dirty_files(root)
+    ungraded = sorted(f for f in {*present, *removed} if _is_guard_script(f))
+    if ungraded:
+        raise Refused(f"uncommitted guard scripts: {', '.join(ungraded)}; commit them, or pass --draft")
+
+
+def _dirty_files(root: Path) -> tuple[list[str], list[str]]:
+    """(present, removed) paths anywhere in the checkout that differ from HEAD, untracked files included;
+    a rename is a removal plus an addition."""
+    out = _status(root, ["-z", "-uall", "--no-renames"]).split("\0")
+    present: list[str] = []
+    removed: list[str] = []
+    for entry in filter(None, out):
+        (removed if "D" in entry[:2] else present).append(entry[3:])
+    return present, removed
+
+
+def overlay_working_files(root: Path, work: Path) -> None:
+    """Copy the checkout's uncommitted state into the throwaway worktree; the checkout is only read."""
+    present, removed = _dirty_files(root)
+    for name in removed:
+        (work / name).unlink(missing_ok=True)
+    for name in present:
+        src, dest = root / name, work / name
+        if src.is_symlink() or not src.is_file():
+            print(f"guard_rules: draft copy skips {name}: a symlink or non-regular file, so the copy keeps the committed version", file=sys.stderr)
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.is_dir() and not dest.is_symlink():
+            shutil.rmtree(dest)
+        dest.unlink(missing_ok=True)
+        shutil.copy2(src, dest)
 
 
 def run(args: argparse.Namespace, root: Path) -> int:
     explicit = [repo_relative(root, f) for f in args.files]
-    candidates = [(f, None) for f in explicit] if explicit else default_targets(root, args.base)
+    draft = args.draft
+    candidates = [(f, None) for f in explicit] if explicit else default_targets(root, args.base, draft)
     skipped: list[str] = []
     targets: list[tuple[str, str | None]] = []
     for f, old in candidates:
         twin = mirror_of(root, f)
         if twin:
             skipped.append(f"{f}: mirror of {twin}")
+        elif draft and not explicit and not args.list and not args.tests and not find_tests(root / Path(f).parent, script_stem(f)):
+            skipped.append(f"{f}: no tests found (a draft skips an unnamed script nothing tests)")
         else:
             targets.append((f, old))
-    if not args.list:
-        _require_clean(root, [f for f, _ in targets])
+    if draft and args.cache_dir is not None:
+        raise Refused("--draft grades uncommitted files, so it cannot use or fill --cache-dir")
+    if not args.list and not draft:
+        _require_clean(root, _graded_paths(targets))
+        for f, _ in targets:
+            if _is_untracked(root, f):
+                raise Refused(f"{f} is not tracked, so no commit holds what would be graded; commit it, or pass --draft")
+        _require_no_dirty_guard_scripts(root)
+    if draft:
+        print("guard_rules: DRAFT run: grading the UNCOMMITTED working files; this result is not evidence (rerun on the commit without --draft)")
     memo = build_memo(args, root) if targets else NO_MEMO
+    if memo.cache_line:
+        print(memo.cache_line, flush=True)
     tmp = Path(tempfile.mkdtemp(prefix="guard-rules-"))
     work = tmp / "wt"
     # Siblings of `work`, never inside it, since `work` holds PR-head files; `shutil.rmtree(tmp)`
@@ -1005,17 +1331,20 @@ def run(args: argparse.Namespace, root: Path) -> int:
             made = _git(["worktree", "add", "--detach", str(work), "HEAD"], root)
             if made.returncode != 0:
                 raise Refused(f"cannot create the throwaway worktree: {made.stderr.strip()}")
-        spans = {f: None if args.all else changed_lines(root, args.base, f, old) for f, old in targets}
+            if draft:
+                overlay_working_files(root, work)
+        spans = {f: None if args.all else changed_lines(root, args.base, f, old, draft) for f, old in targets}
         if memo.cache_dir is not None:
             # Read every target's records before any PR-head code runs, so code run for one target cannot plant records for another.
             for f, _ in targets:
-                chosen = args.tests or find_tests(root / Path(f).parent, Path(f).stem)
+                chosen = args.tests or find_tests(root / Path(f).parent, script_stem(f))
                 if chosen:
                     key = _cache_key_for(memo, root, f, spans[f], chosen)
                     memo.loaded[f] = (key, load_reds(memo.cache_dir, key))
         for f, old in targets:
             lines = spans[f]
-            report = report_file(root, None if args.list else work, f, lines, args.tests, args.timeout, sandbox, memo)
+            deleted = not args.all and deleted_line_count(root, args.base, f, old, draft) > 0
+            report = report_file(root, None if args.list else work, f, lines, args.tests, args.timeout, sandbox, memo, deleted)
             if args.evidence is not None:
                 report.unpaired = unpaired_manual(f, report.manual_lines, args.evidence)
             reports.append(report)
@@ -1038,7 +1367,7 @@ def _print(root: Path, args: argparse.Namespace, reports: list[FileReport], skip
             print("\n".join(report.lines))
         if args.list:
             continue
-        print(summary(root, args.base, report, "in the file" if args.all else "on changed lines"))
+        print(summary(root, args.base, report, "in the file" if args.all else "on changed lines", args.draft))
         if report.counts["green"] or report.counts["timeout"]:
             code = 1
         for line in report.unpaired or []:
@@ -1055,14 +1384,23 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     ap.add_argument("--list", action="store_true", help="print the rules and exit 0; change nothing")
     ap.add_argument("--evidence", metavar="FILE", help="PR body or Evidence text; each manual rule needs a `<file>:<line> -> red: <test id>` line in it")
     ap.add_argument("--tests", nargs="+", help="test modules to run (default: tests naming the module)")
-    ap.add_argument("--cache-dir", metavar="DIR", help="absolute directory keeping rules already shown red, reused by later runs of this copy (default: off)")
+    caching = ap.add_mutually_exclusive_group()
+    caching.add_argument("--cache-dir", metavar="DIR", help="absolute directory keeping rules already shown red, reused by later runs of this copy (default: <git common dir>/guard-rules-cache)")
+    caching.add_argument("--no-cache", action="store_true", help="do not read or keep the red-rule cache")
+    ap.add_argument("--draft", action="store_true", help="grade the uncommitted working files (in the throwaway worktree; the checkout is not touched); the summary is not evidence")
     ap.add_argument("--no-hints", action="store_true", help="do not keep or use the replay hints under the git common directory")
     ap.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, help="seconds per test run (default 300)")
     return ap.parse_args(argv)
 
 
+def _terminate(signum: int, frame: object) -> None:
+    """SIGTERM unwinds like Ctrl-C, so the `finally` that removes the worktree and `_run_group`'s group kill run."""
+    raise KeyboardInterrupt
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse(argv)
+    previous = signal.signal(signal.SIGTERM, _terminate) if threading.current_thread() is threading.main_thread() else None
     try:
         if args.evidence is not None:
             try:
@@ -1078,6 +1416,9 @@ def main(argv: list[str] | None = None) -> int:
     except Refused as exc:
         print(f"guard_rules: {exc}", file=sys.stderr)
         return 2
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

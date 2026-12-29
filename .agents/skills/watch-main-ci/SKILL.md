@@ -1,6 +1,6 @@
 ---
 name: watch-main-ci
-description: "The full Main Health routine for this repo: the post-merge review pass, the local full-suite stand-in check, their shared setup, reading the scheduled CI pass, and the rotation/handover protocol between Main Health threads. Use when asked to watch, monitor, or babysit main's CI health, or when running or handing over the Main Health thread."
+description: "The full Main Health routine for this repo: the post-merge review pass, the local full-suite stand-in check, their shared setup, reading the scheduled CI pass (where the project runs one), and the rotation/handover protocol between Main Health threads. Use when asked to watch, monitor, or babysit main's CI health, or when running or handing over the Main Health thread."
 disable-model-invocation: true
 ---
 
@@ -47,7 +47,7 @@ A companion's Main Health runs only while its row in the primary's `forge-compan
 
 ## Why two routines exist
 
-This repo runs no CI on pull requests or on push to `main`: every check workflow under `.github/workflows/` is manual-dispatch only, to keep CI minutes down (`.forge/ci-and-checks.md`, "Don't manually trigger CI runs").
+This repo runs no CI on push to `main`, and on pull requests only `review-gate-check.yml`: every other check workflow under `.github/workflows/` is manual-dispatch only, to keep CI minutes down (`.forge/ci-and-checks.md`, "Don't manually trigger CI runs").
 The full check pass is dispatched on `main` on the owner's schedule (twice a day by default), only when something has merged since the last pass, so between dispatches a regression on `main` has no CI signal at all.
 
 **Dispatching the real workflows is always the preferred signal.**
@@ -84,9 +84,11 @@ Every 5th pass also includes `post-merge-review`'s step 5a (the tautological-tes
 **Every firing, skipped or not, also runs `python3 scripts/markers.py advance-review-clean`.**
 `advance-review-clean` derives a closed finding ticket's fix from its merging PR's own `Ticket:` line and squash commit message (TheForge's ADR-0017, decision 4), so a derivable fix can unblock `review-clean` between two review passes with no new merge to trigger one; a skipped firing still tries this one cheap, API-and-git-only step before it does nothing else.
 Report any `REVIEW-CLEAN-BLOCKED` line this cheap run logs the same way step 9 of a full pass does, and run `advance-clean-green` right after when `review-clean` moved.
+Every firing also runs `python3 scripts/markers.py close-covered-passes`, so a feature's pass ticket filed or unblocked after the run that covered its slices still closes within one firing, and handles its `FEATURE-PASS-*` lines as step 10 of a full pass does.
+When asked to run a feature's pass, run `close-covered-passes` first and run a scoped pass only if that ticket stays open.
 
 **Procedure**: `.agents/skills/post-merge-review/SKILL.md` has the full procedure (the markers, the surviving-lines file set, batching by subsystem, the grading rules, the **security axis** (STRIDE against `docs/security/threat-model.md` and the rest of `docs/security/`, with no change to this cadence), the capability-tier split, filing and bundling, and the operational safety rules); read it before running a pass rather than relying on a summary here.
-A finding ticket the markers report as closed but unrecorded (`REVIEW-CLEAN-BLOCKED`) is recorded only against a PR a person names, by the sub-step in `post-merge-review`'s step 9.
+A finding ticket the markers report as closed but unrecorded (`REVIEW-CLEAN-BLOCKED`) is resolved by the routes in `post-merge-review`'s step 9: a follow-up a person names (`record-decided-via`), or the owner's decision card (`record-fix-by-owner`), or a waiver or duplicate comment.
 The tracker issue #60 holds the run log (SDLC-095), never the procedure; the `reviewed` marker is the watermark (SDLC-120): an issue body has a size limit and is the wrong place for text that changes more often than the skill enforcing it.
 
 **The same firing also runs `queue-sweep`** (`.agents/skills/queue-sweep/SKILL.md`): the first firing of each day (02:00 UTC in the example cron), so no separate trigger or state file picks which firing runs it.
@@ -127,7 +129,9 @@ The script runs every check that can run in the agent's sandbox (lint, type chec
 - **also attempts a commit status per step it ran** (`local-full-suite/<step>`, success or failure, a description like `PASS 312s`) plus one aggregate `local-full-suite` status, all on the run's HEAD sha, as a best-effort secondary record gated by the same publish switch.
   Some agent environments refuse commit-status writes outright; that refusal is expected there, not a bug: log `STATUS-POST-REFUSED` and carry on.
   A status post failing for any other reason logs `STATUS-POST-FAILED`, which *is* worth investigating, since the tracker comment already proves the run and its publish switch worked;
-- on a fully clean run with publishing on, pushes `green` through `python3 scripts/markers.py push green <sha>`, which skips a sha that is not on `origin/main` or is at or behind `green` and logs `GREEN-PUSH-SKIPPED-STALE` (no failure: a clean result for a commit `green` already passed is not evidence to move it), and otherwise fast-forwards `refs/heads/green` with a plain non-force push, which needs only `git push`, not the statuses.
+- on a fully clean run with publishing on, pushes `green` through `python3 scripts/markers.py push green <sha>`, which skips a sha that is not on `origin/main` or is at or behind `green` and logs `GREEN-PUSH-SKIPPED-STALE` (no failure: a clean result for a commit `green` already passed is not evidence to move it), and otherwise fast-forwards `refs/heads/green` with a plain non-force push, which needs only `git push`, not the statuses, and logs `GREEN-PUSH-OK` when the push lands.
+  The helper fetches `origin main` before it decides anything; a failed fetch is logged as `GREEN-PUSH-FETCH-FAILED` and nothing is pushed, so `green` stays where it was (a network or remote problem reaching the remote before any push is attempted, not a script bug and not a stuck ref).
+  The same tokens with another marker's name in front (`REVIEWED-PUSH-OK`, `REVIEW-CLEAN-PUSH-FETCH-FAILED` and so on) mean the same for that marker.
   A passing run on a commit behind `main`'s head still moves `green`, because the suite alternates targets (below).
   A rejection the remote makes because of the ref's own state (non-fast-forward) or a platform policy that applies regardless (such as GitHub's GH007 private-email-address block, where it applies) is logged as `GREEN-PUSH-REFUSED`, never a script bug: `green` is stuck and needs the recovery below, not a code fix.
   A rejection for bad or expired credentials (a principal with no write access, a token error) is logged as `GREEN-PUSH-FAILED`: an environment misconfiguration to fix, not a stuck ref.
@@ -183,7 +187,9 @@ Report it like any other red step.
 **Every full run (`SKIP` empty) posts its own evidence (SDLC-099, SDLC-103)** to the local full-suite evidence tracker #344, with no separate action here.
 A resumed or partial run (`SKIP` non-empty) attempts per-step commit statuses for the steps it reran but posts no tracker comment and no aggregate status: a run that didn't exercise every check has nothing to aggregate and is not the record `queue-sweep`'s overdue check looks for.
 Treat an `ISSUE-POST-FAILED`, `STATUS-POST-FAILED` or `GREEN-PUSH-FAILED` log line as a script bug to investigate, never as a reason to treat the run's actual result as unproven, and never as a reason to force-push.
-`STATUS-POST-REFUSED` (where the environment's GitHub proxy blocks commit-status writes; the tracker comment is the evidence there) and `GREEN-PUSH-SKIPPED-STALE` (the sha is not ahead of `green`, or is not on `origin/main`) need no action.
+`STATUS-POST-REFUSED` (where the environment's GitHub proxy blocks commit-status writes; the tracker comment is the evidence there), `GREEN-PUSH-SKIPPED-STALE` (the sha is not ahead of `green`, or is not on `origin/main`) and `GREEN-PUSH-OK` (the push landed) need no action.
+`GREEN-PUSH-FETCH-FAILED` needs no action either on its own, since the run's result stands and `green` is unchanged, not stuck; nothing retries the push, so `green` moves at the next passing run on a newer commit, or sooner by running `python3 scripts/markers.py push green <sha>` by hand once the network works.
+The same line on several firings in a row is an environment problem (network or credentials) to report, never a reason to force-push.
 `GREEN-PUSH-REFUSED` (and the same token for another marker, such as `REVIEWED-PUSH-REFUSED`) means that marker is stuck at its current value and no later push will fast-forward past it on its own: report it and follow "Recovery when a marker push is refused" below, rather than treating it as a script bug or retrying the push.
 
 **Recovery when a marker push is refused.** A `<MARKER>-PUSH-REFUSED` line means the remote declined a plain non-force push, for one of two reasons: the marker's ref (`green`, `reviewed`, `review-clean` or `clean-green`) points somewhere that isn't an ancestor of the pushed sha (a true non-fast-forward, which this routine's refusal to force-push leaves permanently stuck, since no later `main` commit can fast-forward past it either), or a platform policy blocked the push regardless of ancestry (such as GitHub's GH007 private-email-address block, where it applies).

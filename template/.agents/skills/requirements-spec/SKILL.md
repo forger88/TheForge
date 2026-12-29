@@ -39,6 +39,7 @@ A larger project can add sections in a ticketed docs PR, keeping the six above: 
 
 - **IDs** are `FR-NNN` (functional) or `NF-NNN` (non-functional), grouped by area in blocks the Conventions section sets.
   An ID is never reused, and a removed requirement's ID stays retired, because PRs, tickets and test markers cite IDs and a reused one silently re-points every old citation.
+  Write every cross-reference to an ID bare, never in backticks, because the document consistency check treats an ID in inline code as an example, not a citation, and so never checks it.
 - **Requirement**: one atomic, testable "shall" sentence stating the **effect** the system must have, not the mechanism.
   No implementation detail, file names, library or algorithm choice, internal step, history or rationale: those belong in the architecture description, a design doc or an ADR, cited from Notes.
 

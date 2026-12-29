@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
+import os
 import shutil
 import sys
 import tempfile
@@ -26,15 +29,24 @@ class CacheTests(RepoCase):
             self.calls.append((rule, list(tests)))
             return real(work, file, source, rule, tests, timeout, sandbox)
 
-        patcher = mock.patch.object(guard_rules, "run_rule", spy)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        real_modules = guard_rules.run_modules
+
+        def modules_spy(work, file, source, rule, modules, timeout, sandbox=None):
+            self.calls.append((rule, list(modules)))
+            return real_modules(work, file, source, rule, modules, timeout, sandbox)
+
+        for name, fake in (("run_rule", spy), ("run_modules", modules_spy)):
+            patcher = mock.patch.object(guard_rules, name, fake)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def go(self, *extra: str, cache: bool = True, hints: bool = False) -> tuple[int, str, str]:
         self.calls.clear()
         argv = ["--all", "scripts/guard.py", *extra]
         if cache:
             argv += ["--cache-dir", str(self.cache)]
+        else:
+            argv.append("--no-cache")
         if not hints:
             argv.append("--no-hints")
         return self.run_cli(*argv)
@@ -62,7 +74,7 @@ class CacheTests(RepoCase):
         seen: list[bool] = []
         real = guard_rules.report_file
 
-        def report_file(root, work, file, lines, tests, timeout, sandbox=None, memo=None):
+        def report_file(root, work, file, lines, tests, timeout, sandbox=None, memo=None, deleted=False):
             seen.append(memo is not None and file in memo.loaded)  # loaded by run(), before this target's tests run
             return real(root, work, file, lines, tests, timeout, sandbox, memo)
 
@@ -78,7 +90,7 @@ class CacheTests(RepoCase):
         seen: list[set[str]] = []
         real = guard_rules.report_file
 
-        def report_file(root, work, file, lines, tests, timeout, sandbox=None, memo=None):
+        def report_file(root, work, file, lines, tests, timeout, sandbox=None, memo=None, deleted=False):
             seen.append(set(memo.loaded))
             return real(root, work, file, lines, tests, timeout, sandbox, memo)
 
@@ -139,9 +151,55 @@ class CacheTests(RepoCase):
         self.assertEqual(len(stored), len(set(stored)))
         self.assertFalse(any("gamma" in line for line in out.splitlines() if "(cached)" in line))
         shutil.rmtree(self.cache)
-        with mock.patch.object(guard_rules, "run_rule", lambda *a, **k: "timeout" if a[3] is not None else "pass"):
+        timing_out = lambda *a, **k: "timeout" if a[3] is not None else "pass"  # noqa: E731
+        with mock.patch.object(guard_rules, "run_rule", timing_out), mock.patch.object(guard_rules, "run_modules", timing_out):
             self.go()
         self.assertEqual(list(self.cache.glob("*.json")) if self.cache.exists() else [], [])
+
+    def stored_reds(self) -> list[Path]:
+        return list(self.cache.glob("*.json"))
+
+    def test_a_file_changed_between_the_key_and_the_read_and_restored_before_the_store_stores_no_red(self):
+        path = self.root / "scripts/guard.py"
+        original = path.read_bytes()
+        real, real_run, real_modules = guard_rules.report_file, guard_rules.run_rule, guard_rules.run_modules
+
+        def restoring(real_call):
+            def call(*args, **kwargs):
+                path.write_bytes(original)  # the tree is back to the keyed content before any red is stored
+                return real_call(*args, **kwargs)
+
+            return call
+
+        def report_file(root, work, file, lines, tests, timeout, sandbox=None, memo=None, deleted=False):
+            path.write_bytes(original + b"\n# edited after the key was taken\n")
+            return real(root, work, file, lines, tests, timeout, sandbox, memo)
+
+        with (
+            mock.patch.object(guard_rules, "report_file", report_file),
+            mock.patch.object(guard_rules, "run_rule", restoring(real_run)),
+            mock.patch.object(guard_rules, "run_modules", restoring(real_modules)),
+        ):
+            self.go()
+        self.assertEqual(self.stored_reds(), [])
+
+    def test_a_file_changed_after_the_read_stores_no_red(self):
+        path = self.root / "scripts/guard.py"
+        real_run, real_modules = guard_rules.run_rule, guard_rules.run_modules
+        original = path.read_bytes()
+
+        def editing(real_call):
+            def call(*args, **kwargs):
+                status = real_call(*args, **kwargs)
+                path.write_bytes(original + b"\n# edited mid-run\n")
+                return status
+
+            return call
+
+        with mock.patch.object(guard_rules, "run_rule", editing(real_run)), mock.patch.object(guard_rules, "run_modules", editing(real_modules)):
+            self.go()
+        path.write_bytes(original)
+        self.assertEqual(self.stored_reds(), [])
 
     def test_an_interrupted_run_keeps_the_reds_it_finished(self):
         real = guard_rules.run_rule
@@ -159,7 +217,7 @@ class CacheTests(RepoCase):
         stored = [rid for f in self.cache.glob("*.json") for rid in guard_rules.json.loads(f.read_text())["red"]]
         self.assertGreaterEqual(len(stored), 3)
         self.go()
-        self.assertLess(self.neutered_runs(), len(guard_rules.enumerate_rules(GUARD, None)))
+        self.assertLess(len({rule for rule, _ in self.calls if rule is not None}), len(guard_rules.enumerate_rules(GUARD, None)))
 
     def test_no_cache_dir_writes_nothing(self):
         code, out, _ = self.go(cache=False)
@@ -167,6 +225,86 @@ class CacheTests(RepoCase):
         self.assertEqual(list(self.cache.iterdir()), [])
         self.assertFalse((self.root / ".git" / "guard-rules-hints").exists())
         self.assertNotIn("(cached)", out)
+
+    def test_the_default_cache_resumes_an_interrupted_run_with_no_flags(self):
+        """Guard: red if a run with no cache flag stops keeping, or stops reading, the reds it finished."""
+        real = guard_rules.run_rule
+        seen = []
+
+        def interrupt(work, file, source, rule, tests, timeout, sandbox=None):
+            if rule is not None:
+                seen.append(rule)
+                if len(seen) == 4:
+                    raise KeyboardInterrupt
+            return real(work, file, source, rule, tests, timeout, sandbox)
+
+        with mock.patch.object(guard_rules, "run_rule", interrupt), self.assertRaises(KeyboardInterrupt):
+            self.run_cli("--all", "scripts/guard.py", "--no-hints")
+        self.assertTrue(any((self.root / ".git" / guard_rules.DEFAULT_CACHE_NAME).glob("*.json")))
+        self.calls.clear()
+        code, out, _ = self.run_cli("--all", "scripts/guard.py", "--no-hints")
+        self.assertEqual(code, 0, out)
+        self.assertIn("red (cached)", out)
+        self.assertLess(len({rule for rule, _ in self.calls if rule is not None}), len(guard_rules.enumerate_rules(GUARD, None)))
+
+    def test_the_run_names_the_default_store_and_the_flag_that_turns_it_off_before_any_work(self):
+        _, out, _ = self.run_cli("--all", "scripts/guard.py", "--no-hints")
+        self.assertEqual(out.splitlines()[0], f"guard_rules: cache {self.root / '.git' / guard_rules.DEFAULT_CACHE_NAME} (rules shown red are kept for a rerun; --no-cache turns this off)")
+
+    def test_no_cache_reads_and_writes_nothing_and_says_so(self):
+        _, out, _ = self.run_cli("--all", "scripts/guard.py", "--no-hints", "--no-cache")
+        self.assertEqual(out.splitlines()[0], "guard_rules: cache off (--no-cache)")
+        self.assertFalse((self.root / ".git" / guard_rules.DEFAULT_CACHE_NAME).exists())
+        self.assertNotIn("(cached)", out)
+
+    def test_no_cache_with_a_cache_dir_is_bad_usage(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            self.run_cli("--all", "scripts/guard.py", "--no-cache", "--cache-dir", str(self.cache))
+        self.assertEqual(caught.exception.code, 2)
+
+    def test_a_draft_run_never_reads_or_fills_the_default_store(self):
+        """Guard: red if a draft run, whose key names HEAD, reads or fills the red cache."""
+        self.run_cli("--all", "scripts/guard.py", "--no-hints")
+        store = self.root / ".git" / guard_rules.DEFAULT_CACHE_NAME
+        before = sorted(p.name for p in store.glob("*.json"))
+        self.assertTrue(before)
+        code, out, _ = self.run_cli("--draft", "--all", "scripts/guard.py", "--no-hints")
+        self.assertEqual(code, 0, out)
+        self.assertIn("guard_rules: cache off for a --draft run", out)
+        self.assertNotIn("(cached)", out)
+        self.assertEqual(sorted(p.name for p in store.glob("*.json")), before)
+
+    def test_an_unusable_default_store_fails_open_with_a_note(self):
+        """Guard: red if an unwritable store refuses or crashes the run instead of running without it."""
+        (self.root / ".git" / guard_rules.DEFAULT_CACHE_NAME).write_text("not a directory", encoding="utf-8")
+        code, out, _ = self.run_cli("--all", "scripts/guard.py", "--no-hints")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out.splitlines()[0], r"guard_rules: cache .*guard-rules-cache is not writable \(.+\); running without it, so an interrupted run starts again")
+        self.assertIn(": red", out)
+        self.assertNotIn("(cached)", out)
+
+    def test_a_linked_worktree_shares_the_main_repositorys_store(self):
+        """Guard: red if the default store moves under a per-worktree git directory."""
+        other = self.root.parent / (self.root.name + "-linked")
+        guard_rules._git(["worktree", "add", "--detach", str(other)], self.root)
+        self.addCleanup(shutil.rmtree, other, True)
+        here = Path.cwd()
+        try:
+            os.chdir(other)
+            code, out, _ = self.run_cli("--all", "scripts/guard.py", "--no-hints")
+        finally:
+            os.chdir(here)
+        self.assertEqual(code, 0, out)
+        store = self.root / ".git" / guard_rules.DEFAULT_CACHE_NAME
+        self.assertTrue(any(store.glob("*.json")))
+        self.assertFalse(list((self.root / ".git" / "worktrees").glob("*/" + guard_rules.DEFAULT_CACHE_NAME)))
+        code, out, _ = self.run_cli("--all", "scripts/guard.py", "--no-hints")
+        self.assertIn("red (cached)", out)
+
+    def test_the_merge_time_run_uses_the_same_store_name(self):
+        """Guard: red if the builder's default store and the pre-merge run's store drift apart."""
+        script = Path(guard_rules.__file__).resolve().parent.parent / "template" / "scripts" / "check_review_gate_premerge.sh"
+        self.assertIn(f"/{guard_rules.DEFAULT_CACHE_NAME}", script.read_text(encoding="utf-8"))
 
     def test_a_store_inside_the_checkout_is_refused_but_one_under_the_git_dir_is_not(self):
         for inside in (self.root / "scripts" / "cache", self.root / "cache"):
@@ -303,7 +441,7 @@ class CacheTests(RepoCase):
                 neutered.append(1)
             return "timeout" if args[3] is not None else "pass"
 
-        with mock.patch.object(guard_rules, "run_rule", timing_out):
+        with mock.patch.object(guard_rules, "run_rule", timing_out), mock.patch.object(guard_rules, "run_modules", timing_out):
             first = self.go()
             after_first = len(neutered)
             second = self.go()
@@ -397,7 +535,8 @@ class CacheTests(RepoCase):
         self.assertEqual(len(set(prints.values())), 2)
 
     def test_a_red_without_a_failing_test_id_records_no_hint(self):
-        with mock.patch.object(guard_rules, "run_rule", lambda *a, **k: "pass" if a[3] is None else "red"):
+        red_without_id = lambda *a, **k: "pass" if a[3] is None else "red"  # noqa: E731
+        with mock.patch.object(guard_rules, "run_rule", red_without_id), mock.patch.object(guard_rules, "run_modules", red_without_id):
             code, out, _ = self.go(hints=True)
         self.assertEqual(code, 0, out)
         (hint_file,) = list((self.root / ".git" / "guard-rules-hints").glob("*.json")) or [None]
@@ -431,10 +570,10 @@ class UnitTests(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.dir = Path(self._tmp.name)
 
-    def test_tool_blobs_hash_exactly_the_three_files_the_helper_runs_from(self):
+    def test_tool_blobs_hash_exactly_the_files_the_helper_runs_from(self):
         here = Path(guard_rules.__file__).resolve().parent
         blobs = guard_rules.tool_blobs()
-        self.assertEqual(sorted(blobs), ["_git_env.py", "_git_subprocess.py", "guard_rules.py"])
+        self.assertEqual(sorted(blobs), ["_git_env.py", "_git_subprocess.py", "guard_rules.py", "run_guard_tests.py"])
         for name, blob in blobs.items():
             self.assertEqual(blob, guard_rules.blob_sha((here / name).read_bytes()))
         self.assertEqual((guard_rules.CACHE_FORMAT, guard_rules.HINT_FORMAT), (1, 1))
@@ -548,7 +687,7 @@ class UnitTests(unittest.TestCase):
 
 class MemoTests(RepoCase):
     def args(self, **over: object) -> guard_rules.argparse.Namespace:
-        base = {"list": False, "cache_dir": None, "no_hints": False, "base": "HEAD"}
+        base = {"list": False, "cache_dir": None, "no_cache": False, "draft": False, "no_hints": False, "base": "HEAD"}
         return guard_rules.argparse.Namespace(**{**base, **over})
 
     def sha(self) -> str:
@@ -559,7 +698,9 @@ class MemoTests(RepoCase):
         self.addCleanup(shutil.rmtree, outside, True)
         self.assertIs(guard_rules.build_memo(self.args(list=True, cache_dir="relative", no_hints=True), self.root), guard_rules.NO_MEMO)
         self.assertIs(guard_rules.build_memo(self.args(list=True), self.root), guard_rules.NO_MEMO)
-        self.assertIs(guard_rules.build_memo(self.args(no_hints=True), self.root), guard_rules.NO_MEMO)
+        off = guard_rules.build_memo(self.args(no_hints=True, no_cache=True), self.root)
+        self.assertEqual((off.cache_dir, off.hints_dir, off.cache_line), (None, None, "guard_rules: cache off (--no-cache)"))
+        self.assertIsNot(guard_rules.build_memo(self.args(no_hints=True), self.root), guard_rules.NO_MEMO)
         self.assertIsNot(guard_rules.build_memo(self.args(cache_dir=outside, no_hints=True), self.root), guard_rules.NO_MEMO)
         self.assertIsNot(guard_rules.build_memo(self.args(), self.root), guard_rules.NO_MEMO)
 
@@ -568,7 +709,9 @@ class MemoTests(RepoCase):
         self.addCleanup(shutil.rmtree, outside, True)
         both = guard_rules.build_memo(self.args(cache_dir=outside), self.root)
         self.assertEqual((both.cache_dir, both.hints_dir), (Path(outside), self.root / ".git" / "guard-rules-hints"))
-        hints_only = guard_rules.build_memo(self.args(), self.root)
+        default = guard_rules.build_memo(self.args(), self.root)
+        self.assertEqual((default.cache_dir, default.hints_dir), (self.root / ".git" / guard_rules.DEFAULT_CACHE_NAME, self.root / ".git" / "guard-rules-hints"))
+        hints_only = guard_rules.build_memo(self.args(no_cache=True), self.root)
         self.assertEqual((hints_only.cache_dir, hints_only.hints_dir), (None, self.root / ".git" / "guard-rules-hints"))
         cache_only = guard_rules.build_memo(self.args(cache_dir=outside, no_hints=True), self.root)
         self.assertEqual((cache_only.cache_dir, cache_only.hints_dir), (Path(outside), None))

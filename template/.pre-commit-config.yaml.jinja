@@ -41,7 +41,18 @@ repos:
         always_run: true
         verbose: true
 
-      # Guard tests for scripts/. Most are tested once in TheForge itself;
+{% if ci_mode == 'local' %}      # A local-mode project runs no audit workflow, so its local full-suite script must name the
+      # dependency-audit step or record why it is left out (.forge/ci-and-checks.md). Always run:
+      # deleting the step in a commit that touches nothing else must still fail.
+      - id: local-audit-step
+        name: local full-suite script has the dependency-audit step
+        entry: python3 scripts/check_local_audit_step.py
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true
+
+{% endif %}      # Guard tests for scripts/. Most are tested once in TheForge itself;
       # only the two rendered-state tests (size caps, coverage floor) run
       # here. Trigger matches by extension, not by name, so a script this
       # project later adds isn't silently missed.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import unittest
@@ -70,8 +71,63 @@ class IdShapes(unittest.TestCase):
         self.assertEqual(rows, {"ABC1": {"one_a"}, "T12": {"two_b"}, "T3a": {"three_c"}})
 
 
+    def test_a_hyphenated_table_row_id_is_keyed_whole(self) -> None:
+        """Guard: red if the hyphenated branch of the row ID were removed."""
+        text = "| T-API-7 x | `one_a` |\n| T-AUTH-12a x | `two_b` |\n"
+        self.assertEqual(set(tmm.parse_rows(text)), {"T-API-7", "T-AUTH-12a"})
+
+    def test_a_hyphenated_detail_heading_is_keyed_whole(self) -> None:
+        """Guard: red if the heading ID pattern stopped reading hyphenated IDs."""
+        self.assertEqual(tmm.parse_rows("### T-DB-4 detail\n- `one_a`\n"), {"T-DB-4": {"one_a"}})
+
+
+    def test_the_documented_hyphenated_shapes_are_rows_in_tables_and_headings(self) -> None:
+        """Guard: red if the hyphenated prefix were narrowed to one letter or a segment lost its digits."""
+        for row_id in ("AB-API-7", "ABC-API-7", "T-K8S-1"):
+            self.assertEqual(set(tmm.parse_rows(f"| {row_id} x | `one_a` |\n")), {row_id}, row_id)
+            self.assertEqual(tmm.parse_rows(f"### {row_id} detail\n- `one_a`\n"), {row_id: {"one_a"}}, row_id)
+
+    def test_a_year_or_a_four_letter_prefix_is_not_a_row(self) -> None:
+        """Guard: red if a segment could start with a digit, or the prefix lost its three-letter cap."""
+        for first in ("CVE-2024-1", "ABCD-API-7"):
+            self.assertEqual(tmm.parse_rows(f"| {first} | `a_b` |\n"), {}, first)
+            self.assertEqual(tmm.parse_rows(f"### {first} detail\n- `a_b`\n"), {}, first)
+
+
 class MatchRows(unittest.TestCase):
     rows = tmm.parse_rows(MODEL)
+
+    def test_a_hyphenated_row_matches_by_changed_path(self) -> None:
+        """Guard: red if a hyphenated row never reached the path match."""
+        rows = tmm.parse_rows("| T-API-7 | `scripts/tool.py` |\n")
+        self.assertEqual(tmm.match_rows(rows, ["scripts/tool.py"]), {"T-API-7"})
+
+    def test_a_hyphenated_row_matches_by_changed_identifier(self) -> None:
+        """Guard: red if a hyphenated row never reached the identifier match."""
+        rows = tmm.parse_rows("| T-API-7 | `check_thing` |\n")
+        self.assertEqual(tmm.match_rows(rows, ["a.py"], "+def check_thing():\n"), {"T-API-7"})
+
+    def test_a_templated_name_matches_by_its_rendered_name(self) -> None:
+        """Guard: red if a row naming `tool.py` ignored a changed file whose source name wraps it in a conditional."""
+        rows = {"T9": {"tool.py"}}
+        self.assertEqual(tmm.match_rows(rows, ["scripts/{% if flag == 'on' %}tool.py{% endif %}"]), {"T9"})
+
+    def test_a_templated_name_that_also_ends_in_jinja_matches_by_its_rendered_name(self) -> None:
+        """Guard: red if the `.jinja` suffix stopped a wrapped name from being unwrapped, or a plain `.py.jinja` from matching its rendered name."""
+        rows = {"T9": {"donated-files.txt"}, "T8": {"tool.py"}}
+        self.assertEqual(tmm.match_rows(rows, ["x/{% if flag == 'on' %}donated-files.txt{% endif %}.jinja"]), {"T9"})
+        self.assertEqual(tmm.match_rows(rows, ["scripts/tool.py.jinja"]), {"T8"})
+
+    def test_a_templated_name_matches_a_row_naming_its_rendered_stem(self) -> None:
+        """Guard: red if only the rendered file name, not its stem, were matched."""
+        rows = {"T9": {"tool"}}
+        self.assertEqual(tmm.match_rows(rows, ["scripts/{% if flag == 'on' %}tool.py{% endif %}"]), {"T9"})
+
+    def test_a_wrapped_name_with_a_brace_or_percent_sign_is_not_unwrapped(self) -> None:
+        """Guard: red if the wrapper pattern accepted a brace or percent sign in the wrapped name."""
+        for wrapped in ("a{b.py", "a}b.py", "a%b.py"):
+            rows = {"T9": {wrapped}}
+            self.assertEqual(tmm.match_rows(rows, [f"scripts/{{% if x %}}{wrapped}{{% endif %}}"]), set())
 
     def test_a_full_path_matches(self) -> None:
         self.assertEqual(tmm.match_rows(self.rows, ["scripts/tool.py"]), {"T1"})
@@ -127,6 +183,36 @@ class Boundaries(unittest.TestCase):
     def test_a_detail_heading_continuing_past_the_id_is_not_a_detail(self) -> None:
         """Guard: red if the trailing word boundary of the heading ID were dropped."""
         self.assertEqual(tmm.parse_rows("### T1xyz detail\n- `a_b`\n"), {})
+
+    def test_other_hyphenated_first_cells_are_not_rows(self) -> None:
+        """Guard: red if the hyphenated branch stopped requiring a capital segment after the prefix."""
+        for first in ("REQ-001", "SHA-256", "UTF-8", "Cache-size", "Retry-limit"):
+            self.assertEqual(tmm.parse_rows(f"| {first} | `a_b` |\n"), {}, first)
+
+    def test_a_hyphenated_id_continuing_past_the_number_is_not_a_row(self) -> None:
+        """Guard: red if the trailing word boundary were dropped from the hyphenated branch."""
+        self.assertEqual(tmm.parse_rows("| T-API-7xyz | `a_b` |\n"), {})
+        self.assertEqual(tmm.parse_rows("### T-API-7xyz detail\n- `a_b`\n"), {})
+
+    def test_a_segment_longer_than_eight_characters_is_not_a_row(self) -> None:
+        """Guard: red if the segment length cap were removed."""
+        self.assertEqual(tmm.parse_rows("| T-ABCDEFGHI-7 | `a_b` |\n"), {})
+        self.assertEqual(set(tmm.parse_rows("| T-ABCDEFGH-7 | `a_b` |\n")), {"T-ABCDEFGH-7"})
+
+    def test_more_than_four_segments_is_not_a_row(self) -> None:
+        """Guard: red if the segment count cap were removed."""
+        self.assertEqual(tmm.parse_rows("| T-A-B-C-D-E-7 | `a_b` |\n"), {})
+        self.assertEqual(set(tmm.parse_rows("| T-A-B-C-D-7 | `a_b` |\n")), {"T-A-B-C-D-7"})
+
+    def test_a_long_run_of_segments_is_scanned_in_linear_time(self) -> None:
+        """Guard: red if the segment count cap were removed (quadratic backtracking)."""
+        import time
+
+        text = "T" + "-A" * 20000 + "x"
+        start = time.monotonic()
+        tmm.ROW_ID_RE.findall(text)
+        re.compile(rf"\b{tmm.ROW_ID}\b").findall(text)
+        self.assertLess(time.monotonic() - start, 1.0)
 
     def test_a_long_token_is_read_whole(self) -> None:
         """Guard: red if a token were read one character long."""

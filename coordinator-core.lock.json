@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "codeword": "MARSH LANTERN",
+  "codeword": "FERN QUARRY",
   "sections": {
     "Start-of-session self-check": [],
     "Your role": [
@@ -29,12 +29,12 @@
       {
         "path": ".forge/tickets-and-branches.md",
         "heading": "Closing keywords",
-        "sha256": "39d4371e43efa5686f64dbd2a4aa078e432cc4e279e052339cc94dc1cc659e87"
+        "sha256": "91858d0974e431515125548f201b0f2592fde91168d364b89825ff2d1696a226"
       },
       {
         "path": ".forge/feature-pipeline.md",
         "heading": "Stage 6: ticket it and queue it",
-        "sha256": "d631b3bf6198ad176412e14b140cff6798bba07b59677c1d0fe27e25df367eba"
+        "sha256": "f76c7edc8008c0597f79ee9eca4dd3ce985fb87ae20c87f63f5967447cb3a799"
       },
       {
         "path": ".forge/tickets-and-branches.md",
@@ -56,7 +56,7 @@
       {
         "path": "docs/agents/triage-labels.md",
         "heading": "`ready-for-build` and `ready-for-structure`",
-        "sha256": "a3e4e9123d814908ac380f2b04e95bb1140dff457d6404db5e88a5babf942cb3"
+        "sha256": "53298323a59c02ba0d2a480eacf2c37e36c787b90a491a2b5df0e543025d2c0a"
       },
       {
         "path": "docs/agents/triage-labels.md",
@@ -134,7 +134,7 @@
       {
         "path": "docs/agents/triage-labels.md",
         "heading": "State labels",
-        "sha256": "79e6e271b08e53dfd8b787317e95a10f870847774d397ba23b50fa8ab3f4d9e5"
+        "sha256": "1745706b0fece27bcdee04e5aaefde5e8d81bb0752ad174126938925c260123b"
       }
     ],
     "Owner approvals": [

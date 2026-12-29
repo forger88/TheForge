@@ -153,6 +153,22 @@ class DonationThroughMain(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("src/app.py", err)
 
+    def test_a_withdrawn_path_passes_and_an_unlisted_one_still_fails(self) -> None:
+        gone = ".github/workflows/lint.yml"
+        _write(self.tmp / "list.txt", "\n".join(PATHS) + f"\n!{gone}\n")
+        for files, expected in ((gone, 0), (f"{gone}\nother.txt", 1)):
+            with self.subTest(files=files):
+                _write(self.tmp / "gone.txt", files + "\n")
+                code, err = self.run_main("--head-ref", BRANCH, "--donated-list", str(self.tmp / "list.txt"), files="gone.txt")
+                self.assertEqual(code, expected, err)
+                if expected:
+                    self.assertIn("other.txt", err)
+
+    def test_a_path_the_list_does_not_withdraw_fails(self) -> None:
+        _write(self.tmp / "gone.txt", ".github/workflows/lint.yml\n")
+        code, err = self.run_main("--head-ref", BRANCH, "--donated-list", str(self.tmp / "list.txt"), files="gone.txt")
+        self.assertEqual(code, 1, err)
+
     def test_an_unreadable_list_fails(self) -> None:
         code, err = self.run_main("--head-ref", BRANCH, "--donated-list", str(self.tmp / "absent.txt"))
         self.assertEqual(code, 1)

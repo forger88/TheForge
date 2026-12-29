@@ -84,6 +84,37 @@ class GreenPushDistinguishesRefusalFromScriptBug(unittest.TestCase):
             "'treat as a script bug' instruction that covers GREEN-PUSH-FAILED",
         )
 
+    def test_every_green_push_outcome_is_named_with_its_handling(self) -> None:
+        self.assertRegex(
+            self.text,
+            re.compile(r"`GREEN-PUSH-OK`[^.]*\bneed no action\b"),
+            "a landed push must be named as needing no action, so a reader of "
+            "the log does not mistake the success line for an unknown token",
+        )
+        self.assertRegex(
+            self.text,
+            re.compile(r"a failed fetch is logged as `GREEN-PUSH-FETCH-FAILED`[^.]*\bnot a script bug\b"),
+            "a failed fetch must be named and carved out of the script-bug list",
+        )
+        self.assertRegex(
+            self.text,
+            re.compile(r"`GREEN-PUSH-FETCH-FAILED` needs no action[^.]*\bnothing retries the push\b"),
+            "the fetch-failure handling must not claim an automatic retry the suite-target logic does not make",
+        )
+
+    def test_fetch_failure_keeps_green_and_never_licenses_a_force_push(self) -> None:
+        self.assertRegex(
+            self.text,
+            re.compile(r"`GREEN-PUSH-FETCH-FAILED` needs no action[^.]*\bgreen` is unchanged\b"),
+            "the fetch-failure handling must say green did not move",
+        )
+        self.assertRegex(
+            self.text,
+            re.compile(r"several firings in a row is an environment problem[^.]*\bnever a reason to force-push\b"),
+            "a repeated fetch failure must be reported as an environment problem, "
+            "never answered with a force-push",
+        )
+
     def test_recovery_procedure_is_documented(self) -> None:
         self.assertIn(
             "Recovery when a marker push is refused",

@@ -317,6 +317,40 @@ class ParseDonatedTests(unittest.TestCase):
             self.assertEqual(forge_values.donated_paths(Path(tmp)), forge_values.parse_donated("scripts/a.py\n"))
 
 
+class ParseDonatedListTests(unittest.TestCase):
+    """A `!` line withdraws a path; it is validated like a listed path and never reaches `parse_donated`."""
+
+    TEXT = "# why\nscripts/a.py\n!.github/workflows/lint.yml\n"
+
+    def test_it_splits_donated_from_withdrawn(self) -> None:
+        self.assertEqual(forge_values.parse_donated_list(self.TEXT), (["scripts/a.py"], [".github/workflows/lint.yml"]))
+
+    def test_parse_donated_never_returns_a_withdrawn_line(self) -> None:
+        self.assertEqual(forge_values.parse_donated(self.TEXT), ["scripts/a.py"])
+
+    def test_a_withdrawn_path_gets_every_refusal_a_listed_path_gets(self) -> None:
+        refused = {
+            "a parent segment": "!scripts/../a.py\n",
+            "an absolute path": "!/etc/a.py\n",
+            "a drive path": "!C:/a.py\n",
+            "an empty path": "!\n",
+            "space after the bang": "! scripts/a.py\n",
+            "a duplicate withdrawal": "!scripts/a.py\n!scripts/a.py\n",
+            "listed and withdrawn": "scripts/a.py\n!scripts/a.py\n",
+            "withdrawn then listed": "!scripts/a.py\nscripts/a.py\n",
+        }
+        for name, text in refused.items():
+            with self.subTest(name):
+                with self.assertRaises(ValueError):
+                    forge_values.parse_donated_list(text)
+
+    def test_withdrawn_paths_reads_the_primarys_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / ".forge").mkdir()
+            (Path(tmp) / ".forge" / "donated-files.txt").write_text(self.TEXT)
+            self.assertEqual(forge_values.withdrawn_paths(Path(tmp)), [".github/workflows/lint.yml"])
+
+
 class ModeSwitchTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()

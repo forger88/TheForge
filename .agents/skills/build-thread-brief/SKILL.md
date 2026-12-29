@@ -55,9 +55,10 @@ This skill is the authoritative text of the build-thread brief; any copy in the 
 - **Why the owner wants the last three**: The owner cares about build throughput performance as well as product quality, and wants suitable data to drive continuous improvement of it.
 - **Stale tickets**: before scoping a ticket, re-verify it against current `origin/main` in a fresh worktree; other merges often fix part of it.
 - **Environment setup**: set up only what the ticket's scope needs, reading `docs/agents/build-thread-setup.md` before installing anything.
-  A prose-only doc edit with no script to run and no regenerated file needs nothing beyond the standing pre-commit hook.
 - **Tests**: focused tests only: the files and areas the change touches, guard tests, and files that reference what changed.
   The full suite (`python3 scripts/run_guard_tests.py -s scripts -p 'test_*.py' && python3 scripts/run_guard_tests.py -s template/scripts -p 'test_*.py'`) is Main Health's job; run it on a build thread only when genuinely needed, saying why in the status first.
+  The `Tests:` field records `<module>: baseline <pct> → branch <pct>` for each touched module, or `n/a — no code touched`.
+  "Not lowered", "held" and "scoped, not comparable" are not SDLC-100 records, and a PR whose `Tests:` line uses one in place of the figures does not satisfy the field.
 - **Reuse before you write**: before adding a helper, renderer, writer, check, mapping or hand-built data shape, search the codebase for an existing one that serves the same concern and reuse or extend it; a deliberate second copy states its reason at the site (`docs/principles.md`, "Don't repeat yourself"), and `/code-review`'s Standards axis checks it.
 - **Cost**: delegate mechanical sub-tasks (renames, stale-assertion sweeps, bulk find-and-fix, simple lookups) to mechanical-tier sub-agents.
   Do the substantive work and the self-review yourself, on build-tier.

@@ -49,6 +49,11 @@ def _footprint_key(path: str) -> str:
     return path.removesuffix(".jinja")
 
 
+def _stem(key: str) -> str:
+    """A footprint key's module stem, from its rendered file name."""
+    return Path(gate.rendered_file_name(Path(key).name)).stem
+
+
 def _is_test_for(path: str, stems: set[str]) -> bool:
     """A test source file named for one of the original's modules: `test_<stem>.<ext>`, `<stem>_test.<ext>`, `<stem>.test.<ext>` or `<stem>.spec.<ext>`."""
     name = Path(path).name
@@ -68,7 +73,7 @@ def lane_footprint_failures(paths: list[str], original_files: list[str], origina
     """Every changed file must be one the original PR changed (or its twin), a test named for one of them, the overrides
     log, or the threat model when this PR's `Security docs:` line names only rows the original's named (SDLC-125)."""
     keys = {_footprint_key(path) for path in original_files}
-    stems = {Path(key).stem for key in keys if len(Path(key).stem) >= 3}
+    stems = {_stem(key) for key in keys if len(_stem(key)) >= 3}
     original_rows, own_rows = _named_rows(original_body), _named_rows(body)
     failures = []
     for path in paths:

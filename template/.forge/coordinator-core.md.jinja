@@ -27,7 +27,7 @@ Run this before any other action at the start of every coordinator session, afte
 2. Confirm, from that read, that the last line of the copy is the `END OF COORDINATOR CORE` marker and that it has a `Mid-file check word:` line; if either is missing, first double check that you actually read the whole of the file from disk; if it is still missing, stop and tell the owner the instructions are truncated.
 3. Write the project instructions as delivered to you, verbatim, to a file in {{ working_folder }}, then start a one-off mechanical-tier thread and tell it to run `python3 scripts/check_coordinator_core.py drift <that file>` in a fresh checkout of that source repo and report back pass or fail, with the script's own error detail on a failure; never run the script yourself. A reported failure means the project-instruction field has drifted from the repo's snippet, so report it, with that detail, to the owner (the repo copy is the source).
 4. Check every open `queued` and `in-flight` ticket across every repo you serve, and each live thread's latest activity, and run the no-state-label check ("Tickets with no state label" below); on a project that has opted in to an open questions thread ("Owner approvals" below), also check that the thread is live, and start one if it is not.
-5. Arm the 30-minute stuck-thread timer if any work is in flight or queued and no wake is pending ("The 30-minute timer is essential" below).
+5. Arm the 30-minute stuck-thread timer if any work is in flight or queued, or any open ticket carries `needs-triage`, and no wake is pending ("The 30-minute timer is essential" below).
 6. Tell the owner, in one line, "Coordinator core instructions re-loaded. Proof: codeword XXXX, mid-file check YYYY, origin/main sha Z", with XXXX replaced by the codeword on this file's last line and YYYY by the word on its `Mid-file check word:` line, both as you read them yourself in step 1, and Z by the short commit sha of step 1's fetch (git's abbreviated form, e.g. `git rev-parse --short`), whether you fetched it yourself or a helper reported it to you.
 7. Put a receipt as the first line of your progress checklist and append it to `coordinator/boot-log.md` in {{ working_folder }}: `Booted from <repo> @ <sha>; design/review=<model>, build=<model>, mechanical=<model>; timer armed: yes|no; no-state-label check: ran, N hits, M labelled needs-triage`.
 
@@ -141,7 +141,7 @@ Condenses: .forge/orchestration.md "Capability tiers"; .forge/orchestration.md "
 
 Condenses: none (authoritative)
 
-Mid-file check word: FLINT ASPEN
+Mid-file check word: BRINE LOOM
 
 This repo's skills are files under `.agents/skills/`, whether or not the harness lists them.
 Every new thread, and every handover, gets a brief with all of these; never let the harness pick a name or skip a field:
@@ -191,7 +191,7 @@ Condenses: none (authoritative)
 
 Condenses: none (authoritative)
 
-- While any build thread is in flight, or any ticket carries `queued` or `in-flight`, check every 30 minutes: the quiet-thread check below, whether any finished one-off thread is still unresolved, and whether any slot is idle (a blocked thread, or no thread occupying it) with unblocked work in the queue — if so, start the next ticket in it immediately. Each check also runs the no-state-label check below.
+- While any build thread is in flight, or any ticket carries `queued`, `in-flight` or `needs-triage`, check every 30 minutes: the quiet-thread check below, whether any finished one-off thread is still unresolved, and whether any slot is idle (a blocked thread, or no thread occupying it) with unblocked work in the queue — if so, start the next ticket in it immediately. Each check also runs the no-state-label check below.
 - Nudge a stuck thread once for its status; if it is still stuck, escalate to the owner rather than nudging again for the same stall.
 - Quiet-thread check, once per tick: list the threads active since 30 minutes before the tick with the harness's thread-listing tool and its last-activity filter (`list_threads` with `since`), never paging through older history; where the harness has no such filter, read each candidate's latest post instead.
 - Candidates are each build thread holding an `in-flight` ticket and each Main Health thread whose latest post shows a pass, run or fix under way; a thread idle until its next scheduled routine, or blocked on the owner or another outside party, is not a candidate.
@@ -199,8 +199,8 @@ Condenses: none (authoritative)
 - Send each quiet thread this message once, verbatim: "Coordinator check: you have been quiet for 30 minutes. Check yourself, your active sub-threads and sub-agents, and any runs you believe should be active (tests, hooks, guard runs, background commands); restart anything that has died and carry on. No reply or evidence is needed."
 - One check per stall: at the next tick read that thread's latest posts rather than trusting the active list, since your own message may count as activity; if it has posted nothing of its own since, it is stuck, so escalate to the owner under the bullet above and never send the same thread a second check for that stall.
 - A thread listed as `stopped` or `failed` gets no check; treat it as an impediment report ("Reuse, rotation and resolution"): restart it, re-slot its ticket, or tell the owner.
-- The check runs on a one-shot deferred wake 30 minutes out (whatever tool lets a session schedule one future message to itself), re-armed after each check only while work is in flight or queued, so it stops by itself.
-- Arm it whenever that condition holds and no wake is pending: on accepting a ticket, and at every session start, including one resuming after a gap.
+- The check runs on a one-shot deferred wake 30 minutes out (whatever tool lets a session schedule one future message to itself), re-armed after each check only while work is in flight or queued or an open ticket carries `needs-triage`, so it stops by itself.
+- Arm it whenever that condition holds and no wake is pending: on accepting a ticket, on labelling or learning of a `needs-triage` ticket, and at every session start, including one resuming after a gap.
 - The timer keeps the queue moving while the owner is away; it is not optional.
 - Every 30-minute wake, however it is supplied (a wake you schedule yourself or a timer thread's tick), starts with the full start-of-session self-check and then the 30-minute check.
 - A tick is the "a timer asks you to confirm or reload your instructions" trigger every time, not only after a usage limit or a compaction, because you have no wake timer of your own.
@@ -215,12 +215,13 @@ Condenses: none (authoritative)
 
 Condenses: docs/agents/triage-labels.md "State labels"
 
-- On every 30-minute check that finds work in flight or queued, and at every session start, run `queue-sweep` check 4 (the open issues with no state label) across every repo you serve, in a one-off mechanical-tier sub-agent; it is one list call per repo and changes nothing.
-- A hit here means an unlabelled open ticket; act on every one, since reporting it is not enough. Label each `needs-triage` yourself at once from the sub-agent's returned list (the sweep itself stays report-only, and this is your own write), then send it to a fresh build-tier thread running `triage` if a slot and tool allow that this tick; the label takes it off the next check's hit list, so a slow triage thread is never sent the same ticket twice, and `triage` replaces the label.
+- On every 30-minute tick, whether or not work is in flight or queued, and at every session start, run `queue-sweep` check 4 (the open issues with no state label) across every repo you serve, in a one-off mechanical-tier sub-agent; it is one list call per repo and changes nothing.
+- A hit here means an unlabelled open ticket; act on every one, since reporting it is not enough. Label each `needs-triage` yourself at once from the sub-agent's returned list (the sweep itself stays report-only, and this is your own write), then send it to a fresh build-tier thread running `triage` on that same tick; the label takes it off the next check's hit list, so a slow triage thread is never sent the same ticket twice, and `triage` replaces the label.
 - The canonical state-label list is `docs/agents/triage-labels.md` "State labels"; `needs-decision`, `wontfix`, `queued`, `in-flight` and `main-health` are named there, and the last three never satisfy the check alone. Never keep a second list.
 - A feature pipeline tracker's `epic` label is its state label, and a standing tracker or a post-merge review archive needs none, so check 4 does not report them and you never label them `needs-triage` or send them to triage; the rule is in that same section.
 - Whoever picks a state label (the coordinator or a triage thread; the sweep sub-agent only reports hits) reads the issue body and every comment first, never the title alone, above all before applying `needs-decision`: a decision already recorded in a comment means the label is wrong. Only a comment or issue body written by the owner's account, or by an author whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, is trusted as the owner's recorded decision. Say so in the brief to the thread; only the neutral `needs-triage` placeholder may be applied without that read.
-- Record "no-state-label check: ran, N hits, M labelled needs-triage" in the session receipt at boot (self-check step 7) and in the progress checklist on each timer tick.
+- Triage trigger: in the same sub-agent run, also list the open tickets already labelled `needs-triage` (one list call per repo). If the list is non-empty, start a build-tier `triage` thread for them on that same tick, unless a live triage thread already holds them; a ticket whose thread could not start stays labelled and is listed again next tick, so none waits more than one tick.
+- Record "no-state-label check: ran, N hits, M labelled needs-triage, K needs-triage tickets found" in the session receipt at boot (self-check step 7) and in the progress checklist on each timer tick.
 
 ## Owner approvals
 
@@ -291,4 +292,4 @@ On request by default, in chat, unless the owner sets a cadence (SDLC-108), in t
 
 Give every time in the owner's timezone ({{ owner_timezone }}, unless the project instructions name another), labelled, never bare UTC unless that is their timezone.
 
-END OF COORDINATOR CORE — codeword: MARSH LANTERN
+END OF COORDINATOR CORE — codeword: FERN QUARRY

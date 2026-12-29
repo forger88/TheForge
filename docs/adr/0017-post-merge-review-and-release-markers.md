@@ -102,3 +102,16 @@ A research pass (2026-12-12) found that step reliably skipped in practice, acros
 The fix is now derived, not posted: `scripts/markers.py`'s `advance-review-clean` walks a closed, still-unfixed finding's merged-PR timeline itself (`derive_fix`), accepting a candidate PR only when the same ticket number closes on both the PR's own `Ticket:` line and its immutable squash commit message (the second check exists because a PR body can be edited after merge, so the `Ticket:` line alone is not enough proof).
 A PR whose `Ticket:` line does not claim the finding is never derived; a person still names it with `record-fix --issue`, exactly as decision 4 already provided for a closed-but-unrecorded finding.
 The derived result is cached as the same trusted `<!-- post-merge-fix sha=... -->` comment decision 4 always used, so a later run reads the cache before re-deriving, and `review-clean`'s own rule for what counts as a fix is unchanged: a PR's merger no longer has a manual step to forget, and `.agents/skills/watch-main-ci/SKILL.md`'s own tick now runs `advance-review-clean` on every firing, not only inside a full review pass, so a derivable fix unblocks `review-clean` with no new merge needed to trigger one.
+
+## Amendment (2026-12-27)
+
+Decision 4's trusted `post-merge-fix` comment also has a person-attested writer for a finding resolved with no fixing PR at all.
+`markers.py record-fix-by-owner` posts the same marker against `origin/main`'s tip, quoting the owner's decision card, chosen option, date and a reason category (`already-fixed`, `stale` or `decided`), and refuses an open ticket, a non-finding ticket, or any missing value.
+The reader is unchanged: a fix comment counts only from a trusted author, on a closed ticket whose last close carries no commit, after the last reopen.
+The card is an audit record, not a mechanical control; the trust rests on the commenting account, as for every other fix comment.
+
+## Amendment (2026-12-27, record-fix retired)
+
+`markers.py record-fix` and its `--issue` route are removed, and `implement-with-merge` step 3 and the post-merge-review skill no longer name them (owner decision on the tracking ticket, 2026-12-27: "Narrow to removal").
+The fix is derived from the closing PR (the 2026-12-12 amendment above), so the command had no remaining job except naming a PR whose `Ticket:` line did not claim a finding it closed.
+That case is now resolved by the owner on a decision card and recorded with `record-fix-by-owner` (reason `already-fixed`), the same route as a finding resolved with no fixing PR; decision 4's "a person names the PR" clause no longer applies.

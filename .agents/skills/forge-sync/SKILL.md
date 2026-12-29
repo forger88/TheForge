@@ -39,7 +39,7 @@ This read-only script diffs the current `_commit` against the ref the update wil
 Read every line of a non-zero exit: a real finding is a stop, not a PR-body note, and the update waits until you are satisfied the change is safe to execute, the bar "Review and merge" sets for the sync PR.
 
 Paste the script's last stdout line (`Trust diff: <old>..<new> clean`, or `Trust diff: <old>..<new> changed: <paths>`) into the sync PR body verbatim, except that after a non-zero exit you rewrite `changed: ...` to `reviewed: <paths> — <why it is safe to execute>` once you have actually read the diff and are satisfied it is safe.
-`review-gate-check.yml` runs `scripts/check_forge_sync_trust_record.py` on every PR that changes `.copier-answers.yml`'s `_commit`, checking the line's range matches that change and its result is `clean` or a non-blank `reviewed: ...`, never a bare `changed: ...`.
+The pre-merge wrapper (`scripts/check_review_gate_premerge.sh`) at every merge, and `review-gate-check.yml` where a project keeps it, run `scripts/check_forge_sync_trust_record.py` through `scripts/check_forge_sync_pr.py` on every PR that changes `.copier-answers.yml`'s `_commit`, checking the line's range matches that change and its result is `clean` or a non-blank `reviewed: ...`, never a bare `changed: ...`.
 
 ## Run the update
 
@@ -118,7 +118,7 @@ Run `pre-commit run --all-files` so every guard sees the synced files.
 `copier update` may have added, removed or reworded a `- **SDLC-NNN**: ...` statement in `docs/software-development-lifecycle.md` (including adding, removing or moving its `*(desirable)*` marker, which SDLC-002 treats as a meaning change).
 Only the owner approves that (`.forge/process-and-evidence.md`, "Process changes follow the lifecycle doc"), so it never rides this sync PR, even on a clean merge.
 
-`review-gate-check.yml` runs `scripts/check_sdlc_wording_hold.py` on every PR whose `.copier-answers.yml` `_commit` changes, whatever its body or changed-file list says, because a conflict resolved to the project's side can leave the file unchanged although upstream changed statements.
+The pre-merge wrapper at every merge, and `review-gate-check.yml` where a project keeps it, run `scripts/check_sdlc_wording_hold.py` (through `scripts/check_forge_sync_pr.py`) on every PR whose `.copier-answers.yml` `_commit` changes, whatever its body or changed-file list says, because a conflict resolved to the project's side can leave the file unchanged although upstream changed statements.
 It recomputes what upstream changed (`check_sdlc_wording_changes.py`'s `account()`) and fails the PR when a statement upstream changed between the two `_commit`s still differs from its pre-sync text, when the body's "SDLC upstream changes" line (step 1) is missing or doesn't match, or when any other SDLC statement changed with no matching upstream change, or when the "SDLC wording held" line ("Review and merge") is missing or blank.
 
 1. Run `python3 scripts/check_sdlc_wording_changes.py --template <clone> --old <old _commit> --new <new _commit> <pre-sync copy> docs/software-development-lifecycle.md`, where `<clone>` is the full `git clone` of `.copier-answers.yml`'s `_src_path` step 2 also uses, and `<pre-sync copy>` is the copy from "Before you start" step 7, **never** a render of the old upstream template, which would report every owner-approved local amendment as "changed" and have step 3 silently revert it.
@@ -165,7 +165,7 @@ A TheForge release can ask the integrator for more than conflict resolution (cre
    So build the manifest once before it, by running "Check the result" step 1 now, and redo step 1 whole after the last answer change.
 3. Paste `check_integrator_steps.py`'s own first line into the sync PR body under "Integrator steps" (see "Review and merge"), then one line per item underneath it: `#<id>: <what was done, why it doesn't apply, or the ticket it's tracked under>`.
 
-`review-gate-check.yml` re-runs `check_integrator_steps.py --pr-body` on every PR whose `.copier-answers.yml` `_commit` changes, failing it when an item in the range has no `#<id>` token inside the body's "Integrator steps" section (from a line that starts with the marker to the next heading); "none" passes with nothing further.
+The pre-merge wrapper at every merge, and `review-gate-check.yml` where a project keeps it, re-run `check_integrator_steps.py --pr-body` (through `scripts/check_forge_sync_pr.py`) on every PR whose `.copier-answers.yml` `_commit` changes, failing it when an item in the range has no `#<id>` token inside the body's "Integrator steps" section (from a line that starts with the marker to the next heading); "none" passes with nothing further.
 
 ## Check for a rule that forbids a resumed reviewer
 

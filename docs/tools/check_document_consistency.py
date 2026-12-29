@@ -38,18 +38,15 @@ from render_diagrams import render_d2  # noqa: E402
 # This project's own requirement-ID convention (`.forge/requirements-driven-changes.md`):
 # `FR-NNN` (functional) / `NF-NNN` (non-functional), at least three digits, never reused.
 REQUIREMENT_ID = re.compile(r"\b(?:FR|NF)-\d{3,}\b")
-# A definition is a full requirements-table row: `| FR-001 | <shall ...> |
-# <status> |` (`.forge/requirements-driven-changes.md`'s statuses, plus
-# `N/A` for a retired ID's row). Anchoring on the trailing status column,
-# not just the leading `| FR-NNN |`, is what tells a real definition apart
-# from a citation that happens to open a table row too -- a "known gaps"
-# table's row also starts `| FR-NNN |`, but its own last column is a gap
-# description or a tracking ref, never a status.
-_REQUIREMENT_STATUS = r"Satisfied|Partially Satisfied|Not yet Satisfied|N/A"
-REQUIREMENT_DEFINITION = re.compile(
-    rf"^\|\s*((?:FR|NF)-\d{{3,}})\s*\|\s*(?:.*?)\s*\|\s*(?:{_REQUIREMENT_STATUS})\s*\|\s*$",
-    re.MULTILINE,
-)
+# Invariant: a requirement is defined by the table it sits in, never by where its
+# line ends. A table whose header has an `ID` first cell and a `Status` cell
+# (`.agents/skills/requirements-spec/SKILL.md`'s shape) defines every ID in its
+# body rows, whatever other columns it has; any other table's ID is a citation
+# (a known-gaps row also opens `| FR-NNN |`).
+REQUIREMENT_STATUSES = ("Satisfied", "Partially Satisfied", "Not yet Satisfied", "N/A")
+_TABLE_LINE = re.compile(r" {0,3}\|")
+_DELIMITER_ROW = re.compile(r"\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*")
+_CELL_SEPARATOR = re.compile(r"(?<!\\)\|")
 ADR_REFERENCE = re.compile(r"\bADR-(\d{4})\b")
 MARKDOWN_IMAGE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 # Fenced blocks and inline code spans are literal text to Pandoc, never
@@ -292,6 +289,66 @@ def check_d2_blocks(
     return issues
 
 
+@dataclass(frozen=True)
+class _RequirementRow:
+    requirement_id: str | None
+    id_span: tuple[int, int]
+    raw_id_cell: str
+    status: str
+    line: int
+
+
+def _table_cells(line: str) -> list[str]:
+    body = line.strip()
+    body = body[1:] if body.startswith("|") else body
+    body = body[:-1] if body.endswith("|") and not body.endswith("\\|") else body
+    return [cell.strip() for cell in _CELL_SEPARATOR.split(body)]
+
+
+def _id_from_cell(cell: str) -> str | None:
+    for wrapper in ("`", "**"):
+        if len(cell) > 2 * len(wrapper) and cell.startswith(wrapper) and cell.endswith(wrapper):
+            cell = cell[len(wrapper) : -len(wrapper)].strip()
+            break
+    return cell if REQUIREMENT_ID.fullmatch(cell) else None
+
+
+def _requirement_rows(text: str, fenced_spans: list[tuple[int, int]]) -> list[_RequirementRow]:
+    """Body rows of every requirement table (header: `ID` first, a `Status` cell)."""
+    lines: list[tuple[int, int, str]] = []  # (number, offset, text)
+    offset = 0
+    for number, line in enumerate(text.split("\n"), start=1):
+        in_fence = _is_inside_code((offset, offset), fenced_spans)
+        lines.append((number, offset, "" if in_fence else line))
+        offset += len(line) + 1
+    rows: list[_RequirementRow] = []
+    index = 0
+    while index < len(lines):
+        if not _TABLE_LINE.match(lines[index][2]):
+            index += 1
+            continue
+        end = index
+        while end < len(lines) and _TABLE_LINE.match(lines[end][2]):
+            end += 1
+        run = lines[index:end]
+        index = end
+        if len(run) < 2 or not _DELIMITER_ROW.fullmatch(run[1][2]):
+            continue
+        header = [cell.lower() for cell in _table_cells(run[0][2])]
+        if not header or header[0] != "id" or "status" not in header:
+            continue
+        status_index = header.index("status")
+        for number, line_offset, line in run[2:]:
+            cells = _table_cells(line)
+            raw_id = cells[0]
+            requirement_id = _id_from_cell(raw_id)
+            match = REQUIREMENT_ID.search(line)
+            span = (line_offset + match.start(), line_offset + match.end()) if match else (0, 0)
+            status = cells[status_index] if status_index < len(cells) else ""
+            rows.append(_RequirementRow(requirement_id, span, raw_id, status, number))
+    return rows
+
+
 def _is_inside_code(span: tuple[int, int], code_spans: list[tuple[int, int]]) -> bool:
     start, end = span
     return any(code_start <= start and end <= code_end for code_start, code_end in code_spans)
@@ -308,7 +365,8 @@ def check_requirement_ids(documents: list[Path], root: Path) -> list[Issue]:
 
     An ID written inside inline or fenced code (an illustrative example of
     the ID *shape*, such as the convention note's `` `FR-001` ``..`` `FR-099` ``
-    range) is never a real citation or definition. Spans are found against
+    range) is never a real citation; a requirement table's backticked ID cell
+    is the one code span read as a definition. Spans are found against
     the original text, not a code-stripped copy, so a fenced block's own
     newlines don't shift the line numbers reported below.
     """
@@ -319,17 +377,22 @@ def check_requirement_ids(documents: list[Path], root: Path) -> list[Issue]:
     for document in documents:
         relative = str(document.relative_to(root))
         text = document.read_text(encoding="utf-8")
-        code_spans = [match.span() for match in FENCED_CODE.finditer(text)]
-        code_spans += [match.span() for match in INLINE_CODE.finditer(text)]
-
-        definition_matches = [
-            match
-            for match in REQUIREMENT_DEFINITION.finditer(text)
-            if not _is_inside_code(match.span(), code_spans)
-        ]
-        for match in definition_matches:
-            definitions.setdefault(match.group(1), []).append(relative)
-        defined_spans = {match.span(1) for match in definition_matches}
+        fenced_spans = [match.span() for match in FENCED_CODE.finditer(text)]
+        code_spans = fenced_spans + [match.span() for match in INLINE_CODE.finditer(text)]
+        defined_spans = set()
+        for row in _requirement_rows(text, fenced_spans):
+            if row.status not in REQUIREMENT_STATUSES or row.requirement_id is None:
+                issues.append(
+                    Issue(
+                        "unrecognised-requirement-row",
+                        relative,
+                        f"line {row.line}: ID cell {row.raw_id_cell!r}, status {row.status!r} "
+                        f"is not one of {', '.join(REQUIREMENT_STATUSES)}",
+                    )
+                )
+            if row.requirement_id is not None:
+                definitions.setdefault(row.requirement_id, []).append(relative)
+                defined_spans.add(row.id_span)
         for match in REQUIREMENT_ID.finditer(text):
             if match.span() in defined_spans or _is_inside_code(match.span(), code_spans):
                 continue
@@ -447,7 +510,8 @@ def main(argv: list[str] | None = None) -> int:
     if not issues:
         print(
             "Cross-document consistency checks passed: no broken references, "
-            "missing images, failed D2 renders, or duplicate requirement IDs."
+            "missing images, failed D2 renders, duplicate requirement IDs, "
+            "or unrecognised requirement rows."
         )
         return 0
 

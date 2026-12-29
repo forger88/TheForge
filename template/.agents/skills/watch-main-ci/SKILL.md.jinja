@@ -1,7 +1,7 @@
 {% from 'template/.forge/_macros.jinja' import repo_value with context -%}
 ---
 name: watch-main-ci
-description: "The full Main Health routine for this repo: the post-merge review pass, the local full-suite stand-in check, their shared setup, reading the scheduled CI pass, and the rotation/handover protocol between Main Health threads. Use when asked to watch, monitor, or babysit main's CI health, or when running or handing over the Main Health thread."
+description: "The full Main Health routine for this repo: the post-merge review pass, the local full-suite stand-in check, their shared setup, reading the scheduled CI pass (where the project runs one), and the rotation/handover protocol between Main Health threads. Use when asked to watch, monitor, or babysit main's CI health, or when running or handing over the Main Health thread."
 disable-model-invocation: true
 ---
 
@@ -25,7 +25,11 @@ The procedure below reads these values instead of naming files directly; when th
 | Screenshot refresh command | {% if screenshot_refresh_command %}`{{ screenshot_refresh_command }}` (the `screenshot_refresh_command` answer){% else %}none: this project captures no committed screenshots (the `screenshot_refresh_command` answer is empty){% endif %} |
 | Shared setup command | `{{ repo_value('setup_command') }}` |
 | Full test suite command | `{{ repo_value('test_command') }}` |
+{% if ci_mode == 'local' -%}
+| Dispatched CI workflows (scheduled pass) | none: this project runs no scheduled CI pass (the `ci_mode` answer is `local`); `review-gate-check.yml` runs on pull requests and is never dispatched |
+{%- else -%}
 | Dispatched CI workflows (scheduled pass) | every check workflow under `.github/workflows/`; list them here by name once stage 0 settles them |
+{%- endif %}
 | Working folder for mutable state | {{ working_folder }} |
 | Held sync ticket's trusted author | `{{ repo_value('repo_owner') }}`, correct only when this repo is owned by a user, since a GitHub issue is always authored by a user account, never an organisation. If `{{ repo_value('repo_owner') }}` names an organisation, change this row to the account Main Health and `forge-sync` authenticate and post as, and record the override in `docs/forge-overrides.md` |
 
@@ -48,13 +52,19 @@ A companion's Main Health runs only while its row in the primary's `forge-compan
 
 ## Why two routines exist
 
-This repo runs no CI on pull requests or on push to `main`: every check workflow under `.github/workflows/` is manual-dispatch only, to keep CI minutes down (`.forge/ci-and-checks.md`, "Don't manually trigger CI runs").
+{% if ci_mode == 'local' -%}
+This repo runs no scheduled CI pass (its `ci_mode` answer is `local`): the only workflow is `review-gate-check.yml`, which runs on every pull request and is never dispatched (`.forge/ci-and-checks.md`, "Don't manually trigger CI runs").
+The local full-suite script (Routine 2) is therefore this project's only full-suite signal, not a stand-in for one, so a regression on `main` is seen only when it runs.
+Nothing here changes the "Don't manually trigger CI runs" rule: this thread still never dispatches or re-runs a workflow outside that rule's one named exception.
+{%- else -%}
+This repo runs no CI on push to `main`, and on pull requests only `review-gate-check.yml`: every other check workflow under `.github/workflows/` is manual-dispatch only, to keep CI minutes down (`.forge/ci-and-checks.md`, "Don't manually trigger CI runs").
 The full check pass is dispatched on `main` on the owner's schedule (twice a day by default), only when something has merged since the last pass, so between dispatches a regression on `main` has no CI signal at all.
 
 **Dispatching the real workflows is always the preferred signal.**
 The local full-suite script (Routine 2) exists only because CI runners aren't affordable more often than the scheduled dispatch: it is a local stand-in for the missing signal, a workaround, not a replacement for real CI.
 If CI becomes cheap enough to run more often (a plan change, a self-hosted runner), dispatch real CI more often and retire or shrink this script's role.
 Nothing here changes the "Don't manually trigger CI runs" rule: this thread still never dispatches or re-runs a workflow outside that rule's two named exceptions.
+{%- endif %}
 
 The other routine, the **post-merge review pass**, is not a stand-in for anything.
 It reviews what several merged PRs did *together*, catching a class of bug (cross-PR, migration, resource-exhaustion-under-execution) that even fully staffed per-PR CI and review wouldn't, so it runs on its own merit regardless of CI affordability.
@@ -85,9 +95,11 @@ Every 5th pass also includes `post-merge-review`'s step 5a (the tautological-tes
 **Every firing, skipped or not, also runs `python3 scripts/markers.py advance-review-clean`.**
 `advance-review-clean` derives a closed finding ticket's fix from its merging PR's own `Ticket:` line and squash commit message (TheForge's ADR-0017, decision 4), so a derivable fix can unblock `review-clean` between two review passes with no new merge to trigger one; a skipped firing still tries this one cheap, API-and-git-only step before it does nothing else.
 Report any `REVIEW-CLEAN-BLOCKED` line this cheap run logs the same way step 9 of a full pass does, and run `advance-clean-green` right after when `review-clean` moved.
+Every firing also runs `python3 scripts/markers.py close-covered-passes`, so a feature's pass ticket filed or unblocked after the run that covered its slices still closes within one firing, and handles its `FEATURE-PASS-*` lines as step 10 of a full pass does.
+When asked to run a feature's pass, run `close-covered-passes` first and run a scoped pass only if that ticket stays open.
 
 **Procedure**: `.agents/skills/post-merge-review/SKILL.md` has the full procedure (the markers, the surviving-lines file set, batching by subsystem, the grading rules, the **security axis** (STRIDE against `docs/security/threat-model.md` and the rest of `docs/security/`, with no change to this cadence), the capability-tier split, filing and bundling, and the operational safety rules); read it before running a pass rather than relying on a summary here.
-A finding ticket the markers report as closed but unrecorded (`REVIEW-CLEAN-BLOCKED`) is recorded only against a PR a person names, by the sub-step in `post-merge-review`'s step 9.
+A finding ticket the markers report as closed but unrecorded (`REVIEW-CLEAN-BLOCKED`) is resolved by the routes in `post-merge-review`'s step 9: a follow-up a person names (`record-decided-via`), or the owner's decision card (`record-fix-by-owner`), or a waiver or duplicate comment.
 The tracker issue {{ repo_value('pmr_ref') }} holds the run log (SDLC-095), never the procedure; the `reviewed` marker is the watermark (SDLC-120): an issue body has a size limit and is the wrong place for text that changes more often than the skill enforcing it.
 
 **The same firing also runs `queue-sweep`** (`.agents/skills/queue-sweep/SKILL.md`): the first firing of each day (02:00 UTC in the example cron), so no separate trigger or state file picks which firing runs it.
@@ -116,11 +128,12 @@ It is API and git only, with no test load, so it needs no environment setup and 
 ## Routine 2: the local full-suite stand-in check
 
 **The script is project-owned and not generated.**
-If the project has not yet written `{{ repo_value('local_full_suite_script') }}`, this routine is an open gap: record it on the post-merge review tracker {{ repo_value('pmr_ref') }} and run only Routine 1 and the scheduled CI pass.
+If the project has not yet written `{{ repo_value('local_full_suite_script') }}`, this routine is an open gap: record it on the post-merge review tracker {{ repo_value('pmr_ref') }} and run only Routine 1{% if ci_mode == 'local' %}; this project then has no full-suite signal at all, so also report it to the owner{% else %} and the scheduled CI pass{% endif %}.
 Lead that note with its own marker, `<!-- local-full-suite-script-missing -->`, distinct from the archive-comment marker on the same tracker, so `queue-sweep` never mistakes it for one.
 The script runs every check that can run in the agent's sandbox (lint, type checks, the pin guard, migrations, the full test suite with its coverage floor, end-to-end tests against local services) as named steps, and itself:
 
-- derives its pre-commit-backed steps from `.pre-commit-config.yaml`'s own hook ids (one step per hook, skipping only ones meaningless on a checkout of `main`, such as a commit-message hook) rather than hand-copying a second list, so a hook added to the config also runs against `main` with no edit here;
+{% if ci_mode == 'local' %}- runs the full-tree vulnerability audit of the pinned dependencies, in the project's own tool, as a step named `dependency-audit` (no audit workflow runs in this mode); a project that leaves it out writes the line `dependency-audit: omitted — <reason>` in the script and records the owner's accepted risk in its threat model's accepted-risks section (SDLC-107), and the `local-audit-step` hook fails until one of the two is there;
+{% endif %}- derives its pre-commit-backed steps from `.pre-commit-config.yaml`'s own hook ids (one step per hook, skipping only ones meaningless on a checkout of `main`, such as a commit-message hook) rather than hand-copying a second list, so a hook added to the config also runs against `main` with no edit here;
 - holds an exclusive lock for its whole run (for example `flock` on a file at one fixed path, inside a directory the script creates private to its user and refuses when another account owns it or could write to it), exits with a distinct code (75 by convention) if a second run starts, and offers `--is-running` (exit 0 means running);
 - accepts a `SKIP` list of step names for a resumed or partial run;
 - **on a full run (`SKIP` empty), and only when an explicit publish switch is set** (for example `{{ repo_value('local_full_suite_publish_var') }}=1`), **posts one comment on the local full-suite evidence tracker {{ repo_value('lfs_ref') }}**: a single-line marker `<!-- local-full-suite-evidence sha=<sha> finished=<ISO8601 UTC> aggregate=pass|fail -->` (`pass` only when every step passed) followed by a human-readable per-step table.
@@ -128,7 +141,9 @@ The script runs every check that can run in the agent's sandbox (lint, type chec
 - **also attempts a commit status per step it ran** (`{{ repo_value('lfs_status_context') }}/<step>`, success or failure, a description like `PASS 312s`) plus one aggregate `{{ repo_value('lfs_status_context') }}` status, all on the run's HEAD sha, as a best-effort secondary record gated by the same publish switch.
   Some agent environments refuse commit-status writes outright; that refusal is expected there, not a bug: log `STATUS-POST-REFUSED` and carry on.
   A status post failing for any other reason logs `STATUS-POST-FAILED`, which *is* worth investigating, since the tracker comment already proves the run and its publish switch worked;
-- on a fully clean run with publishing on, pushes `green` through `python3 scripts/markers.py push green <sha>`, which skips a sha that is not on `origin/main` or is at or behind `green` and logs `GREEN-PUSH-SKIPPED-STALE` (no failure: a clean result for a commit `green` already passed is not evidence to move it), and otherwise fast-forwards `refs/heads/green` with a plain non-force push, which needs only `git push`, not the statuses.
+- on a fully clean run with publishing on, pushes `green` through `python3 scripts/markers.py push green <sha>`, which skips a sha that is not on `origin/main` or is at or behind `green` and logs `GREEN-PUSH-SKIPPED-STALE` (no failure: a clean result for a commit `green` already passed is not evidence to move it), and otherwise fast-forwards `refs/heads/green` with a plain non-force push, which needs only `git push`, not the statuses, and logs `GREEN-PUSH-OK` when the push lands.
+  The helper fetches `origin main` before it decides anything; a failed fetch is logged as `GREEN-PUSH-FETCH-FAILED` and nothing is pushed, so `green` stays where it was (a network or remote problem reaching the remote before any push is attempted, not a script bug and not a stuck ref).
+  The same tokens with another marker's name in front (`REVIEWED-PUSH-OK`, `REVIEW-CLEAN-PUSH-FETCH-FAILED` and so on) mean the same for that marker.
   A passing run on a commit behind `main`'s head still moves `green`, because the suite alternates targets (below).
   A rejection the remote makes because of the ref's own state (non-fast-forward) or a platform policy that applies regardless (such as GitHub's GH007 private-email-address block, where it applies) is logged as `GREEN-PUSH-REFUSED`, never a script bug: `green` is stuck and needs the recovery below, not a code fix.
   A rejection for bad or expired credentials (a principal with no write access, a token error) is logged as `GREEN-PUSH-FAILED`: an environment misconfiguration to fix, not a stuck ref.
@@ -149,7 +164,7 @@ When a published full run reports `changed>0`, this thread refreshes them before
 This follows Routine 2's overlap rule below like any other Main Health work.
 The verdict reads the newest full run's report, so after the refresh PR merges it stays stopped until the next full run posts a report whose screenshots line says `changed=0`.
 
-**Cadence**: on a schedule (twice daily by default, interleaved with the dispatched-CI cadence so the two signals alternate), skipping the firing when `python3 scripts/markers.py suite-target` exits 1, meaning `review-clean`'s tip already has a result and `main`'s head has passed.
+**Cadence**: on a schedule (twice daily by default{% if ci_mode != 'local' %}, interleaved with the dispatched-CI cadence so the two signals alternate{% endif %}), skipping the firing when `python3 scripts/markers.py suite-target` exits 1, meaning `review-clean`'s tip already has a result and `main`'s head has passed.
 The target is `review-clean`'s tip while it has no result yet, otherwise `origin/main`'s head (retried while it has no pass), so each marker's commit gets tested without a run per merge.
 Schedule it with the harness's recurring-trigger tool, and have the fired prompt run `suite-target` first and pass its output as the sha to check out before running anything.
 
@@ -184,7 +199,9 @@ Report it like any other red step.
 **Every full run (`SKIP` empty) posts its own evidence (SDLC-099, SDLC-103)** to the local full-suite evidence tracker {{ repo_value('lfs_ref') }}, with no separate action here.
 A resumed or partial run (`SKIP` non-empty) attempts per-step commit statuses for the steps it reran but posts no tracker comment and no aggregate status: a run that didn't exercise every check has nothing to aggregate and is not the record `queue-sweep`'s overdue check looks for.
 Treat an `ISSUE-POST-FAILED`, `STATUS-POST-FAILED` or `GREEN-PUSH-FAILED` log line as a script bug to investigate, never as a reason to treat the run's actual result as unproven, and never as a reason to force-push.
-`STATUS-POST-REFUSED` (where the environment's GitHub proxy blocks commit-status writes; the tracker comment is the evidence there) and `GREEN-PUSH-SKIPPED-STALE` (the sha is not ahead of `green`, or is not on `origin/main`) need no action.
+`STATUS-POST-REFUSED` (where the environment's GitHub proxy blocks commit-status writes; the tracker comment is the evidence there), `GREEN-PUSH-SKIPPED-STALE` (the sha is not ahead of `green`, or is not on `origin/main`) and `GREEN-PUSH-OK` (the push landed) need no action.
+`GREEN-PUSH-FETCH-FAILED` needs no action either on its own, since the run's result stands and `green` is unchanged, not stuck; nothing retries the push, so `green` moves at the next passing run on a newer commit, or sooner by running `python3 scripts/markers.py push green <sha>` by hand once the network works.
+The same line on several firings in a row is an environment problem (network or credentials) to report, never a reason to force-push.
 `GREEN-PUSH-REFUSED` (and the same token for another marker, such as `REVIEWED-PUSH-REFUSED`) means that marker is stuck at its current value and no later push will fast-forward past it on its own: report it and follow "Recovery when a marker push is refused" below, rather than treating it as a script bug or retrying the push.
 
 **Recovery when a marker push is refused.** A `<MARKER>-PUSH-REFUSED` line means the remote declined a plain non-force push, for one of two reasons: the marker's ref (`green`, `reviewed`, `review-clean` or `clean-green`) points somewhere that isn't an ancestor of the pushed sha (a true non-fast-forward, which this routine's refusal to force-push leaves permanently stuck, since no later `main` commit can fast-forward past it either), or a platform policy blocked the push regardless of ancestry (such as GitHub's GH007 private-email-address block, where it applies).
@@ -195,8 +212,13 @@ Where it applies and the environment's token and proxy allow a ref write (some a
 
 **On a clean pass**: the run's evidence comment already records it, and `suite-target` reads that, so there is no other state to update.
 **On a failure**: the evidence comment records `aggregate=fail`, and at the next firing `suite-target` names `main`'s head as it then stands: the same commit again if `main` has not moved, or the newer head if it has; a failed `review-clean` tip is not re-run on its own.
-Treat it like a dispatched-CI failure, using "Reading the scheduled CI pass" below: find the culprit commit and PR, rule out infrastructure noise, root-cause it, and report.
+Treat it like a dispatched-CI failure{% if ci_mode != 'local' %}, using "Reading the scheduled CI pass" below{% endif %}: find the culprit commit and PR, rule out infrastructure noise, root-cause it, and report.
 
+{% if ci_mode == 'local' -%}
+## Reading the scheduled CI pass
+
+This project runs no scheduled CI pass (its `ci_mode` answer is `local`), so there is nothing to read; Routine 2's evidence comment is the only full-suite result.
+{%- else -%}
 **When a real CI run is available**: a green dispatched run of the full check pass on `origin/main`'s current head is strictly stronger evidence than a local pass on the same commit.
 After confirming the run is green, post the same evidence marker for that head on the tracker {{ repo_value('lfs_ref') }} so `suite-target` sees it, and fast-forward `green` with `python3 scripts/markers.py push green <head>`, since the dispatched workflow does neither.
 This only says what to do with a green result once one lands; it changes nothing about *triggering* real CI.
@@ -234,6 +256,8 @@ When the owner's scheduled full-pass routine fires real CI workflows, read the r
    Never push directly to `main` to fix a break; open a small ticketed PR if you're confident in a fix, otherwise the report is the deliverable.
 8. **Also surface it to whoever is watching this session directly**: a broken `main` outranks most things a background loop stays quiet about.
 
+{%- endif %}
+
 ## State: what lives where, and why
 
 | What | Where | Why there |
@@ -258,8 +282,8 @@ This mirrors the table of the same name in `.forge/process-and-evidence.md`, kep
 | Scheduled pass | Evidence when it runs | Absence check |
 |---|---|---|
 | Post-merge review pass | Archive comment (marked `<!-- post-merge-review-archive reviewed=... review-clean=... covered=... -->`), run log row on the tracker {{ repo_value('pmr_ref') }} | `queue-sweep` check 11(a): the oldest commit in the window after `reviewed` is more than 3 days old |
-| 5a mutation sample | "5a: not due" or "no owner answer" in the archive comment | None; a skipped firing correctly leaves no record |
-| Scheduled CI dispatch | CI runs on the hosting platform | None needed; the runs are the record |
+| 5a mutation sample | "5a: not due" or "no owner answer" in the archive comment | None; a skipped firing correctly leaves no record |{% if ci_mode != 'local' %}
+| Scheduled CI dispatch | CI runs on the hosting platform | None needed; the runs are the record |{% endif %}
 | Local full-suite run (twice daily) | A marked comment on the local full-suite evidence tracker {{ repo_value('lfs_ref') }} (the canonical record); per-step and aggregate commit statuses too wherever the environment allows posting them | `queue-sweep` check 11(b): no marked comment on the tracker in the last 24 hours while `main`'s head has moved since the last one |
 | Standing queue-sweep (daily) | None; not a scheduled assurance pass, and its reports stay in the working folder | None |
 | Threat-model reconcile, pre-release | "Last reconciled @ `<sha>`" line in `docs/security/threat-model.md` | None |

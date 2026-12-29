@@ -1,7 +1,7 @@
 """Shared git-subprocess helper for check_forge_drift.py,
 check_sync_duplicates.py and check_forge_sync_trust_diff.py, and for
 their own test fixtures; `authenticated_url` is also called directly
-from `review-gate-check.yml`'s SDLC-hold-check step.
+from `check_forge_sync_pr.py`'s upstream clone.
 
 Each script passes a project-owned, review-gated value (`_src_path`,
 `--base`, `--new`) to git as a positional revision or URL; a value

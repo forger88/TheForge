@@ -1,8 +1,9 @@
 # Changes here will be overwritten by Copier; do not edit by hand.
 # scripts/bootstrap.py fills the five standing tracker numbers after creation.
-_commit: v0.4.1-331-g3a83039c
+_commit: v0.5.0-69-g82044524
 _src_path: https://github.com/forger88/TheForgeStaging.git
 arch_findings_epic: '343'
+ci_mode: actions
 coverage_floor: 92
 deferred_ideas_epic: '341'
 hanging_epic: '342'

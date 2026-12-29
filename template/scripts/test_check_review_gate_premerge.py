@@ -890,7 +890,7 @@ class GuardRulesEvidenceCheckReachesTheChecker(unittest.TestCase):
             repo = _repo_with_origin(
                 tmp,
                 template=template,
-                main_files={"scripts/guard_rules.py": _STUB_GUARD_RULES, "scripts/_git_env.py": "# stub, unused by the no-op guard_rules.py above\n"},
+                main_files={"scripts/guard_rules.py": _STUB_GUARD_RULES, "scripts/_git_env.py": "# stub, unused by the no-op guard_rules.py above\n", "scripts/run_guard_tests.py": "# stub\n"},
             )
             bin_dir = _make_fake_gh(tmp)
             body = f"Ticket: Closes #1\n\nEvidence: {evidence}\n\n{_GUARD_RULES_REVIEW}\n"
@@ -920,7 +920,7 @@ class GuardRulesEvidenceCheckReachesTheChecker(unittest.TestCase):
             repo = _repo_with_origin(
                 tmp,
                 template=template,
-                main_files={"scripts/guard_rules.py": _STUB_GUARD_RULES, "scripts/_git_env.py": "# stub, unused by the no-op guard_rules.py above\n"},
+                main_files={"scripts/guard_rules.py": _STUB_GUARD_RULES, "scripts/_git_env.py": "# stub, unused by the no-op guard_rules.py above\n", "scripts/run_guard_tests.py": "# stub\n"},
             )
             (repo / "scripts" / "guard_rules.py").unlink()
             _git(repo, "add", "-A")
@@ -1640,6 +1640,23 @@ class CompanionRole(unittest.TestCase):
                 head_sha=pr_head, extra_env={"FAKE_PR_HEAD_REF": head_ref, **({"FAKE_PR_HEAD_REPO": head_repo} if head_repo else {})},
             )
 
+    WITHDRAWN = ".github/workflows/lint.yml"
+
+    def test_a_withdrawal_that_removes_the_withdrawn_file_passes(self) -> None:
+        result = self._run(donated=(GUARD, GATE_DOC, f"!{self.WITHDRAWN}"), files=[self.WITHDRAWN])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("every withdrawn file is absent", result.stdout)
+
+    def test_a_withdrawal_pr_whose_head_still_holds_the_withdrawn_file_is_refused(self) -> None:
+        head = {GUARD: "guard v1\n", GATE_DOC: "gate doc v1\n", self.WITHDRAWN: "old\n"}
+        result = self._run(donated=(GUARD, GATE_DOC, f"!{self.WITHDRAWN}"), files=[self.WITHDRAWN], head=head)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("withdrawn by the primary, still present", result.stderr)
+
+    def test_a_file_that_is_neither_donated_nor_withdrawn_is_still_refused(self) -> None:
+        result = self._run(donated=(GUARD, GATE_DOC, f"!{self.WITHDRAWN}"), files=["src/app.py"])
+        self.assertNotEqual(result.returncode, 0)
+
     def test_an_identical_donation_passes_without_the_overrides_step(self) -> None:
         result = self._run()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1885,6 +1902,23 @@ _FAKE_GUARD_RULES = textwrap.dedent(
 )
 
 
+_RUNNER_PROBE_GUARD_RULES = textwrap.dedent(
+    """\
+    #!/usr/bin/env python3
+    import os
+    import sys
+    from pathlib import Path
+
+    log = os.environ.get("FAKE_GUARD_RULES_LOG")
+    if log:
+        Path(log).write_text((Path(__file__).resolve().parent / "run_guard_tests.py").read_text(encoding="utf-8"), encoding="utf-8")
+    sys.exit(0)
+    """
+)
+
+
+
+
 _FAILING_WORKTREE_GIT = textwrap.dedent(
     """\
     #!/usr/bin/env python3
@@ -1925,7 +1959,7 @@ class GuardRulesPreMergeRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             repo = _repo_with_origin(
-                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n"}
+                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n", "scripts/run_guard_tests.py": "# stand-in\n"}
             )
             bin_dir = _make_fake_gh(tmp)
             result = _run(repo, bin_dir, body=PASSING_BODY, files=["backend/thing.py"])
@@ -1936,7 +1970,7 @@ class GuardRulesPreMergeRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             repo = _repo_with_origin(
-                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n"}
+                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n", "scripts/run_guard_tests.py": "# stand-in\n"}
             )
             (repo / "TRIGGER_RED").write_text("x\n", encoding="utf-8")
             _git(repo, "add", "TRIGGER_RED")
@@ -1952,7 +1986,7 @@ class GuardRulesPreMergeRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             repo = _repo_with_origin(
-                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n"}
+                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n", "scripts/run_guard_tests.py": "# stand-in\n"}
             )
             (repo / "TRIGGER_RED").write_text("x\n", encoding="utf-8")
             (repo / "scripts").mkdir(exist_ok=True)
@@ -1964,12 +1998,35 @@ class GuardRulesPreMergeRun(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("guard_rules.py pre-merge run failed", result.stderr)
 
+    def test_the_runner_beside_guard_rules_is_mains_copy_not_the_pr_branchs(self) -> None:
+        """Guard: red if the runner guard_rules.py runs its module-scope tests with came from the PR head."""
+        with tempfile.TemporaryDirectory() as tmp_str:
+            tmp = Path(tmp_str)
+            repo = _repo_with_origin(
+                tmp,
+                main_files={
+                    "scripts/guard_rules.py": _RUNNER_PROBE_GUARD_RULES,
+                    "scripts/_git_env.py": "# stand-in\n",
+                    "scripts/run_guard_tests.py": "# main's runner\n",
+                },
+            )
+            (repo / "scripts").mkdir(exist_ok=True)
+            (repo / "scripts" / "run_guard_tests.py").write_text("# the PR head's runner\n", encoding="utf-8")
+            _git(repo, "add", "scripts/run_guard_tests.py")
+            _git(repo, "commit", "-q", "-m", "replace the runner")
+            bin_dir = _make_fake_gh(tmp)
+            log = tmp / "runner.log"
+            result = _run(repo, bin_dir, body=PASSING_BODY, files=["backend/thing.py"], extra_env={"FAKE_GUARD_RULES_LOG": str(log)})
+            seen = log.read_text(encoding="utf-8")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(seen, "# main's runner\n")
+
     def test_the_pr_body_is_passed_as_the_evidence_file(self) -> None:
         """Guard: red if the wrapper stopped passing `--evidence <PR body>` to the helper."""
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             repo = _repo_with_origin(
-                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n"}
+                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n", "scripts/run_guard_tests.py": "# stand-in\n"}
             )
             bin_dir = _make_fake_gh(tmp)
             log = tmp / "guard_rules.log"
@@ -1984,7 +2041,7 @@ class GuardRulesPreMergeRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             repo = _repo_with_origin(
-                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n"}
+                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n", "scripts/run_guard_tests.py": "# stand-in\n"}
             )
             bin_dir = _make_fake_gh(tmp)
             log = tmp / "guard_rules.log"
@@ -2000,7 +2057,7 @@ class GuardRulesPreMergeRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             repo = _repo_with_origin(
-                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n"}
+                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n", "scripts/run_guard_tests.py": "# stand-in\n"}
             )
             bin_dir = _make_fake_gh(tmp)
             log = tmp / "guard_rules.log"
@@ -2019,7 +2076,7 @@ class GuardRulesPreMergeRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             repo = _repo_with_origin(
-                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n"}
+                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n", "scripts/run_guard_tests.py": "# stand-in\n"}
             )
             pr_head_sha = _sha(repo)
             # A further local commit, moving the merger's own local HEAD past the PR's head; the real
@@ -2038,7 +2095,7 @@ class GuardRulesPreMergeRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_str:
             tmp = Path(tmp_str)
             repo = _repo_with_origin(
-                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n"}
+                tmp, main_files={"scripts/guard_rules.py": _FAKE_GUARD_RULES, "scripts/_git_env.py": "# stand-in\n", "scripts/run_guard_tests.py": "# stand-in\n"}
             )
             bin_dir = _make_fake_gh(tmp)
             _make_failing_worktree_git(bin_dir)

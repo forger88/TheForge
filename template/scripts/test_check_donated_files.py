@@ -381,6 +381,80 @@ class CommitCompareTests(Fixture):
         self.assertEqual(raised.exception.code, 2)
 
 
+class WithdrawnPathTests(Fixture):
+    """A path the primary withdraws (`!` line) must be absent; present on either side fails."""
+
+    GONE = ".github/workflows/lint.yml"
+
+    def setUp(self) -> None:
+        super().setUp()
+        text = (self.primary / ".forge" / "donated-files.txt").read_text()
+        _write(self.primary / ".forge" / "donated-files.txt", text + f"!{self.GONE}\n")
+
+    def test_a_leftover_withdrawn_file_fails_the_working_tree_check(self) -> None:
+        _write(self.root / self.GONE, "old\n")
+        lines = self.assert_fails("1 donated file(s) differ")
+        self.assertIn(f"{self.GONE} (withdrawn by the primary, still present)", lines[1])
+
+    def test_no_withdrawn_file_passes(self) -> None:
+        self.assertEqual(self.run_main(), (0, []))
+
+    def test_a_dangling_symlink_at_a_withdrawn_path_still_fails(self) -> None:
+        (self.root / self.GONE).parent.mkdir(parents=True)
+        (self.root / self.GONE).symlink_to("nowhere")
+        self.assert_fails("1 donated file(s) differ")
+
+    def test_the_donated_set_is_unchanged_by_a_withdrawn_line(self) -> None:
+        self.assertEqual(check_donated_files.forge_values.donated_paths(self.primary), DONATED)
+
+    def test_differences_at_fails_a_withdrawn_path_present_at_either_revision(self) -> None:
+        _git(self.root, "init", "-q", "-b", "main")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "companion")
+        clean = _git(self.root, "rev-parse", "HEAD")
+        primary_rev = _git(self.primary, "rev-parse", "HEAD")
+        at = check_donated_files.differences_at
+        self.assertEqual(at(self.root, clean, self.primary, primary_rev, DONATED, [self.GONE]), [])
+        _write(self.root / self.GONE, "old\n")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "leftover")
+        dirty = _git(self.root, "rev-parse", "HEAD")
+        self.assertEqual(
+            at(self.root, dirty, self.primary, primary_rev, DONATED, [self.GONE]),
+            [f"{self.GONE} (withdrawn by the primary, still present)"],
+        )
+        _write(self.primary / self.GONE, "primary kept it\n")
+        _git(self.primary, "add", "-A")
+        _git(self.primary, "commit", "-q", "-m", "primary has it")
+        primary_dirty = _git(self.primary, "rev-parse", "HEAD")
+        self.assertEqual(len(at(self.root, clean, self.primary, primary_dirty, DONATED, [self.GONE])), 1)
+
+    def test_a_withdrawn_path_in_paths_is_judged_only_as_withdrawn(self) -> None:
+        _git(self.root, "init", "-q", "-b", "main")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "companion")
+        rev, primary_rev = _git(self.root, "rev-parse", "HEAD"), _git(self.primary, "rev-parse", "HEAD")
+        self.assertEqual(
+            check_donated_files.differences_at(self.root, rev, self.primary, primary_rev, [*DONATED, self.GONE], [self.GONE]), []
+        )
+
+    def test_compare_at_reads_the_withdrawn_set_from_the_given_list(self) -> None:
+        _write(self.root / self.GONE, "old\n")
+        _git(self.root, "init", "-q", "-b", "main")
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "-q", "-m", "companion")
+        rev, primary_rev = _git(self.root, "rev-parse", "HEAD"), _git(self.primary, "rev-parse", "HEAD")
+        paths = self.root / "paths.txt"
+        paths.write_text("\n".join(DONATED) + "\n")
+        listed = self.primary / ".forge" / "donated-files.txt"
+        without = self.root / "without.txt"
+        without.write_text("\n".join(DONATED) + "\n")
+        values_root = self.root
+        failing = check_donated_files.compare_at(self.root, values_root, rev, primary_rev, paths, listed)
+        self.assertIn("still present", "\n".join(failing))
+        self.assertEqual(check_donated_files.compare_at(self.root, values_root, rev, primary_rev, paths, without), [])
+
+
 class PrimaryTests(Fixture):
     def test_a_missing_primary_fails(self) -> None:
         _write(self.root / "forge-values.yml", "role: 'companion'\nprimary_repo: 'acme/primary'\nprimary_path: '../nowhere'\n")

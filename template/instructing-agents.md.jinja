@@ -27,7 +27,7 @@ Start with **stage 0, project inception**, before any feature work.
 Ask the coordinator (or your single session) to "run stage 0".
 It will:
 
-1. confirm the issue tracker, triage labels and domain-doc layout are in place (the bootstrap script has done most of this; see `scripts/project_init_checklist.md`);
+1. confirm the issue tracker, triage labels and domain-doc layout are in place (the bootstrap script has done most of this; see `scripts/project_init_checklist.md`; each bootstrap run saves what it did, warnings included, to `docs/bootstrap-report.md`, so if an agent ran `copier copy` for you, read that file with it);
 2. offer to run the `impeccable` skill's setup, which captures durable product context for UI work, and accept a "not now";
 3. run a **grilling interview** with you (`grill-me`), a round of numbered questions at a time, each with a recommended answer, drawing out the principles every later feature must respect: what in your domain will change underneath you, which external systems you trust and how far, which frameworks you build on rather than write, size and complexity budgets, your test philosophy and your security posture;
 4. write each principle you confirm into `docs/principles.md`, with why it holds and what enforces it, in one ticketed docs PR that quotes your confirmation.
@@ -101,10 +101,12 @@ Your project follows those changes only when you ask for a sync; nothing pulls t
 
 A multi-repo project has one primary repository, which holds the forge rules, the skills and the donated files, and any number of companion repositories, which read the primary's rules from a sibling checkout.
 Register a companion from the primary repository's root, on a clean `main`, with `GITHUB_TOKEN` set to a token that can open and merge pull requests in the companion.
+Use a fine-grained personal access token limited to the companion repositories only, with Contents, Pull requests and Workflows set to read and write and nothing else (GitHub adds Metadata read; Workflows because the donated files include workflow files), never a classic token or one that can reach other repositories.
+The token's own scope is the only limit on what `donate.py` can write, because nothing checks its reach.
 
 - **Register it.** Run `python3 scripts/donate.py init <owner>/<name> --ticket <n> [--path ../<name>]`, where `<n>` is the primary-repository issue that backs the donation.
   It opens one pull request in the companion with the companion's `CLAUDE.md` and `forge-values.yml` seeds, its own `docs/agents/` lessons, operational-constants, testing-tools and requirement-coverage docs, and the donated files, merges it once the donated files match the primary's byte for byte, and prints the setup note below.
-  It refuses a companion that already has any of those seeded files, and it never pushes to the companion's `main`.
+  It refuses a companion that already has any of those seeded files, or any path the donated list withdraws with a `!<path>` line (move or remove it in the companion first, so `init` deletes none of its files), and it never pushes to the companion's `main`.
   It then commits the companion's row in `forge-companions.json` on a new branch of the primary repository, `register-companion-<name>`, leaving `main` untouched; push that branch and open its pull request through the normal route, then return to `main`.
 - **Create its labels and trackers.** The companion's five tracker numbers start empty, since its trackers are its own, not the primary's.
   Once the donation has merged, run `GITHUB_TOKEN=<token> python3 scripts/bootstrap.py` in the companion with a token limited to that repository; it creates the triage labels and standing trackers there and records each number in the companion's `forge-values.yml`.
@@ -114,7 +116,7 @@ Register a companion from the primary repository's root, on a clean `main`, with
   For a pull request from the same repository, GitHub takes the workflow definition from the pull request's merge ref, so anyone who can push a branch to the companion can read this secret.
   Without it that check fails on every companion pull request, and a pull request from a fork always fails it.
 - **Keep it current.** `python3 scripts/donate.py check` says whether each companion `matches` or `differs`.
-  `python3 scripts/donate.py push --ticket <n>` opens, checks and merges one pull request per companion that differs, carries on past a companion it fails on, and exits 1 naming every companion that failed.
+  `python3 scripts/donate.py push --ticket <n>` opens, checks and merges one pull request per companion that differs (plus a second, withdrawal pull request when the companion still holds a file the primary withdraws with a `!<path>` line), carries on past a companion it fails on, and exits 1 naming every companion that failed.
 - **Pull the donation into the companion.** After a donation merges, pull or merge the companion's `main` in every clone and into every branch cut before it: until then the session-start check and the `donated-files` commit hook fail there, and the remedy is in the companion.
 - **Approve the import once.** A developer working inside a companion approves its external imports once, through the harness's own prompt or settings toggle, or starts sessions from the folder that holds the sibling checkouts, where the import is not external.
   `donate.py` never edits a developer's harness settings, because pre-approving external imports on someone's behalf would switch off the harness's own guard against imported text.

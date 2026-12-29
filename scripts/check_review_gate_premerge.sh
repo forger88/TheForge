@@ -51,6 +51,10 @@
 # existing on `origin/main`: a repo with no such file (every generated project today) skips this check
 # and prints that it did (`.forge/review-gate.md`, "A guard-script change runs guard_rules.py before merge").
 #
+# A sixth check runs the forge-sync PR checks (trust record, SDLC wording hold, integrator steps) through `origin/main`'s own
+# scripts/check_forge_sync_pr.py when the PR changes `.copier-answers.yml`; feature-detected on that driver existing on `origin/main`
+# (`.agents/skills/forge-sync/SKILL.md`, "Review and merge").
+#
 # Run it from `origin/main`'s own copy, never the PR branch's, which the PR
 # could have weakened; the full command is in `implement-with-merge` step 3.
 # It reads `origin/main`'s files with `git show` and makes no contents-API
@@ -325,6 +329,10 @@ if git_main cat-file -e "$MAIN_REF:scripts/guard_rules.py" 2>/dev/null; then
   has_guard_rules=1
   fetch_from_main scripts/guard_rules.py "$tmp/guard_rules.py"
   fetch_from_main scripts/_git_env.py "$tmp/_git_env.py"
+  # guard_rules.py runs module-scope test sets through the runner beside it (parallel units), never the PR head's copy:
+  # a head runner that always exits 1 would turn every neutered rule red. The runner imports _git_subprocess.py,
+  # fetched in the overrides-checker block above; a missing file stops the merge, as for the others.
+  fetch_from_main scripts/run_guard_tests.py "$tmp/run_guard_tests.py"
 fi
 
 # Grade the PR head itself. Local when the merger built the branch here, else one bounded fetch of
@@ -375,14 +383,14 @@ else
   python3 "$tmp/check_forge_overrides_log.py" check --range "$merge_base..$head_sha" || overrides_status=$?
 fi
 
-# A donation PR's files must equal the primary's origin/main copy; the checker above judged only its shape. This script
+# A donation PR's donated files must equal the primary's origin/main copy and its withdrawn files must be absent; the checker above judged only its shape. This script
 # picks the revisions (the pinned PR head and the primary commit graded above); the module owns how they are read and compared.
 donation_status=0
 if [ "$role" = companion ] && [[ $head_ref == forge-donation/* ]]; then
-  python3 "$tmp/check_donated_files.py" --root "$PWD" --values-root "$tmp" --compare-at "$head_sha" --primary-rev "$primary_sha" --paths-from "$tmp/pr_files.txt" >&2 \
+  python3 "$tmp/check_donated_files.py" --root "$PWD" --values-root "$tmp" --compare-at "$head_sha" --primary-rev "$primary_sha" --paths-from "$tmp/pr_files.txt" --donated-list "$tmp/donated-files.txt" >&2 \
     || donation_status=1
   if [ "$donation_status" -eq 0 ]; then
-    echo "check_review_gate_premerge: every donation file equals the primary's origin/main copy."
+    echo "check_review_gate_premerge: every donation file equals the primary's origin/main copy and every withdrawn file is absent."
   fi
 fi
 
@@ -512,6 +520,40 @@ else
   echo "check_review_gate_premerge: no scripts/check_pr_closing_keywords.py on origin/main; the closing-keyword check does not apply here."
 fi
 
+# A PR that moves `_commit` in `.copier-answers.yml` is a sync PR, and three checks read it: the trust-diff record, the SDLC wording
+# hold and the integrator steps. Main's own driver runs all three, with main's own copies of them, against the base's and the head's
+# answers and lifecycle doc; it clones the base's `_src_path` itself and fails closed when that cannot be read. The file list is a
+# cheap pre-filter only: the driver decides from the answers files whether this is a sync (`.agents/skills/forge-sync/SKILL.md`).
+sync_status=0
+if git_main cat-file -e "$MAIN_REF:scripts/check_forge_sync_pr.py" 2>/dev/null; then
+  if grep -qx '\.copier-answers\.yml' "$tmp/pr_files.txt"; then
+    for sync_script in check_forge_sync_pr.py check_forge_sync_trust_record.py check_sdlc_wording_hold.py check_integrator_steps.py; do
+      fetch_from_main "scripts/$sync_script" "$tmp/$sync_script"
+    done
+    for sync_dep in check_sdlc_wording_changes.py bootstrap.py _git_subprocess.py forge_values.py; do
+      [ -e "$tmp/$sync_dep" ] || fetch_from_main "scripts/$sync_dep" "$tmp/$sync_dep"
+    done
+    sync_dir="$tmp/sync"
+    mkdir -p "$sync_dir"
+    sync_text() { git_main show "$1:$2" > "$3" 2>/dev/null || : > "$3"; }
+    sync_text "$MAIN_REF" .copier-answers.yml "$sync_dir/old-answers"
+    # A head without the answers file must not read as "not a sync", so the empty read of it is a refusal.
+    if git_main show "$head_sha:.copier-answers.yml" > "$sync_dir/new-answers" 2>/dev/null; then :; else
+      echo "check_review_gate_premerge: .copier-answers.yml is missing at head SHA $head_sha; the forge-sync PR checks cannot run." >&2
+      : > "$sync_dir/new-answers"
+      sync_status=1
+    fi
+    sync_text "$MAIN_REF" docs/software-development-lifecycle.md "$sync_dir/old-sdlc"
+    sync_text "$head_sha" docs/software-development-lifecycle.md "$sync_dir/new-sdlc"
+    python3 "$tmp/check_forge_sync_pr.py" --body "$tmp/pr_body.txt" --old-answers "$sync_dir/old-answers" --new-answers "$sync_dir/new-answers" \
+      --old-sdlc "$sync_dir/old-sdlc" --new-sdlc "$sync_dir/new-sdlc" >&2 || sync_status=1
+  else
+    echo "check_review_gate_premerge: this PR does not change .copier-answers.yml; the forge-sync PR checks do not apply."
+  fi
+else
+  echo "check_review_gate_premerge: no scripts/check_forge_sync_pr.py on origin/main; the forge-sync PR checks do not apply here."
+fi
+
 if [ "$gate_status" -ne 0 ]; then
   echo "check_review_gate_premerge: review gate check failed against head SHA $head_sha; $stop_msg." >&2
 fi
@@ -533,7 +575,10 @@ fi
 if [ "$closing_status" -ne 0 ]; then
   echo "check_review_gate_premerge: closing-keyword check failed against head SHA $head_sha; $stop_msg." >&2
 fi
-if [ "$gate_status" -eq 0 ] && [ "$overrides_status" -eq 0 ] && [ "$cross_status" -eq 0 ] && [ "$lane_status" -eq 0 ] && [ "$donation_status" -eq 0 ] && [ "$guard_rules_status" -eq 0 ] && [ "$closing_status" -eq 0 ]; then
+if [ "$sync_status" -ne 0 ]; then
+  echo "check_review_gate_premerge: forge-sync PR checks failed against head SHA $head_sha; $stop_msg." >&2
+fi
+if [ "$gate_status" -eq 0 ] && [ "$overrides_status" -eq 0 ] && [ "$cross_status" -eq 0 ] && [ "$lane_status" -eq 0 ] && [ "$donation_status" -eq 0 ] && [ "$guard_rules_status" -eq 0 ] && [ "$closing_status" -eq 0 ] && [ "$sync_status" -eq 0 ]; then
   if [ -n "$draft_body" ]; then
     echo "check_review_gate_premerge: the draft body clears against HEAD $head_sha; this is not the pre-merge check, which still runs at implement-with-merge step 3 against the opened PR."
   else

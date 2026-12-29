@@ -26,6 +26,7 @@ The threat model's register sections (§2 to §5 and §7 to §10) are tables: on
 A cell holds a few dense clauses of fact and citation, never an unbroken narrative paragraph, and doesn't repeat a fact an adjacent column already carries.
 A row that doesn't fit this size is usually several items: split it into sibling rows under a shared ID (`T7a`, `T7b`, ...) rather than widening one field.
 A single threat that genuinely carries more controls than a cell holds keeps its row as the summary, plus a `### T7 detail` heading under the table with one bullet per control, each a short clause citing its symbol and guard test.
+A row's ID is its first cell's leading token: a short capital prefix and a number (`T7`), or a capital prefix with hyphenated capital segments and a number (`T-API-7`, one to four segments of at most eight characters), each with an optional lower-case sibling suffix, which `ROW_ID` in `scripts/threat_model_match.py` defines and the review-gate check reads.
 No mechanical check measures this; the review gate's Standards axis enforces it, and a guard is added only if cell bloat recurs despite this rule.
 
 ## Per-repo values

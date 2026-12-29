@@ -81,6 +81,7 @@ Grade a finding here like any other; fixing text already on `main` (editing a PR
 
 Run a pass after roughly every 10 PRs merged to `main`, and at least every 2-3 days of active development, whichever comes first.
 The Main Health thread runs this on its own routine (`.agents/skills/watch-main-ci/SKILL.md`, Routine 1), skipping a firing when `reviewed` already equals `origin/main`, plus on request near the end of a feature pipeline or remediation epic, and whenever a feature's `Post-merge review pass for <feature>` ticket is unblocked.
+A routine run whose window already covered every terminal slice of a feature closes that feature's pass ticket instead (step 10), so no separate pass runs for it.
 Every 5th pass (run number divisible by 5) also runs step 5a's tautological-test sample, behind its own owner gate.
 
 **Find the window**
@@ -166,11 +167,11 @@ The pass reviews files on current `main`, not PRs, so nothing gets reviewed twic
    - **Every finding ticket's body opens with `<!-- post-merge-finding severity=<must|should> against=<sha> -->`**, `against` being the oldest commit in the window the finding was raised against, so `review-clean` can tell what blocks it.
      Step 5a's findings and the merge-written-text batch's findings count too; a stage 8 finding or a builder's out-of-scope gap carries no such marker and is outside `review-clean`.
      A parked Should (`hanging` or a `deferred-` label) stops blocking; a parked Must still blocks.
-     GitHub records no commit when a PR's closing keyword closes a ticket, so `advance-review-clean` derives the fix from the merged PR's own `Ticket:` line and its immutable squash commit message the next time it runs (TheForge's ADR-0017, decision 4), caching it as the same comment; a ticket closed by hand after its fix merged, or one whose merged PR's `Ticket:` line does not claim it, still takes `record-fix <PR> --issue <n>`.
+     GitHub records no commit when a PR's closing keyword closes a ticket, so `advance-review-clean` derives the fix from the merged PR's own `Ticket:` line and its immutable squash commit message the next time it runs (TheForge's ADR-0017, decision 4), caching it as the same comment; a ticket whose merged PR's `Ticket:` line does not claim it is never derived, and is resolved by the owner on a decision card (step 9).
      The comment `<!-- post-merge-fix sha=<sha> -->` from a trusted author is what `review-clean` reads, and a closing commit on the `closed` event (a direct push to `main`) still counts.
      A closed finding the owner waived needs no fix: a comment from a trusted author (`OWNER`, `MEMBER` or `COLLABORATOR`), posted after the last reopen, that quotes the accepted waiver option the owner chose, or says a waiver was accepted on a decision card id, stops it blocking, with no record step and no extra ticket.
-     A Must closed as a duplicate keeps blocking until a trusted comment `<!-- post-merge-duplicate-of #<n> -->` names its original, and then only when that original is a finding closed with a fix on `main` that lands after the duplicate's own commit, which the duplicate takes (a duplicate with a fix of its own keeps it), or one that itself still blocks from a commit at or behind the duplicate's own.
-     An unnamed, non-finding, parked or closed-without-a-fix-and-not-blocking original covers nothing, so the duplicate keeps holding `review-clean`; a Should closed as a duplicate never blocks, as for one closed as not planned.
+     A Must, or a Should not parked, closed as a duplicate keeps blocking until a trusted comment `<!-- post-merge-duplicate-of #<n> -->` names its original, and then only when that original is a finding closed with a fix on `main` that lands after the duplicate's own commit, which the duplicate takes (a duplicate with a fix of its own keeps it), or one that itself still blocks from a commit at or behind the duplicate's own.
+     An unnamed, non-finding, parked or closed-without-a-fix-and-not-blocking original covers nothing, so the duplicate keeps holding `review-clean`; a Should closed as not planned never blocks, and a Should closed as a duplicate follows the same rule as a Must.
    - Every Must or Should ticket asks for the fix PR's `Evidence:` line to list by name the other members of the finding's class it checked, and the source that list came from (the code that handles the cases, or the list, schema or specification that defines them), not only the examples the ticket names.
    - **Check each finding for a forge-owned file** (`.forge/forge-overrides.md`): if its fix touches one, the ticket asks for a local fix, a logged override entry and an upstream back-port ticket filed alongside, with no "blocked by" edge on the upstream work (`.forge/post-merge-review.md`, "A finding is fixed where it was found").
      A finding with no live effect in the project is graded Could, not Should.
@@ -191,15 +192,23 @@ The pass reviews files on current `main`, not PRs, so nothing gets reviewed twic
    Append one row to the **run log** table in the tracker's body linking to this run's archive comment.
    **A run that did not cover its whole window pushes no marker**; it still appends its run log row, marked partial, so the gap is visible.
    A refused or failed push is reported to the owner, who recovers it (`.agents/skills/watch-main-ci/SKILL.md`, "Recovery when a marker push is refused").
-   Each `REVIEW-CLEAN-BLOCKED #<n>` line these commands log goes into the run's archive comment (step 7) and into the report to the owner, which asks which merged PR fixed each ticket.
-   When a person names the PR for a blocked ticket, Main Health runs `python3 scripts/markers.py record-fix <PR> --issue <n>` from a checkout of freshly fetched `origin/main`, then `advance-review-clean` and `advance-clean-green` again, and reports the outcome tokens.
-   When a blocked ticket is a `needs-decision` finding that the owner decided and separate follow-up tickets implemented, a person names those follow-ups instead of a PR.
+   Each `REVIEW-CLEAN-BLOCKED #<n>` line these commands log goes into the run's archive comment (step 7) and into the report to the owner, which asks how each ticket was resolved.
+   When a blocked ticket is a `needs-decision` finding that the owner decided and separate follow-up tickets implemented, a person names those follow-ups.
    Main Health then runs `python3 scripts/markers.py record-decided-via <n> --via <a>[,<b>...]` from a checkout of freshly fetched `origin/main`, then `advance-review-clean` and `advance-clean-green` again, and reports the outcome tokens.
    The finding resolves only once every named follow-up is closed with its fix on `main`, by a commit or by a merged PR whose `Ticket:` line and squash message both close it; a stalled or superseded follow-up is handled by posting a new decided-via comment naming only the follow-ups that actually did the work.
+   When a blocked finding was resolved with no fixing PR at all (already fixed, stale, or decided without a PR), or by a PR whose `Ticket:` line did not claim it (`already-fixed`), and none of the routes above or the waiver and duplicate comments fit, the owner's decision card is the evidence instead.
+   Main Health first puts the finding and its resolution to the owner on a decision card, and runs the command only once the owner has chosen.
+   It then runs `python3 scripts/markers.py record-fix-by-owner <n> --card <card id> --choice "<chosen option>" --date <date> --reason <already-fixed|stale|decided>` from a checkout of freshly fetched `origin/main`, then `advance-review-clean` and `advance-clean-green` again, and reports the outcome tokens, including `FIX-RECORD-FAILED`.
+   It posts the trusted fix comment against `origin/main`'s tip, quoting the card, option, date and reason, and refuses without all of them, on a ticket that is open, or on one that is not a finding; a hand-written fix comment is self-certification and is never posted instead.
+   Because the comment names the tip, `review-clean` moves past that finding only once `reviewed` has reached that tip, so the advance right after often moves nothing.
    A person here is the owner speaking in Main Health's thread, or a comment on the ticket from an `OWNER`, `MEMBER` or `COLLABORATOR` account.
    Main Health never picks the PR or follow-ups itself, even when a PR's title or `Ticket:` line names the ticket, because the person's naming replaces the closing-keyword evidence the merge did not leave.
    A `FIX-REFUSED` or `DECIDED-VIA-RECORD-FAILED` is reported back to the person verbatim and the ticket keeps blocking.
    This sub-step applies whenever a blocked line appears, in a scheduled run or at a person's ask, not only once per run.
+10. Run `python3 scripts/markers.py close-covered-passes` once step 7's archive comment and step 9's marker pushes are done.
+   It closes each open `Post-merge review pass for <feature>` ticket whose blocking slices all landed at or before `reviewed`, comments with the run record, and ticks checklist item 8 on the feature's tracker.
+   Report each `FEATURE-PASS-CLOSED` line in the run's report.
+   Treat each `FEATURE-PASS-MANUAL` or `FEATURE-PASS-TICK-FAILED` line as an item for the owner, the same way as `REVIEW-CLEAN-BLOCKED`, because the helper could not judge the ticket or finish the tick.
 
 ## A repeat offender becomes a self-review pattern
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import shutil
 import subprocess
@@ -60,6 +61,39 @@ class RowIdShape(unittest.TestCase):
 
     def test_the_shapes_it_leaves(self) -> None:
         self.assertEqual(check_review_gate.THREAT_ROW_ID_RE.findall("ABCD1 T1ab t1"), [])
+
+
+    def test_hyphenated_ids_are_found_and_requirement_style_ids_left(self) -> None:
+        """Guard: red if the gate's regex lost the hyphenated branch or stopped requiring a segment."""
+        found = check_review_gate.THREAT_ROW_ID_RE.findall("T-API-7 T-DB-4a REQ-001 SHA-256 T3")
+        self.assertEqual(found, ["T-API-7", "T-DB-4a", "T3"])
+
+    def test_the_gate_and_the_matcher_read_the_same_ids(self) -> None:
+        """Guard: red if either module copied its own ID literal again."""
+        sample = "T1 T3a B11 ABC1 T-API-7 T-AUTH-12a T-DB-4 REQ-001 SHA-256 UTF-8 T1xyz T-API-7xyz"
+        import threat_model_match
+
+        pattern = re.compile(rf"\b{threat_model_match.ROW_ID}\b")
+        self.assertEqual(check_review_gate.THREAT_ROW_ID_RE.findall(sample), pattern.findall(sample))
+        self.assertEqual(check_review_gate.THREAT_ROW_ID_RE.pattern, pattern.pattern)
+
+    def test_a_long_run_of_segments_is_scanned_in_linear_time(self) -> None:
+        """Guard: red if the segment count cap were removed from the shared pattern."""
+        import time
+
+        start = time.monotonic()
+        check_review_gate.THREAT_ROW_ID_RE.findall("T" + "-A" * 20000 + "x")
+        self.assertLess(time.monotonic() - start, 1.0)
+
+    def test_a_hyphenated_row_matched_by_identifier_fails_none_matched_and_passes_when_named(self) -> None:
+        """Guard: red if the matcher and the gate disagreed on hyphenated IDs end to end."""
+        import threat_model_match
+
+        rows = threat_model_match.parse_rows("| T-API-7 | `check_thing` |\n")
+        matched = threat_model_match.match_rows(rows, ["scripts/a.py"], "+def check_thing():\n")
+        self.assertEqual(matched, {"T-API-7"})
+        self.assertIn("says none matched", failures("none matched", matched=matched)[0])
+        self.assertEqual(failures("rows T-API-7 matched — still true: unchanged", matched=matched), [])
 
 
 class FieldReading(unittest.TestCase):
@@ -301,6 +335,17 @@ class WithoutTheMatcher(unittest.TestCase):
             )
         self.assertNotIn("Traceback", done.stderr)
         self.assertNotIn("Security docs", done.stderr)
+
+
+    def test_a_checker_beside_no_matcher_reads_no_row_ids(self) -> None:
+        """Guard: red if the no-matcher fallback regex matched anything (the lane footprint read must fail closed)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            shutil.copy(Path(check_review_gate.__file__), Path(tmp) / "check_review_gate.py")
+            done = subprocess.run(
+                [sys.executable, "-c", "import check_review_gate as g; print(g.THREAT_ROW_ID_RE.findall('T1 T-API-7 word'))"],
+                capture_output=True, text=True, cwd=tmp,
+            )
+        self.assertEqual(done.stdout.strip(), "[]", done.stderr)
 
 
 class MainReachesTheCheck(unittest.TestCase):

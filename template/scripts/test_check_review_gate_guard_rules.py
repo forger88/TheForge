@@ -82,6 +82,30 @@ class GuardRulesTargets(unittest.TestCase):
     def test_a_python_file_outside_the_two_script_dirs_is_not_a_target(self) -> None:
         self.assertEqual(check_review_gate.guard_rules_targets(["docs/tools/process_map.py"]), [])
 
+    def test_a_templated_name_script_is_a_target(self) -> None:
+        """Guard: red if the selector matched `.py` on the raw file name, skipping a name wrapped in a Jinja conditional."""
+        path = "template/scripts/{% if flag == 'on' %}tool.py{% endif %}"
+        self.assertEqual(check_review_gate.guard_rules_targets([path]), [path])
+
+    def test_a_python_jinja_template_is_a_target_but_a_jinja_test_file_is_not(self) -> None:
+        """Guard: red if the selector read the raw `.py.jinja` name, so a changed templated guard script needed no summary."""
+        path = "template/scripts/tool.py.jinja"
+        self.assertEqual(check_review_gate.guard_rules_targets([path, "scripts/test_tool.py.jinja", "scripts/tool.sh.jinja"]), [path])
+        wrapped = "template/scripts/{% if flag == 'on' %}tool.py{% endif %}.jinja"
+        self.assertEqual(check_review_gate.guard_rules_targets([wrapped]), [wrapped])
+
+    def test_a_templated_name_test_file_is_not_a_target(self) -> None:
+        """Guard: red if the test-file exclusion read the raw templated name, so its `test_` prefix went unseen."""
+        self.assertEqual(check_review_gate.guard_rules_targets(["scripts/{% if flag == 'on' %}test_tool.py{% endif %}"]), [])
+
+    def test_a_name_that_is_not_one_wrapper_around_a_plain_name_is_left_unchanged(self) -> None:
+        """Guard: red if the wrapper pattern accepted a brace or percent sign in the wrapped name, or a keyword that only starts with `if`."""
+        for name in ("{% if x %}a{b.py{% endif %}", "{% if x %}a}b.py{% endif %}", "{% if x %}a%b.py{% endif %}", "{% iffy x %}a.py{% endif %}"):
+            self.assertEqual(check_review_gate.rendered_file_name(name), name)
+
+    def test_a_templated_name_that_renders_non_python_is_not_a_target(self) -> None:
+        self.assertEqual(check_review_gate.guard_rules_targets(["scripts/{% if flag == 'on' %}tool.sh{% endif %}"]), [])
+
     def test_no_changed_files_is_no_targets(self) -> None:
         self.assertEqual(check_review_gate.guard_rules_targets([]), [])
 

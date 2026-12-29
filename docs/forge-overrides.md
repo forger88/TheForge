@@ -24,6 +24,97 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 ## Overrides
 
+### `scripts/forge_values.py`
+
+**Changed:** `parse_donated_list` and `withdrawn_paths` read a `!<path>` line as a withdrawn path; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1913](https://github.com/forger88/TheForgeStaging/issues/1913): a companion kept the workflows the primary stopped donating, because donation only ever wrote files.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/check_donated_files.py`
+
+**Changed:** a withdrawn path must be absent (`differences`, `differences_at`, `--donated-list`); root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1913](https://github.com/forger88/TheForgeStaging/issues/1913): a companion kept the workflows the primary stopped donating, because donation only ever wrote files.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/project_init_checklist.md`
+
+**Changed:** the "Workflows are manual-dispatch only" step names `review-gate-check.yml` as the one shipped exception, and root also carries the bootstrap run report step; root equals the render of the current template.
+
+**Why:** [ticket 1889](https://github.com/forger88/TheForgeStaging/issues/1889): the step told owners to remove a trigger the shipped review gate workflow needs.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/bootstrap.py`
+
+**Changed:** `manual_dispatch_only` reads each workflow's `on:` triggers (scalar, flow list, flow map, block list or block map) and reports any trigger other than `workflow_dispatch`, except `pull_request` in the shipped `review-gate-check.yml`; the printed checklist line names that exception; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1889](https://github.com/forger88/TheForgeStaging/issues/1889): the printed checklist told every new project to fix the review gate workflow, which runs on pull requests by design.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `.forge/ci-and-checks.md`
+
+**Changed:** the sentence checking the pre-commit hook is installed names `git rev-parse --git-path hooks/pre-commit` instead of the bare `.git/hooks/pre-commit` path; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 726](https://github.com/forger88/TheForgeStaging/issues/726): in a linked worktree `.git` is a file, so the bare path reports an installed hook as missing.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `.claude/hooks/session-start.sh`
+
+**Changed:** the already-installed test reads the hook path from `git rev-parse --git-path hooks/pre-commit` (falling back to `.git/hooks/pre-commit`) instead of the bare path; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 726](https://github.com/forger88/TheForgeStaging/issues/726): in a linked worktree `.git` is a file, so the bare path reports an installed hook as missing.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/bootstrap.py`
+
+**Changed:** byte-identical to the template's new copy: `main` now runs the old body (`_run`) under a tee of stdout and appends one dated section (flags, exit code, the printed output with the `GITHUB_TOKEN` value redacted, a recorded `SystemExit` message or exception) to `docs/bootstrap-report.md`, never changing the exit code; `--dry-run` and a run outside a project write nothing; `print_checklist`'s closing line names the report; an interrupt (or any other non-`Exception` exit) is saved as its real exit code (130 for `KeyboardInterrupt`, else 1), never `Exit: 0`.
+
+**Why:** [ticket 1887](https://github.com/forger88/TheForgeStaging/issues/1887): an agent running `copier copy` can leave the owner never seeing bootstrap's warnings, so the run summary must also be saved in the project.
+
+**Upstream candidate:** this is upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/bootstrap.py`
+
+**Changed:** byte-identical to the template's new copy: `_run` strips the `GITHUB_TOKEN` value it reads and refuses one with a space, control or non-ASCII character inside it, with a message that does not quote it; `save_report` redacts the repr-escaped and stripped forms of the value.
+
+**Why:** [ticket 1902](https://github.com/forger88/TheForgeStaging/issues/1902): a token ending in a CR or newline made `http.client` raise an error quoting it, which the report wrote in clear.
+
+**Upstream candidate:** this is upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+**Also changed:** the trigger parsing behind `manual_dispatch_only` and the real exit code saved for an interrupt, both described in the entries above, are in the same byte-identical copy.
+
+### `scripts/select_guard_tests.py`
+
+**Changed:** `PassCache.store` takes several targets and stores a pass only when the tree id read after the run equals the one read before it (nothing is stored when it differs or cannot be read), and `main` makes one `store` call per run; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1823](https://github.com/forger88/TheForgeStaging/issues/1823): a file changed during a run and still changed at its end must not leave a stored pass for the tree the tests started on.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/run_guard_tests.py`
+
+**Changed:** adds `-f` (failfast): each unit stops at its first failure and a parallel run starts no further unit once one has failed; root mirrors the template edit made in the same PR.
+It also restores `sys.path` after each pattern's discovery, so a test module's import-time path edit cannot make a later `-p` pattern import a same-named module from elsewhere; root mirrors that template edit too.
+
+**Why:** [ticket 1707](https://github.com/forger88/TheForgeStaging/issues/1707): `guard_rules.py`'s module-scope runs stop at the first failing test of a rule instead of running the whole suite. [Ticket 1839](https://github.com/forger88/TheForgeStaging/issues/1839): `guard_rules.py --all scripts/check_module_size.py` was refused because a root test module and its `template/scripts` twin collided in one discovery.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/check_review_gate_premerge.sh`
+
+**Changed:** inside the `guard_rules.py` fetch block it also fetches `run_guard_tests.py` from main, so the helper's module-scope runs use main's runner; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1707](https://github.com/forger88/TheForgeStaging/issues/1707): a PR-head runner that always exits 1 would turn every rule red.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
 ### `scripts/check_branch_name.sh`
 
 **Changed:** deleted, with its hook and the pre-merge call to it.
@@ -169,7 +260,7 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 ### `.github/workflows/review-gate-check.yml`
 
-**Changed:** deleted at root. The check it ran (`scripts/check_review_gate.py`, plus the lifecycle-wording and trust-record guards) runs in `scripts/check-merge-text.sh` at the merge instead. `.forge/review-gate.md`, `.agents/skills/forge-sync/SKILL.md` and `scripts/check_review_gate_local.sh` still describe the workflow as always-on; they are forge-owned and left unedited, so read them as "the merge-time check" here. `WorkflowPinsTheGuardCheckoutToBase` in `template/scripts/test_check_forge_sync_trust_record.py` (no root copy any more: it no longer syncs to a generated project; it runs here directly, via `template-scripts-tests`) skips when the workflow file is absent.
+**Changed:** deleted at root. The check it ran (`scripts/check_review_gate.py`, plus the lifecycle-wording and trust-record guards) runs in `scripts/check-merge-text.sh` at the merge instead. `.forge/review-gate.md` and `scripts/check_review_gate_local.sh` still describe the workflow as always-on; they are forge-owned and left unedited, so read them as "the merge-time check" here (`.agents/skills/forge-sync/SKILL.md` names the pre-merge wrapper as the runner). `WorkflowPinsTheGuardCheckoutToBase` in `template/scripts/test_check_forge_sync_trust_record.py` (no root copy any more: it no longer syncs to a generated project; it runs here directly, via `template-scripts-tests`) skips when the workflow file is absent.
 
 **Why:** the owner does not want Actions credits spent on CI; the workflow also never ran, because an unquoted `Review: ` in a step name made it invalid YAML. Restoring it is parked in a hanging ticket ("Re-enable review-gate-check as a CI workflow if the local merge-step check proves unreliable").
 
@@ -195,7 +286,7 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 **Since the self-sync to `v0.4.1-291-gcdcb1447` (ticket 1697):** the sync took upstream's other changes to this file; the difference this entry records is unchanged.
 
-**Changed:** four sentences carry a parenthetical citation of one of this repository's own issue numbers (post-merge-review's step 4 tier gate, queue-sweep's finding (e), and model-tiers.md's self-report paragraph), where the `template/` mirror carries the same sentence generically, with no number. Each citation lands at root only, in the same PR that also updated the `template/` mirror generically — the PR that touched post-merge-review's paragraph says so in its own body ("The root file's version also cites the issue; the `template/` mirror omits that citation to stay neutral."). Found unlogged during the 2026-11-15 self-sync to v0.2.0: `copier update` raised the first two (post-merge-review, queue-sweep) as merge conflicts against the newly-released, still-generic `template/` wording, resolved by keeping the project's cited version unchanged (no net diff against the pre-sync file, since the resolution matches what was already there); the third (model-tiers.md) was never part of a conflict at all — upstream hadn't touched that sentence in this sync's range — and only surfaced because "Check the result"'s full render-diff compares root against a clean render regardless of what `copier update` itself touched. This entry retroactively logs all three the same way, so a later sync's conflict resolution keeps the citations instead of taking upstream's uncited version. The 2026-11-29 self-sync to `65f62b5` took upstream's new `queue-sweep` wording (the retired `Serves` check) and kept the cited sentence. Re-checked at the self-sync to `v0.4.1-10-g3c88c30`: upstream's changes to post-merge-review merged cleanly alongside the citations. The same file also carries the duplicate-closed Must rule ([ticket 1717](https://github.com/forger88/TheForgeStaging/issues/1717)) in root and `template/` alike, pending the next self-sync.
+**Changed:** three sentences carry a parenthetical citation of one of this repository's own issue numbers (ticket 557 in post-merge-review's step 4 tier gate and in model-tiers.md's self-report paragraph, ticket 556 in queue-sweep's finding (e); the standing-tracker numbers in those files come from template variables and are not citations), where the `template/` mirror carries the same sentence generically, with no number. Each citation lands at root only, in the same PR that also updated the `template/` mirror generically — the PR that touched post-merge-review's paragraph says so in its own body ("The root file's version also cites the issue; the `template/` mirror omits that citation to stay neutral."). Found unlogged during the 2026-11-15 self-sync to v0.2.0: `copier update` raised the first two (post-merge-review, queue-sweep) as merge conflicts against the newly-released, still-generic `template/` wording, resolved by keeping the project's cited version unchanged (no net diff against the pre-sync file, since the resolution matches what was already there); the third (model-tiers.md) was never part of a conflict at all — upstream hadn't touched that sentence in this sync's range — and only surfaced because "Check the result"'s full render-diff compares root against a clean render regardless of what `copier update` itself touched. This entry retroactively logs all three the same way, so a later sync's conflict resolution keeps the citations instead of taking upstream's uncited version. The 2026-11-29 self-sync to `65f62b5` took upstream's new `queue-sweep` wording (the retired `Serves` check) and kept the cited sentence. Re-checked at the self-sync to `v0.4.1-10-g3c88c30`: upstream's changes to post-merge-review merged cleanly alongside the citations. The same file also carries the duplicate-closed Must rule ([ticket 1717](https://github.com/forger88/TheForgeStaging/issues/1717)) in root and `template/` alike, pending the next self-sync.
 
 **Why:** these decision/behaviour citations are, like the rest of this repository's self-governing docs (see ".pre-commit-config.yaml" above and the render-path exclusions it documents), citing this project's own real tracker history; `template/`'s copy stays neutral per "TheForge stays project-neutral" (`CLAUDE.md`), so the two can never converge on their own.
 
@@ -439,6 +530,22 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 **Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
 
+### `.forge/review-gate.md` — the full-gate Self-review tier rule reaches root, ahead of the render
+
+**Changed:** root `.forge/review-gate.md` gains the sentence saying a full-gate PR's Self-review performer slot must not name mechanical-tier alone, from 2027-01-03.
+
+**Why:** [ticket 1512](https://github.com/forger88/TheForgeStaging/issues/1512): root `scripts/check_review_gate.py` enforces the rule, so builders here need it in the rule text they load.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/check_review_gate.py` — a full-gate Self-review is never mechanical-tier, ahead of the render
+
+**Changed:** from 2027-01-03 a Self-review entry on a full-gate PR fails when its performer slot names mechanical-tier and no other tier, or names only a model family `.forge/model-tiers.md` maps to mechanical-tier alone.
+
+**Why:** [ticket 1512](https://github.com/forger88/TheForgeStaging/issues/1512): the check never graded the tier behind a build-tier or mechanical-tier claim, so a mechanical-tier self-review could clear a full-gate PR. This repository's merge gate runs the root copy, so it needs the change before the next self-sync.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
 ### `.pre-commit-config.yaml` — the template-scripts-tests hook runs the scoped selector
 
 **Changed:** `template-scripts-tests` runs `python3 template/scripts/select_guard_tests.py -s template/scripts -p 'test_*.py' --` with `pass_filenames: true` and `require_serial: true`, and its `files:` filter also matches `.pre-commit-config.yaml`. It ran the whole template suite for any change before.
@@ -461,14 +568,6 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 **Upstream candidate:** no, project-specific: `check-render`, the not-a-raw-clone hook and this repository's `upstream` remote exist only here, so the bullet would be wrong in a generated project.
 
-### `.agents/skills/queue-sweep/SKILL.md` — a feature pipeline tracker's `epic` counts as its state label, ahead of the render
-
-**Changed:** check 4's exemption is narrowed from every `epic` to a feature pipeline tracker (a line-anchored `## Feature pipeline` match), the standing trackers, their continuations and the post-merge review archives; any other `epic` with no state label is reported.
-
-**Why:** [ticket 1563](https://github.com/forger88/TheForgeStaging/issues/1563): every feature pipeline tracker was reported by the no-state-label check and labelled `needs-triage`.
-
-**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
-
 ### `docs/agents/build-thread-setup.md` — copier installed from the pinned dev requirements
 
 **Changed:** the sandbox setup step that said `pip install copier` now says `pip install -r requirements-dev.txt`, the exact copier pin and its locked transitive dependencies, and how to move the pin.
@@ -476,6 +575,10 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 **Why:** [ticket 1710](https://github.com/forger88/TheForgeStaging/issues/1710): this repository's own renders and render tests must run on a recorded copier version (`.forge/code-shape-rules.md`, "Pinned dependencies"); `requirements-dev.txt` exists only here.
 
 **Upstream candidate:** no, project-specific.
+
+**Also (ticket 726):** the hook-installed check names `git rev-parse --git-path hooks/pre-commit` instead of the bare `.git/hooks/pre-commit` path, which misses the hook in a linked worktree where `.git` is a file; `template/docs/agents/build-thread-setup.md.jinja` is edited in the same PR, and this part goes at the next self-sync.
+
+**Sync (v0.5.0-69-g82044524):** the self-sync took upstream's changes to the rest of `docs/agents/build-thread-setup.md`; this entry's divergence is unchanged.
 
 ### `.pre-commit-config.yaml` — `template-pins` trigger covers the dev requirements
 
@@ -491,6 +594,8 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 
 **Amended (ticket 1747):** `resolve_duplicates` also leaves a duplicate that has a fix of its own alone, and takes its original's fix only when that fix lands after the duplicate's own `against`; `scripts/markers.py` carries the same edit as `template/scripts/markers.py`. The rule sentence in the `.forge` file and the skill says the original's fix must land after the duplicate's own commit and that a duplicate's own fix is kept.
 
+**Amended (ticket 1829):** a Should closed as a duplicate follows the same rule as a Must: the rule sentences and `resolve_duplicates` cover both severities (the same edit is in `template/scripts/markers.py`), and a Should closed as not planned still never blocks.
+
 **Why:** [ticket 1717](https://github.com/forger88/TheForgeStaging/issues/1717), an owner decision on a post-merge Should finding: a duplicate close could silently release a Must whose original was a non-finding or closed without a fix.
 
 **Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
@@ -500,6 +605,16 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 **Changed:** "Closing keywords" gains one sentence naming `scripts/check_pr_closing_keywords.py`; the coordinator core section that condenses it was re-read (the rule it condenses is unchanged, so its text stays), its codeword rolled and the lock refreshed.
 
 **Why:** [ticket 1421](https://github.com/forger88/TheForgeStaging/issues/1421); root mirrors the template edit made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/markers.py`, `.agents/skills/post-merge-review/SKILL.md`, `.agents/skills/watch-main-ci/SKILL.md`, `.agents/skills/feature-pipeline/SKILL.md` — a covered feature pass ticket closes itself
+
+**Changed:** `scripts/markers.py` gains `close-covered-passes` (with `pass_coverage` and `tick_item_8`), which closes an open `Post-merge review pass for <feature>` ticket once `reviewed` covers every blocking slice and ticks item 8 on its tracker; `post-merge-review` gains step 10 and a cadence sentence, `watch-main-ci` runs it on every Routine 1 firing, and `feature-pipeline` job (b)'s pass-ticket body says it closes itself.
+
+**Why:** [ticket 1560](https://github.com/forger88/TheForgeStaging/issues/1560): a feature's pass ticket stayed open after a routine run had already covered its slices, stalling the stage 8 architecture pass.
+
+**Amended (ticket 1813, 1814, 1815):** `scripts/markers.py` also unites the native and body `Blocked by` lists, fails closed on a list it cannot read, and reports a failed tick or a failing ticket without stopping the sweep; the same text is in `template/scripts/markers.py`.
 
 **Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
 
@@ -526,3 +641,249 @@ Remove an entry once the change has gone upstream and come back through `forge-s
 **Why:** [ticket 1805](https://github.com/forger88/TheForgeStaging/issues/1805): the possessive form needs Python 3.11 and the README minimum is 3.10; root mirrors the template edit made in the same PR.
 
 **Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.forge/coordinator-core.md`, `docs/agents/triage-labels.md`, `coordinator-core.lock.json` — a per-tick triage trigger, ahead of the render
+
+**Changed:** "Tickets with no state label" in the core lists tickets already labelled `needs-triage` on every tick and starts a `triage` thread on that tick; "State labels" in the triage-labels doc carries the rule it condenses; the core's two check words are rolled and the lock refreshed.
+
+**Why:** [ticket 1649](https://github.com/forger88/TheForgeStaging/issues/1649): nothing triggered triage for tickets that already carried the label, so one sat for eight days; root mirrors the template edit made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/markers.py`, `.agents/skills/post-merge-review/SKILL.md` — `record-fix-by-owner`, ahead of the render
+
+**Changed:** `scripts/markers.py` gains the `record-fix-by-owner` subcommand and its pure decision function `fix_record_decision_by_owner`, the route for a finding resolved with no fixing PR, citing the owner's decision card and a reason category, beside `record-decided-via`; the skill's step 9 and the `post-merge-finding` section of the triage-labels reference name it.
+
+**Amended (ticket 1829):** the skill's duplicate sentences and `resolve_duplicates` cover a Should closed as a duplicate as well as a Must; the same edit is in `template/scripts/markers.py` and the template skill.
+
+**Why:** [ticket 1450](https://github.com/forger88/TheForgeStaging/issues/1450): a hand-written fix comment is self-certification, so the owner's decision card (id, option, date) is the audit record; root mirrors the template edit made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+**Amended (ticket 1836):** `body_blockers` also reads a `Blocked by` line or heading in its bold, quoted, indented and `+`/numbered-bullet forms, takes a bare `Blocked by` line as the head of the list under it, and reports a heading that names references after `Blocked by`, or a sentence that does, as unreadable instead of skipping it, so a covered pass ticket with such a line is no longer closed with its body blockers uncounted (root mirrors the template edit made in the same PR; already upstream once synced, so remove this amendment then).
+
+### `docs/software-development-lifecycle.md` — SDLC-126, the stage 5 and 8 sentences and the CI-minutes sentence, ahead of the render
+
+**Changed:** a new statement SDLC-126 after SDLC-026 (a non-trivial user-interface change is designed against the whole surface before it is built and checked running before merge), the stage 5 sentence's UI-design clause and the stage 8 sentence's user-interface clause.
+
+**Why:** [ticket 1496](https://github.com/forger88/TheForgeStaging/issues/1496): the owner approved the wording on that ticket; root mirrors the template edit made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+**Also changed:** the sentence after "CI minutes are kept deliberately low" excepts the review-gate check, which runs on each pull request ([ticket 1892](https://github.com/forger88/TheForgeStaging/issues/1892), wording approved by the owner on that ticket); root mirrors the template edit made in the same PR.
+
+### `docs/agents/triage-labels.md`, `.agents/skills/triage/SKILL.md`, `.agents/skills/to-tickets/SKILL.md`, `.forge/feature-pipeline.md`, `.agents/skills/feature-pipeline/SKILL.md`, `.agents/skills/implement-with-merge/SKILL.md`, `.forge/coordinator-core.md`, `coordinator-core.lock.json`, `skills-lock.json` — UI design in the pipeline, ahead of the render
+
+**Changed:** a sixth routing criterion (a non-trivial user-interface change) wherever the criteria are listed; stage 3 names the whole surface, stage 5 carries a UI design and a mock-up put to the owner, stage 7 and `implement-with-merge` step 1 check the running surface, stage 8 runs the rendered `critique`, and the design-exit pass writes a UI design; the core's two check words are rolled and the lock refreshed after re-reading its label section, which restates no criterion; `skills-lock.json` records the new content hash of the edited `to-tickets` skill (and, in the template copy, of the `triage` skill's template).
+
+**Why:** [ticket 1496](https://github.com/forger88/TheForgeStaging/issues/1496) and SDLC-126; root mirrors the template edits made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `docs/agents/triage-labels.md` — the `post-merge-finding` section names `record-fix-by-owner`, ahead of the render
+
+**Changed:** one sentence in the `post-merge-finding` section names `record-fix-by-owner` as the recording route for a finding resolved with no fixing PR and no other route.
+
+**Why:** [ticket 1450](https://github.com/forger88/TheForgeStaging/issues/1450); root mirrors the template edit made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.forge/coordinator-core.md`, `coordinator-core.lock.json` — the timer arms for `needs-triage`, ahead of the render
+
+**Changed:** the 30-minute timer's arm and re-arm conditions (self-check step 5, the check bullet, the re-arm bullet, and the arming moments, which now include a `needs-triage` ticket being labelled or learned of) also hold while any open ticket carries `needs-triage`; the core's two check words are rolled and the lock refreshed.
+
+**Why:** [ticket 1837](https://github.com/forger88/TheForgeStaging/issues/1837); with only `needs-triage` tickets open the timer never armed, so the per-tick triage trigger had no tick. Root mirrors the template edit made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/markers.py` — the pass-ticket `Blocked by` reader accepts a note after a reference and a footer after a rule, ahead of the render
+
+**Changed:** `scan_blocker_refs` drops a parenthesised note straight after a reference only when every digit in it is labelled (`slice`, `part`, `stage`, `phase` or `step` plus a number) or part of a one-letter id, so any other digit stays unread and fails closed, and `body_blockers` ends the list at a thematic-break line (any line below it that carries a reference fails closed), so the usual ticket forms read as lists instead of falling to `FEATURE-PASS-MANUAL`.
+
+**Why:** [ticket 1837](https://github.com/forger88/TheForgeStaging/issues/1837); root is a byte-identical copy of the template script, edited in the same PR.
+
+**Amended (ticket 1856):** `body_blockers` also reports a deeper heading inside a bare `Blocked by` line's list, an indented non-`Blocked by` heading inside an open list or continued line, and a digit after `by` in a heading or a mid-sentence mention; the same edit is in `template/scripts/markers.py`.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.forge/tickets-and-branches.md`, `.forge/coordinator-core.md`, `coordinator-core.lock.json` — a partial-fix PR keeps the non-closing wording on every branch commit, ahead of the render
+
+**Changed:** "Closing keywords" gains one sentence saying a PR that only partly addresses a ticket applies the non-closing phrasing to every commit on its branch; the coordinator core section that condenses it was re-read (the batch rule it condenses is unchanged, so its text stays), its codeword rolled and the lock refreshed; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 791](https://github.com/forger88/TheForgeStaging/issues/791): GitHub closes an issue on a keyword in any commit that lands on `main`, so a partly-fixing PR with a closing keyword in a branch commit still closes the ticket.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `docs/tools/render_diagrams.py` — D2 renders offline and refuses external images, ahead of the render
+
+**Changed:** `D2_RENDER_ARGS` gains `--bundle=false` and `render_d2` raises `BuildError` when d2's SVG still references an external image (a `#fragment` or `data:` URI is fine), so the `doc-consistency` hook makes no network call.
+
+**Why:** [ticket 1866](https://github.com/forger88/TheForgeStaging/issues/1866); root is a byte-identical copy of the template script, edited in the same PR, so the threat model's T25 line saying so stays true.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `docs/tools/render_diagrams.py` — the external-image refusal moves into `render_svg_to_png`, ahead of the render
+
+**Changed:** `render_svg_to_png` raises `BuildError` when the SVG references an external image, so the Mermaid path refuses one as the D2 path already did; `render_d2` no longer checks separately, and the message tells authors to embed a `data:` URI.
+
+**Why:** [ticket 1880](https://github.com/forger88/TheForgeStaging/issues/1880); root is a byte-identical copy of the template script, edited in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.agents/skills/setup-matt-pocock-skills/SKILL.md` — Section B no longer lists a TheForge project's labels, ahead of the render
+
+**Changed:** Section B's note on an existing `docs/agents/triage-labels.md` says a TheForge project seeds its own, larger label set, which that file defines, instead of enumerating the split and added labels.
+
+**Why:** [ticket 681](https://github.com/forger88/TheForgeStaging/issues/681); the enumeration drifted from the real label set; root is a byte-identical copy of the template skill, edited in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.agents/skills/THIRD_PARTY.md` — the `setup-matt-pocock-skills` modification note, ahead of the render
+
+**Changed:** the skill's row names the Section B wording change.
+
+**Why:** [ticket 681](https://github.com/forger88/TheForgeStaging/issues/681); root mirrors the template file, edited in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `skills-lock.json` — the `setup-matt-pocock-skills` hash, ahead of the render
+
+**Changed:** the skill's `computedHash` records the reviewed Section B wording change.
+
+**Why:** [ticket 681](https://github.com/forger88/TheForgeStaging/issues/681); the `skills-lock` hook compares the hash on every commit, and `template/skills-lock.json` carries the same edit.
+
+### `scripts/markers.py`, `.agents/skills/post-merge-review/SKILL.md`, `.agents/skills/implement-with-merge/SKILL.md` — `record-fix` retired, ahead of the render
+
+**Changed:** `scripts/markers.py` loses the `record-fix` subcommand, `record_fix`, `FIX_POLL_SECONDS` and the `explicit` argument of `fix_record_decision`, whose `ticket_refs` is now always the PR's `Ticket:` line; the two skills stop naming `record-fix` and send a finding the derivation cannot find to the owner's decision card (`record-fix-by-owner`, `already-fixed`).
+
+**Why:** [ticket 1199](https://github.com/forger88/TheForgeStaging/issues/1199): the fix is derived from the closing PR, so the merge-time step and its hand route have no remaining job; root mirrors the template edit made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/markers.py`, `.agents/skills/watch-main-ci/SKILL.md` — `record-fix-by-owner` wording and the blocked-finding routes, ahead of the render
+
+**Changed:** `record_fix_by_owner` posts "A change on `main` already fixed this finding without claiming it" for the `already-fixed` reason and keeps "No commit closed this finding" for the others; `watch-main-ci` Routine 1 names the step 9 routes for a `REVIEW-CLEAN-BLOCKED` finding instead of the retired "PR a person names" step.
+
+**Why:** [ticket 1883](https://github.com/forger88/TheForgeStaging/issues/1883): the retired `record-fix` step was still cited, and the fixed-by-a-PR case was recorded as "no commit"; root mirrors the template edit made in the same PR.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.pre-commit-config.yaml` — the guard-test hooks fire on the workflows the CI-mode answer can drop
+
+**Changed:** the `guard-script-tests` and `template-scripts-tests` `files:` patterns name the `lint`, `documentation` and `dependency-audit` workflow templates beside `review-gate-check` and `tests.yml.jinja`.
+
+**Why:** [ticket 1888](https://github.com/forger88/TheForgeStaging/issues/1888): the `ci_mode` answer can leave those workflows out of a render, so an edit to one must run the render guard tests.
+
+**Upstream candidate:** no, project-specific; root-only hook patterns, and `template/.pre-commit-config.yaml.jinja` needs no matching edit.
+
+### `.forge/ci-and-checks.md`, `.forge/main-health-patterns.md`, `.agents/skills/watch-main-ci/SKILL.md` — the manual-dispatch sentences name the `review-gate-check` exception
+
+**Changed:** the sentence saying every check workflow is triggered by manual dispatch only, and the Main Health pattern line saying CI workflows run on manual dispatch only, and the matching sentence in the Main Health skill, each name `review-gate-check.yml` as the one workflow that runs on pull requests; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1892](https://github.com/forger88/TheForgeStaging/issues/1892): the rule text contradicted the shipped workflow, which runs on `pull_request` by design.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `.agents/skills/watch-main-ci/SKILL.md`
+
+**Changed:** Routine 2's green-push text names `GREEN-PUSH-OK` (no action) and `GREEN-PUSH-FETCH-FAILED` (nothing pushed, not a script bug, `green` unchanged and moved by the next passing run on a newer commit or by hand); a sentence names the same tokens for the other markers; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1900](https://github.com/forger88/TheForgeStaging/issues/1900): the two tokens `markers.py push` emits were in neither the script-bug list nor the no-action list.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/bootstrap.py`
+
+**Changed:** byte-identical to the template's new copy: `workflow_triggers` reads a flow list or map that runs over several lines, and a block list whose `- event` lines are not indented under `on:`.
+
+**Why:** [ticket 1918](https://github.com/forger88/TheForgeStaging/issues/1918): those valid forms were read as no triggers, so the manual-dispatch checklist line ticked for a workflow that runs on `push`.
+
+**Upstream candidate:** this is upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/check_review_gate.py`, `scripts/check_review_gate_lane.py`, `scripts/threat_model_match.py` — a templated file name is read by its rendered name, ahead of the render
+
+**Changed:** `check_review_gate.py` gains `rendered_file_name` (the Jinja conditional wrapper around a file name removed), which `guard_rules_targets` uses to decide whether a file is a `.py` guard script and whether it is a test file; `check_review_gate_lane.py` takes a footprint module's stem from it, and `threat_model_match.py` also matches a changed file by its rendered name.
+
+**Why:** [ticket 1928](https://github.com/forger88/TheForgeStaging/issues/1928): a script whose source name ends in a conditional wrapper was never selected, so the `Evidence:` summary requirement skipped it. This repository's merge gate runs the root copy, so it needs the change before the next self-sync.
+
+**Upstream candidate:** no, the same change is already in `template/scripts/check_review_gate.py`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/check_forge_sync_pr.py`, `scripts/check_review_gate_premerge.sh`, `.agents/skills/forge-sync/SKILL.md`, `scripts/test_root_review_gate_matches_template.py` — the pre-merge wrapper runs the forge-sync PR checks, ahead of the render
+
+**Changed:** the new `check_forge_sync_pr.py` runs the trust-diff record, SDLC wording hold and integrator steps checks together; `check_review_gate_premerge.sh` fetches it and the three checkers from main and runs it when the PR changes `.copier-answers.yml`, refusing the merge on a failure (a main without the driver skips with a note); `forge-sync`'s three sentences name the wrapper as a runner; the mirror test lists the driver.
+
+**Why:** [ticket 1934](https://github.com/forger88/TheForgeStaging/issues/1934): a consumer merging through the wrapper alone, with no always-on workflow, got none of the three sync checks.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `.pre-commit-config.yaml` — the guard-script-tests trigger covers `check_forge_sync_pr.py`, ahead of the render
+
+**Changed:** the `files:` alternation for `template/scripts/` names `check_forge_sync_pr`, so a template-only edit runs the root parity check.
+
+**Why:** [ticket 1934](https://github.com/forger88/TheForgeStaging/issues/1934): the driver joined the mirrored scripts in `scripts/test_root_review_gate_matches_template.py`.
+
+**Upstream candidate:** no, project-specific, the same reason as the other entries for this hook.
+
+### `scripts/check_review_gate.py`
+
+**Changed:** shortened docstrings and comments (no behaviour change) to bring the file under the 1500-line module cap; the same edit is in `template/scripts/check_review_gate.py`.
+
+**Why:** [ticket 1941](https://github.com/forger88/TheForgeStaging/issues/1941): the file passed 1500 lines and failed the module-size hook on `main`.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/test_check_integrator_steps.py`
+
+**Changed:** `test_no_pre_merge_caller_passes_as_of` reads `scripts/check_forge_sync_pr.py`, the one place the integrator-steps check is now invoked, instead of the merge scan and the workflow; the same edit is in `template/scripts/test_check_integrator_steps.py`.
+
+**Why:** [ticket 1934](https://github.com/forger88/TheForgeStaging/issues/1934): the merge scan no longer calls the check directly, so the old search found no invocation.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/_git_subprocess.py`
+
+**Changed:** one docstring sentence names `check_forge_sync_pr.py` as the caller of `authenticated_url`; the same edit is in `template/scripts/_git_subprocess.py`.
+
+**Why:** [ticket 1934](https://github.com/forger88/TheForgeStaging/issues/1934): the workflow step the docstring named was replaced by the driver.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/project_init_checklist.md`
+
+**Changed:** the `UPSTREAM_SRC_READ_TOKEN` item says the pre-merge wrapper also reads it; the same edit is in `template/scripts/project_init_checklist.md.jinja`.
+
+**Why:** [ticket 1934](https://github.com/forger88/TheForgeStaging/issues/1934): the wrapper now clones a private source for sync PRs.
+
+**Upstream candidate:** no, the same change is already in `template/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/check_review_gate.py`, `scripts/threat_model_match.py` — a threat-model row ID may be hyphenated, ahead of the render
+
+**Changed:** `threat_model_match.py` defines one row-ID pattern, `ROW_ID`, that reads plain IDs (`T7`, `T7a`) and hyphenated ones (`T-API-7`), and builds `ROW_ID_RE` and `DETAIL_HEADING_RE` from it; `check_review_gate.py` builds `THREAT_ROW_ID_RE` from the same pattern instead of its own literal.
+
+**Why:** [ticket 1930](https://github.com/forger88/TheForgeStaging/issues/1930): a row with a hyphenated ID was never registered, so a change to code only such rows cite passed `Security docs: none matched`. This repository's merge gate runs the root copy, and `scripts/test_root_review_gate_matches_template.py` holds it equal to the template's.
+
+**Upstream candidate:** no, the same change is already in `template/scripts/`; the entry goes when the next self-sync brings the render back.
+
+### `scripts/check_review_gate.py`
+
+**Changed:** `rendered_file_name` removes a trailing `.jinja` before it unwraps the conditional-name wrapper, so a changed templated name that also ends in `.jinja` resolves to its rendered name; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1946](https://github.com/forger88/TheForgeStaging/issues/1946): a changed templated name ending in `.jinja` matched no rendered name, so the guard-rules selectors skipped a changed `.py.jinja` guard script.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/threat_model_match.py`
+
+**Changed:** `match_rows` removes a trailing `.jinja` before it unwraps the conditional-name wrapper, so a changed templated name that also ends in `.jinja` matches threat-model rows by its rendered name; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1946](https://github.com/forger88/TheForgeStaging/issues/1946): such a name matched no row, so a PR changing it could name `none matched`.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.
+
+### `scripts/check_forge_sync_pr.py` — a head answers file with no readable `_commit` is refused, ahead of the render
+
+**Changed:** `main` exits 1 when the base answers file has a `_commit` and the head's yields none, instead of reading the PR as "not a sync"; root mirrors the template edit made in the same PR.
+
+**Why:** [ticket 1955](https://github.com/forger88/TheForgeStaging/issues/1955): a head spelling the pin so the parser cannot read it skipped all three sync checks. This repository's merge gate runs the root copy.
+
+**Upstream candidate:** already upstream (the template is edited in the same PR); remove this entry at the next self-sync.

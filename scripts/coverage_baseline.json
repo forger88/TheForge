@@ -7,7 +7,8 @@
     "scripts/guard_rules.py": 99,
     "scripts/check_integrator_history.py": 98,
     "template/scripts/check_known_issues.py": 99,
-    "template/scripts/markers.py": 96,
-    "template/scripts/draft_pr_body.py": 99
+    "template/scripts/markers.py": 97,
+    "template/scripts/draft_pr_body.py": 99,
+    "template/scripts/standing_parent.py": 99
   }
 }

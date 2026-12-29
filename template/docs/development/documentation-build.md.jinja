@@ -30,7 +30,7 @@ Outputs land under `docs/_build/pdfs/<stem>.pdf` and `docs/_build/pptx/<stem>.pp
 
 ## CI
 
-`.github/workflows/documentation.yml` runs the same build in CI, `workflow_dispatch`-only: nobody dispatches it except on request (`.forge/ci-and-checks.md`, "Don't manually trigger CI runs"). It installs its own pinned pandoc/d2/weasyprint, cross-checked against this manifest's `toolchain` versions, then uploads the built PDFs and PPTX files as separate artifacts.
+{% if ci_mode == 'local' %}This project runs no scheduled CI pass (its `ci_mode` answer is `local`), so there is no documentation workflow: the local full-suite script runs the same build.{% else %}`.github/workflows/documentation.yml` runs the same build in CI, `workflow_dispatch`-only: nobody dispatches it except on request (`.forge/ci-and-checks.md`, "Don't manually trigger CI runs"). It installs its own pinned pandoc/d2/weasyprint, cross-checked against this manifest's `toolchain` versions, then uploads the built PDFs and PPTX files as separate artifacts.{% endif %}
 
 ## Mermaid's Chromium
 
@@ -49,7 +49,7 @@ Add one entry to `document-build.json`'s `documents` list:
 - `outputs` is any non-empty subset of `["pdf", "pptx"]`.
 - If any document in the manifest requests `"pdf"`, the manifest also needs a top-level `"style"` key naming a CSS stylesheet path.
 - A document's D2 (` ```d2 `) and Mermaid (` ```mermaid `) fenced code blocks are rendered to images automatically; nothing else in the manifest entry names them.
-- An optional `"diagram_overrides": {"d2": {...}}` key changes that document's D2 rendering for every output it requests, once per document, never per output (a document is rendered to Pandoc AST once; every output format it requests is emitted from that same render). Allowed keys: `layout` (`"dagre"` or `"elk"`), `theme` (integer), `pad` (integer), `scale` (number). Each key present replaces the matching default CLI flag; an unlisted key keeps its default. There's no font-size key: D2's CLI has no global font-size flag (font size is a per-shape style attribute in the D2 source itself, not something a manifest can override).
+- An optional `"diagram_overrides": {"d2": {...}}` key changes that document's D2 rendering for every output it requests, once per document, never per output (a document is rendered to Pandoc AST once; every output format it requests is emitted from that same render). Allowed keys: `layout` (`"dagre"` or `"elk"`), `theme` (integer), `pad` (integer), `scale` (number). Each key present replaces the matching default CLI flag; an unlisted key keeps its default. There's no font-size key: D2's CLI has no global font-size flag (font size is a per-shape style attribute in the D2 source itself, not something a manifest can override). Diagrams render offline: a D2 or Mermaid block whose rendered SVG references a remote icon or image (an `http(s)` URL) fails the build (the `doc-consistency` hook renders every D2 block and fails on a remote image there, but never renders Mermaid, so a remote image in a Mermaid block is caught only by the build); embed the image as a `data:` URI instead (d2 resolves a relative file path from its temporary render directory, so a local path fails).
 
   ```json
   {"source": "docs/some-doc.md", "outputs": ["pptx"], "diagram_overrides": {"d2": {"layout": "elk", "scale": 1.5}}}

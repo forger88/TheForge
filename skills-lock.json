@@ -167,7 +167,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/setup-matt-pocock-skills/SKILL.md",
-      "computedHash": "8206ffb7b8fcf8b620d432048914c79ac84831982ff8f765fa69009e50965917",
+      "computedHash": "d56225c2f3ae1c6064fc6022bdfd1379e3671bdbbf0acf9bfbadcac2723db72c",
       "ref": "5c89081d4b"
     },
     "setup-pre-commit": {
@@ -216,7 +216,7 @@
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/to-tickets/SKILL.md",
-      "computedHash": "908a6ce41bf656db37d96cfafdea575958e46e0457d32d6923e18bd5895fdd48",
+      "computedHash": "f25fd042a2cfaef89661b2da7b4cc3a760a7b61cbfff4f3fb32ce2004b6bbbfe",
       "ref": "321658273c"
     },
     "triage": {
@@ -226,7 +226,7 @@
       "computedHash": "00c8ac82758e60c9de9489d87fee18e712719ede234451b72d925f4e1ac80e77",
       "ref": "321658273c",
       "templated": true,
-      "templateHash": "d4fe30e3db38930c67f7149e04c26cbd648027b9bc712f3c7fc3d0d865da0ce5"
+      "templateHash": "def4abb367d5bd737b658fb846b865c570b53b7fd50729cf0d7bc377dca73a99"
     },
     "wait-what": {
       "source": "mattpocock/skills",

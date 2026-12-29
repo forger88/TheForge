@@ -21,6 +21,8 @@ _answers_file: .copier-answers.yml
 # `guard-script-tests` pre-commit hook. `_subdirectory: template` already
 # makes Copier's own `DEFAULT_EXCLUDE` not apply (it only applies with no
 # subdirectory set), so this list is exhaustive on its own, not additive.
+# The four manual-dispatch check workflows are left out only when `ci_mode` is
+# `local`; `review-gate-check.yml` is never left out (a consumer without it loses the sync-PR checks).
 _exclude:
   - "scripts/test_*.py"
   - "!scripts/test_check_module_size.py"
@@ -29,6 +31,11 @@ _exclude:
   # The macro file, as a source and as the suffix-stripped name Copier would render it under.
   - ".forge/_macros.jinja"
   - ".forge/_macros"
+  - "{% if ci_mode == 'local' %}.github/workflows/tests.yml{% endif %}"
+  - "{% if ci_mode == 'local' %}.github/workflows/tests.yml.jinja{% endif %}"
+  - "{% if ci_mode == 'local' %}.github/workflows/lint.yml{% endif %}"
+  - "{% if ci_mode == 'local' %}.github/workflows/documentation.yml{% endif %}"
+  - "{% if ci_mode == 'local' %}.github/workflows/dependency-audit.yml{% endif %}"
 
 # Project-owned seeds: written once at creation, never touched by `copier update`
 # (ADR-0002). A new project-owned file joins this list in the same change.
@@ -160,6 +167,14 @@ local_full_suite_publish_var:
   help: Env var that gates publishing the local-full-suite stand-in's commit statuses (stage 0 confirms or changes it).
   default: LOCAL_FULL_SUITE_PUBLISH
   validator: "{% if not (local_full_suite_publish_var | regex_search('^[A-Z_][A-Z0-9_]*$')) %}local_full_suite_publish_var must be a shell-identifier-shaped env var name (upper-case letters, digits, underscore; not starting with a digit).{% endif %}"
+
+ci_mode:
+  type: str
+  help: Does the project run scheduled GitHub Actions passes, or rely on the local full-suite run alone? The pull-request check workflow (review-gate-check.yml) stays in both modes (stage 0 confirms or changes it).
+  choices:
+    Scheduled Actions passes plus the local full-suite run: actions
+    Local full-suite run only: local
+  default: actions
 
 # Standing tracker issue numbers. Filled by scripts/bootstrap.py after creation;
 # leave empty when generating.

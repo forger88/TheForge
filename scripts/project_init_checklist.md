@@ -6,6 +6,9 @@ This file is the one copy of the checklist. `instructing-agents.md` explains the
 
 ## What the bootstrap script does, and how to confirm it
 
+- [ ] **The bootstrap run report has been read and committed.**
+  Every run of the script saves what it printed, warnings included, to `docs/bootstrap-report.md`.
+  Read it, mark each item below done, failed or still manual from it, and commit it.
 - [ ] **The bootstrap script has run with a narrow token.**
   Create a fine-grained personal access token limited to `forger88/TheForgeStaging` only, with Issues read and write (GitHub adds Metadata read); nothing else.
   Then run `GITHUB_TOKEN=<token> python3 scripts/bootstrap.py` (add `--dry-run` first to see what it would do).
@@ -19,9 +22,9 @@ This file is the one copy of the checklist. `instructing-agents.md` explains the
 - [ ] **The overrides manifest matches the recopied files.**
   Run `python3 scripts/bootstrap.py --refresh-manifest`, which rewrites `forge-manifest.json` from a render of the current answers, then commit the recopied files and the manifest together with a `### `forge-manifest.json`` entry in `docs/forge-overrides.md` saying what moved and why.
   Skipping it leaves the overrides-log hook failing every commit, since the recopy changed files the first manifest recorded without the tracker numbers.
-- [ ] **Workflows are manual-dispatch only.**
-  Every file under `.github/workflows/` triggers on `workflow_dispatch` alone; the bootstrap script checks the local copies.
-  Read them back after the first push and confirm none has a push, pull-request or schedule trigger.
+- [ ] **Check workflows are manual-dispatch only.**
+  Every file under `.github/workflows/` except `review-gate-check.yml` triggers on `workflow_dispatch` alone; `review-gate-check.yml` is the one pull-request-triggered workflow.
+  Read them back after the first push and confirm no other has a push, pull-request or schedule trigger.
 
 ## Repository settings, set by hand
 
@@ -33,7 +36,7 @@ This file is the one copy of the checklist. `instructing-agents.md` explains the
 - [ ] **Organisation defaults:** check the Actions settings page for any default workflows your organisation applies.
 - [ ] **Secrets and credentials:** add any keys the project needs through the repository's or harness's secret store.
   They never go in the repository, and setting them is always a manual owner step.
-  If this project syncs from a private `_src_path`, add `UPSTREAM_SRC_READ_TOKEN` (a token with read access to that source) so `review-gate-check.yml`'s SDLC-hold check can clone it; leave it unset for a public source, where the check clones without it as before.
+  If this project syncs from a private `_src_path`, add `UPSTREAM_SRC_READ_TOKEN` (a token with read access to that source) so the forge-sync PR checks (`review-gate-check.yml` where kept, and the pre-merge wrapper from the merging session's environment) can clone it; leave it unset for a public source, where the check clones without it as before.
 - [ ] **Revoke the bootstrap token** once the script has run.
 
 ## Harness follow-ups

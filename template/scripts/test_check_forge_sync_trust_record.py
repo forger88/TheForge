@@ -171,9 +171,11 @@ class WorkflowPinsTheGuardCheckoutToBase(unittest.TestCase):
         self.assertIsNotNone(checkout_step, text)
         self.assertRegex(checkout_step.group(0), r"ref:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\}\}")
 
-    def test_workflow_invokes_the_trust_record_guard(self) -> None:
+    def test_workflow_runs_the_sync_driver_that_invokes_the_trust_record_guard(self) -> None:
         text = self._workflow_text()
-        self.assertIn("check_forge_sync_trust_record.py", text)
+        self.assertIn("python3 scripts/check_forge_sync_pr.py", text)
+        driver = (Path(__file__).resolve().parent / "check_forge_sync_pr.py").read_text()
+        self.assertIn("check_forge_sync_trust_record.py", driver)
 
 
 if __name__ == "__main__":

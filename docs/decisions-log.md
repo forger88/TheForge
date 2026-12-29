@@ -304,3 +304,43 @@ The owner: "Sounds like graphify would hurt more than it helps. The strict mode,
 **Declined because:** the owner accepted the exposure, the same one already accepted for the merge-time `guard_rules.py` baseline cache ("Do the second half of D as well.", 2026-12-25 20:50Z), and chose "Scope boundary" on decision card cmsg_01P1vAHRwzYHHs9QzS7roJMrTw6fd4kiBSC1HtVJbhi4ub (Q17), 2026-12-26 (recorded on the grading issue). It needs code written on purpose to plant false records, the hook is not the merge gate, and the full-suite runs behind it never read the cache. The risk's threat-model row (T56a) carries the Tracking `Scope boundary` and the grade lives here.
 
 **Date:** 2026-12-26
+
+### Close the queue-sweep 11(a) merged-PRs-without-a-pending-note back-port as obsolete (issue "Back-port: queue-sweep 11(a) lists merged PRs that have no pending-review note")
+
+**Considered:** extending `queue-sweep` check 11(a) to keep the merged-since-cutoff search's PR numbers and flag any PR merged more than an hour ago that is in no pending-review marker and no `covered` list, as a downstream project had done, so a merging agent that skipped the pending note would still show.
+
+**Declined because:** the owner chose "Close as obsolete" on decision card cmsg_01P1vAHRwzYHHs9QzS7roJMr9E2Bcb3Qje4K2wpANsYLMN (Q39), 2026-12-27 (recorded on the issue). Pending notes were retired (ADR-0017; `.forge/post-merge-review.md`: no agent posts a note when a PR merges), and check 11(a) now reads the review window from `scripts/markers.py window`, so the described gap cannot arise.
+
+**Date:** 2026-12-27
+
+### Keep a scope-boundary accepted risk out of Known issues: nothing checks the reach of the token `donate.py` pushes and merges with (issue "Decide: donate.py token reach is advised but not checked (T49 residual)")
+
+**Considered:** a check in `donate.py` of the reach of the `GITHUB_TOKEN` it pushes and merges with, like `bootstrap.py`'s `check_token`, so a token broader than the companion repositories would be caught before a bug or tampered copy of the script could write elsewhere with it.
+
+**Declined because:** the owner chose "Accept, scope boundary" on decision card cmsg_01P1vAHRwzYHHs9QzS7roJMr8YV9RYeHkcrQDuasFyCTRj (Q44), 2026-12-28 (recorded on the issue). The control is the shipped setup text, which tells the owner to use a fine-grained token limited to the companion repositories and says nothing checks its reach. As a scope boundary it has no open accepted-risk ticket and is never a known issue. The risk's threat-model row (T49) carries the Tracking `Scope boundary` and the grade lives here.
+
+**Date:** 2026-12-28
+
+### Shelve coverage-based test selection for `guard_rules.py`, and the coverage-map residuals that came with it (issues "Select tests per guard rule from measured coverage" and "Coverage collector in guard_rules.py runs beside PR-head code and its map can be forged")
+
+**Considered:** selecting the tests for each guard rule from a measured per-test coverage map, instead of by class name, so a neutered rule runs only the one or two tests that execute its line. The same design carried a reverse direction (re-mutating guard lines a changed test covers) behind a mechanical gate and a design-tier gate, and a rule for confirming a narrowed green at module scope. The build on its branch and a child-reporting prototype both measured no speed gain: nearly every guard test runs the tool in a child process, so measured coverage selects almost the whole module (5 rules took 1,203 s with child reporting and 1,192 s without). The accepted-risk follow-up (the coverage collector runs beside PR-head code, so its map can be forged) arose only from that build.
+
+**Declined because:** the owner chose "Agreed" on 2026-12-28 to shelve it, and its measured benefit is nil. With nothing built on `main`, the forged-map residuals no longer arise, so that ticket closes with it. Both tickets close as not planned in the PR that adds this entry. Both tickets close as not planned in the PR that adds this entry. The declared-traceability idea (a test tag naming the check it guards, used only to find a red sooner, never to decide a green) is filed as its own ticket (the entry below). The policy-directed mutation question settled under the same ticket stands: mechanical mutation of every decision on changed lines is kept over a builder-picked handful, because mechanical mutation does not rest on the builder's judgement of what matters and also finds conditions no test needs (untested edge cases or dead code), and the sampled Standards review stays the judgement layer. The dirty-tree draft-run scope was split out earlier and is not part of this decision. The branch `claude/project-thread-uvgehq` stays for reference.
+
+**Date:** 2026-12-28
+
+### Drop declared test tags and a function-keyed hint store for `guard_rules.py` (issue "Select guard-rule tests from declared traceability tags in tests")
+
+**Considered:** having each guard test declare in a docstring or comment the function it guards, so `guard_rules.py` tries those tests first and finds a red sooner, with a full-module run still deciding every green. A looser variant keyed the replay hints by (file, enclosing function) so an edit to a function would not discard them. The measurement covered 162 red rules across six guard scripts. Existing name-based selection already finds the red test's class for 33% of rules; declared tags would reach about 71% and the function-keyed hints about 73%, but most gate time sits in a few slow tests (one neutered regex alone took tens of seconds inside a 0.2 s module), and fast modules save a second or two per rule on a miss. The best case saves about 15% of one slow script's cold run.
+
+**Declined because:** the owner chose "Drop both" on decision card cmsg_01P1vAHRwzYHHs9QzS7roJMrAfM9AGBXrPTipQbszCL5wc (Q47), 2026-12-28 (recorded on the issue). The gain is small and neither the tag convention, its lint and `tdd` change nor the hint-store change is worth building for it. The coverage collector and parallel neutering tickets are untouched. The ticket closes as not planned in the PR that adds this entry.
+
+**Date:** 2026-12-28
+
+### Keep a scope-boundary accepted risk out of Known issues: the owner-waiver check does not read who chose a quoted option (issue "Decide whether the owner-waiver check must read who chose and a list of options")
+
+**Considered:** making `markers.py`'s `is_waiver` read who chose a quoted waiver option and whether it was one of several listed, so a trusted comment that only quotes a waiver option, or lists it beside others, would not clear a Must or un-parked Should finding (the T33b residual). The owner had already accepted the heuristic as it stands; the open question was whether that accepted risk is revisitable or a permanent limit.
+
+**Declined because:** the owner chose "Scope boundary" on decision card cmsg_01P1vAHRwzYHHs9QzS7roJMrPoWRNJQgPDYCKBWABkXev9 (Q61), 2026-12-28 (recorded on issue "Owner to grade the accepted is_waiver heuristic: revisitable or scope boundary"); the option read: "Permanent limit: no ticket, never listed in release known issues; recorded in the decisions log." The check keeps the same trust model as a `post-merge-fix` comment: a trusted author's comment is believed. As a scope boundary it has no open accepted-risk ticket and is never a known issue. The risk's threat-model row (T33b) carries the Tracking `Scope boundary` and the grade lives here.
+
+**Date:** 2026-12-28

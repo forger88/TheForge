@@ -463,11 +463,15 @@ class RunBehaviour(unittest.TestCase):
         )
 
     def test_the_record_line_says_which_run_it_is(self) -> None:
-        with mock.patch.object(select_guard_tests, "select", return_value=(None, "why")), \
+        with mock.patch.object(select_guard_tests, "staged_deletions", return_value=[]), \
+                mock.patch.object(select_guard_tests, "ref_deletions", return_value=[]), \
+                mock.patch.object(select_guard_tests, "select", return_value=(None, "why")), \
                 mock.patch.object(select_guard_tests, "_run", return_value=0), mock.patch("builtins.print") as out:
             select_guard_tests.main(["-s", "scripts", "-p", "p", "--", "x"])
         self.assertEqual(out.call_args_list[0].args[0], "guard-script-tests: full suite (why)")
-        with mock.patch.object(select_guard_tests, "select", return_value=(["test_a.py"], "r")), \
+        with mock.patch.object(select_guard_tests, "staged_deletions", return_value=[]), \
+                mock.patch.object(select_guard_tests, "ref_deletions", return_value=[]), \
+                mock.patch.object(select_guard_tests, "select", return_value=(["test_a.py"], "r")), \
                 mock.patch.object(select_guard_tests, "_run", return_value=5), mock.patch("builtins.print") as out:
             select_guard_tests.main(["-s", "scripts", "-p", "p", "--", "x"])
         self.assertEqual(out.call_args_list[0].args[0], "guard-script-tests: scoped to 1 files (test_a.py)")

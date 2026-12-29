@@ -53,7 +53,7 @@ class Blocking(unittest.TestCase):
 
 
 class ResolveDuplicates(unittest.TestCase):
-    """SDLC-121: a duplicate-closed Must unblocks `review-clean` only when its original covers it."""
+    """SDLC-121: a duplicate-closed Must or Should unblocks `review-clean` only when its original covers it."""
 
     @staticmethod
     def dup(number: int, original: int | None, against: str = "c2", severity: str = "must") -> Finding:
@@ -177,9 +177,22 @@ class ResolveDuplicates(unittest.TestCase):
         done = self.resolve(self.dup(5, 6), self.dup(6, 5))
         self.assertTrue(markers.blocks(done[5]) and markers.blocks(done[6]))
 
-    def test_a_duplicate_closed_should_never_blocks_and_needs_no_original(self) -> None:
-        """Guard: red if the Should rule changes with the Must one."""
-        self.assertFalse(markers.blocks(finding(4, "should", open=False, not_planned=True)))
+    def test_a_duplicate_closed_should_with_no_usable_original_keeps_blocking(self) -> None:
+        """Guard: red if a duplicate-closed Should is let through with no named, completed or blocking original."""
+        for original in (None, 99, 6):
+            self.assertTrue(markers.blocks(self.resolve(self.dup(6, original, severity="should"))[6]), original)
+
+    def test_a_duplicate_closed_should_follows_the_same_original_rule_as_a_must(self) -> None:
+        """Guard: red if a duplicate-closed Should takes its original's fix, or is covered by a blocking one, differently from a Must."""
+        for severity in ("must", "should"):
+            fixed = self.resolve(finding(5, against="c1", open=False, fix="c4"), self.dup(6, 5, severity=severity))
+            self.assertEqual(fixed[6].fix, "c4", severity)
+            early = self.resolve(finding(5, against="c1", open=False, fix="c2"), self.dup(6, 5, severity=severity))
+            self.assertTrue(markers.blocks(early[6]), severity)
+            holding = self.resolve(finding(5, against="c1"), self.dup(6, 5, severity=severity))
+            self.assertFalse(markers.blocks(holding[6]), severity)
+            nothing = self.resolve(finding(5, against="c1", open=False, not_planned=True), self.dup(6, 5, severity=severity))
+            self.assertTrue(markers.blocks(nothing[6]), severity)
 
 
 class ReviewCleanTarget(unittest.TestCase):
@@ -439,11 +452,13 @@ class FindingFromIssue(unittest.TestCase):
         completed = markers.build_finding(self.issue(body, state="closed", state_reason="completed"), [], None, self.shas)
         self.assertFalse(completed.not_planned)  # type: ignore[union-attr]
 
-    def test_closed_as_duplicate_is_flagged_like_not_planned(self) -> None:
-        """Guard: red if `duplicate` leaves the `not_planned` flag false, which blocks review-clean forever."""
+    def test_a_duplicate_closed_should_is_flagged_duplicate_and_names_its_original(self) -> None:
+        """Guard: red if a duplicate-closed Should is flagged never-blocking again, or its named original is not read."""
         body = self.mark("should", self.shas[1])
-        done = markers.build_finding(self.issue(body, state="closed", state_reason="duplicate"), [], None, self.shas)
-        self.assertEqual((done.open, done.not_planned), (False, True))  # type: ignore[union-attr]
+        named = [{"author_association": "OWNER", "body": "<!-- post-merge-duplicate-of #9 -->"}]
+        done = markers.build_finding(self.issue(body, state="closed", state_reason="duplicate"), named, None, self.shas)
+        self.assertEqual((done.open, done.not_planned, done.duplicate, done.duplicate_of), (False, False, True, 9))  # type: ignore[union-attr]
+        self.assertTrue(markers.blocks(done))  # type: ignore[arg-type]
 
     def test_a_duplicate_closed_must_still_blocks_and_names_its_original(self) -> None:
         """Guard: red if a duplicate-closed Must is flagged never-blocking again, or an untrusted comment names its original."""
@@ -456,10 +471,6 @@ class FindingFromIssue(unittest.TestCase):
         for reason in ("completed", "not_planned"):
             other = markers.build_finding(self.issue(body, state="closed", state_reason=reason), [], None, self.shas)
             self.assertFalse(other.duplicate, reason)  # type: ignore[union-attr]
-        should = markers.build_finding(
-            self.issue(self.mark("should", self.shas[1]), state="closed", state_reason="duplicate"), [], None, self.shas
-        )
-        self.assertTrue(should.not_planned and not should.duplicate)  # type: ignore[union-attr]
         self.assertTrue(markers.blocks(done))  # type: ignore[arg-type]
         stranger = [{"author_association": "NONE", "body": "<!-- post-merge-duplicate-of #9 -->"}]
         self.assertIsNone(markers.build_finding(issue, stranger, None, self.shas).duplicate_of)  # type: ignore[union-attr]
@@ -467,8 +478,18 @@ class FindingFromIssue(unittest.TestCase):
         completed = self.issue(body, state="closed", state_reason="completed")
         self.assertIsNone(markers.build_finding(completed, named, None, self.shas).duplicate_of)  # type: ignore[union-attr]
 
-    def test_a_duplicate_flag_needs_a_closed_must_and_the_newest_name_wins(self) -> None:
-        """Guard: red if `closed`, the Must-only name read or the newest-comment pick is dropped."""
+    def test_a_duplicate_closed_should_without_a_trusted_named_original_still_blocks(self) -> None:
+        """Guard: red if a duplicate-closed Should with no name, or only an untrusted one, is flagged never-blocking."""
+        body = self.mark("should", self.shas[1])
+        issue = self.issue(body, state="closed", state_reason="duplicate")
+        stranger = [{"author_association": "NONE", "body": "<!-- post-merge-duplicate-of #9 -->"}]
+        for comments in ([], stranger):
+            done = markers.build_finding(issue, comments, None, self.shas)
+            self.assertEqual((done.duplicate, done.duplicate_of, done.not_planned), (True, None, False))  # type: ignore[union-attr]
+            self.assertTrue(markers.blocks(done))  # type: ignore[arg-type]
+
+    def test_a_duplicate_flag_needs_a_closed_finding_and_the_newest_name_wins(self) -> None:
+        """Guard: red if `closed` or the newest-comment pick is dropped."""
         body = self.mark("must", self.shas[1])
         reopened = markers.build_finding(self.issue(body, state="open", state_reason="duplicate"), [], None, self.shas)
         self.assertEqual((reopened.open, reopened.duplicate), (True, False))  # type: ignore[union-attr]
@@ -479,7 +500,7 @@ class FindingFromIssue(unittest.TestCase):
         closed = self.issue(body, state="closed", state_reason="duplicate")
         self.assertEqual(markers.build_finding(closed, two, None, self.shas).duplicate_of, 12)  # type: ignore[union-attr]
         should = self.issue(self.mark("should", self.shas[1]), state="closed", state_reason="duplicate")
-        self.assertIsNone(markers.build_finding(should, two, None, self.shas).duplicate_of)  # type: ignore[union-attr]
+        self.assertEqual(markers.build_finding(should, two, None, self.shas).duplicate_of, 12)  # type: ignore[union-attr]
 
     def test_a_naming_comment_counts_only_on_a_closed_duplicate_and_may_have_no_body(self) -> None:
         """Guard: red if an open or non-duplicate issue's name is read, or a comment with no body raises."""
@@ -802,6 +823,19 @@ class FindingFromIssue(unittest.TestCase):
         with mock.patch.object(subprocess, "run", side_effect=refuse_gh):
             [found] = markers.read_findings("o/r", self.shas)
         return found
+
+    def test_the_comment_record_fix_by_owner_posts_is_read_as_the_fix(self) -> None:
+        """Guard: red if the posted body is not what `read_findings` accepts from a trusted author, or if an untrusted author's copy counts."""
+        posted: list[list[str]] = []
+        with mock.patch.object(markers, "git"), mock.patch.object(markers, "order_of_main", return_value=self.shas), \
+                mock.patch.object(markers, "gh_json", return_value=_closed_issue()), \
+                mock.patch.object(markers.subprocess, "run", side_effect=lambda cmd, **_k: posted.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", "")), \
+                mock.patch("sys.stderr"):
+            self.assertEqual(markers.record_fix_by_owner("o/r", 7, "dc-4821", "Accept", "2026-01-01", "decided"), 0)
+        body = next(arg for arg in posted[0] if arg.startswith("body="))[len("body="):]
+        events = [{"event": "closed", "commit_id": None}]
+        self.assertEqual(self.read(events, [{"author_association": "OWNER", "body": body}]).fix, self.shas[-1])
+        self.assertIsNone(self.read(events, [{"author_association": "NONE", "body": body}]).fix)
 
     def test_a_reopened_must_closed_by_hand_takes_the_comment_fix_not_the_first_closing_commit(self) -> None:
         """Guard: red if the first closing commit survives a manual last close; `review-clean` then passes a Must still on main."""
@@ -1486,12 +1520,12 @@ class FixRecordDecision(unittest.TestCase):
 
     ORDER = ["a" * 40, FIX_SHA]
 
-    def decide(self, pr: dict | None = None, issue: dict | None = None, events: list[dict] | None = None, comments: list[dict] | None = None, explicit: bool = False, ticket_refs: set[int] | None = None):
+    def decide(self, pr: dict | None = None, issue: dict | None = None, events: list[dict] | None = None, comments: list[dict] | None = None, ticket_refs: set[int] | None = None):
         return markers.fix_record_decision(
             pr if pr is not None else _pr(), "main", self.ORDER,
             issue if issue is not None else _closed_issue(),
-            CLOSED_AFTER_MERGE if events is None else events, comments or [], explicit,
-            ticket_refs=ticket_refs,
+            CLOSED_AFTER_MERGE if events is None else events, comments or [],
+            ticket_refs={7} if ticket_refs is None else ticket_refs,
         )
 
     def test_a_number_missing_from_the_ticket_line_is_refused(self) -> None:
@@ -1502,10 +1536,6 @@ class FixRecordDecision(unittest.TestCase):
 
     def test_a_number_on_the_ticket_line_records(self) -> None:
         self.assertEqual(self.decide(ticket_refs={7}), (f"FIX-RECORDED #7 {FIX_SHA}", FIX_SHA))
-
-    def test_a_named_ticket_needs_no_ticket_line(self) -> None:
-        """Guard: red if `--issue` is also held to the line; a person's naming is the evidence there."""
-        self.assertEqual(self.decide(explicit=True, ticket_refs=None), (f"FIX-RECORDED #7 {FIX_SHA}", FIX_SHA))
 
     def test_the_ticket_line_check_comes_after_the_quiet_skips_and_before_not_closed(self) -> None:
         """Guard: red if the check moves before the skips or after the open check (the order is the contract)."""
@@ -1541,13 +1571,9 @@ class FixRecordDecision(unittest.TestCase):
             with self.subTest(association=association):
                 self.assertIsNone(self.decide(pr=_pr(author_association=association))[1])
 
-    def test_an_unlabelled_ticket_is_skipped_when_parsed_and_refused_when_named(self) -> None:
-        """Guard: red if the label is not required, or if a named ticket is silently skipped."""
-        issue = _closed_issue(labels=[])
-        self.assertEqual(self.decide(issue=issue), ("FIX-SKIPPED-NOT-FINDING #7", None))
-        token, fix = self.decide(issue=issue, explicit=True)
-        self.assertTrue(token.startswith("FIX-REFUSED"))
-        self.assertIsNone(fix)
+    def test_an_unlabelled_ticket_is_skipped(self) -> None:
+        """Guard: red if the label is not required."""
+        self.assertEqual(self.decide(issue=_closed_issue(labels=[])), ("FIX-SKIPPED-NOT-FINDING #7", None))
 
     def test_a_ticket_closed_as_not_planned_is_skipped(self) -> None:
         """Guard: red if a not-planned close is recorded as a fix."""
@@ -1967,93 +1993,6 @@ class ReadFindingsDerivation(unittest.TestCase):
         self.assertIn("FIX-RECORD-FAILED #7: rate limited", err.getvalue())
 
 
-class RecordFix(unittest.TestCase):
-    """`record_fix` with git, `gh` and the clock stubbed."""
-
-    ORDER = ["a" * 40, FIX_SHA]
-
-    def run_record(self, issues: list[int], issue_states: list[str] | None = None, pr: dict | None = None, wait: float = 30.0, events: list[dict] | None = None, message: str = "Closes #7", unlabelled: tuple[int, ...] = ()):
-        posted: list[list[str]] = []
-        states = list(issue_states or ["closed"])
-        sleeps: list[float] = []
-        pr_payload = pr if pr is not None else _pr(title="Fix a thing", body="Ticket: Closes #7")
-
-        def gh(path: str, **_kw: object):
-            if path.endswith("/events?per_page=100"):
-                return CLOSED_AFTER_MERGE if events is None else events
-            if path.endswith("/comments?per_page=100"):
-                return []
-            if "/issues/" in path:
-                number = int(path.split("/issues/")[1].split("/")[0].split("?")[0])
-                labels = [] if number in unlabelled else [{"name": markers.FINDING_LABEL}]
-                return _closed_issue(number=number, labels=labels, state=states.pop(0) if len(states) > 1 else states[0])
-            if "/pulls/" in path:
-                return pr_payload
-            return {"default_branch": "main"}
-
-        def run(cmd: list[str], **_kw: object):
-            posted.append(cmd)
-            return subprocess.CompletedProcess(cmd, 0, "", "")
-
-        with mock.patch.object(markers, "git"), mock.patch.object(markers, "order_of_main", return_value=self.ORDER), \
-                mock.patch.object(markers, "gh_json", side_effect=gh), mock.patch.object(markers, "must_git", return_value=message), \
-                mock.patch.object(markers.subprocess, "run", side_effect=run), mock.patch.object(markers.time, "sleep", side_effect=sleeps.append), \
-                mock.patch("sys.stderr"):
-            code = markers.record_fix("o/r", 5, issues, wait=wait)
-        return code, posted, sleeps
-
-    def test_the_issue_a_pr_closes_gets_the_exact_fix_comment(self) -> None:
-        """Guard: red if the posted body is not exactly the marker the reader parses, or the closing refs are not read."""
-        code, posted, _ = self.run_record([])
-        self.assertEqual(code, 0)
-        self.assertEqual(len(posted), 1)
-        self.assertIn("repos/o/r/issues/7/comments", posted[0])
-        self.assertIn(f"body=<!-- post-merge-fix sha={FIX_SHA} -->", posted[0])
-
-    def test_a_ticket_that_closes_a_moment_after_the_merge_is_waited_for(self) -> None:
-        """Guard: red if the poll is removed; GitHub closes the issue seconds after the merge."""
-        code, posted, sleeps = self.run_record([7], issue_states=["open", "closed"])
-        self.assertEqual((code, len(posted), len(sleeps)), (0, 1, 1))
-
-    def test_a_ticket_still_open_after_the_wait_exits_2_and_posts_nothing(self) -> None:
-        """Guard: red if the wait is unbounded or an open ticket takes a fix."""
-        code, posted, sleeps = self.run_record([7], issue_states=["open"], wait=6)
-        self.assertEqual((code, posted, len(sleeps)), (2, [], 2))
-
-    def test_one_refusal_makes_the_run_exit_2_even_when_another_ticket_recorded(self) -> None:
-        """Guard: red if the status is reset per ticket, so a later success hides an earlier refusal."""
-        for order in ([7, 8], [8, 7]):
-            with self.subTest(order=order):
-                code, posted, _ = self.run_record(order, unlabelled=(8,))
-                self.assertEqual(code, 2)
-                self.assertEqual(len(posted), 1)
-                self.assertIn("repos/o/r/issues/7/comments", posted[0])
-
-    def test_the_ticket_line_decides_which_closing_keywords_record(self) -> None:
-        """Guard: red if the keyword path ignores the Ticket: line; a title or message keyword alone is refused, not dropped."""
-        for title, body, message in (("Closes #7", "Ticket: Refs #7", ""), ("", "Ticket: Refs #7\nCloses #7", ""), ("", "Ticket: Refs #7", "Closes #7"), ("", "Ticket: Refs #7\ndoes not close #7", "")):
-            with self.subTest(title=title, body=body, message=message):
-                code, posted, _ = self.run_record([], pr=_pr(title=title, body=body), message=message)
-                self.assertEqual((code, posted), (2, []))
-
-    def test_a_ticket_line_that_closes_the_number_records_whatever_else_the_text_says(self) -> None:
-        """Guard: red if the line's keyword is not enough on its own."""
-        code, posted, _ = self.run_record([], pr=_pr(title="Fix a thing", body="Ticket: Closes #7"), message="")
-        self.assertEqual((code, len(posted)), (0, 1))
-
-    def test_a_named_ticket_records_with_no_ticket_line(self) -> None:
-        """Guard: red if `--issue` is held to the Ticket: line."""
-        code, posted, _ = self.run_record([7], pr=_pr(title="Fix a thing", body="no ticket line"))
-        self.assertEqual((code, len(posted)), (0, 1))
-
-    def test_a_failed_post_exits_2(self) -> None:
-        """Guard: red if a failed `gh` post reads as recorded."""
-        with mock.patch.object(markers, "git"), mock.patch.object(markers, "order_of_main", return_value=self.ORDER), \
-                mock.patch.object(markers, "gh_json", side_effect=lambda path, **_kw: CLOSED_AFTER_MERGE if "/events" in path else [] if "/comments" in path else _pr() if "/pulls/" in path else {"default_branch": "main"} if path == "repos/o/r" else _closed_issue()), \
-                mock.patch.object(markers.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", "boom")), mock.patch("sys.stderr"):
-            self.assertEqual(markers.record_fix("o/r", 5, [7]), 2)
-
-
 class RealShapedPrClose(unittest.TestCase):
     """The payload GitHub really sends when a merged PR's closing keyword closes a ticket."""
 
@@ -2094,6 +2033,876 @@ class BlockedUnfixed(unittest.TestCase):
         self.assertEqual(self.lines(not_planned=True), [])
 
 
+class PassCoverage(unittest.TestCase):
+    ORDER = ["c0", "c1", "c2", "c3"]
+
+    def verdict(self, blockers: list[markers.Blocker], reviewed: str | None = "c2") -> str:
+        return markers.pass_coverage(self.ORDER, reviewed, blockers)[0]
+
+    def test_a_fix_at_or_behind_reviewed_is_covered(self) -> None:
+        """Guard: red if the comparison is strict, or points the wrong way."""
+        self.assertEqual(self.verdict([markers.Blocker(1, True, True, "c2"), markers.Blocker(2, True, True, "c0")]), "covered")
+
+    def test_a_fix_after_reviewed_is_open(self) -> None:
+        """Guard: red if a fix past the marker counts as covered."""
+        self.assertEqual(self.verdict([markers.Blocker(1, True, True, "c3")]), "open")
+
+    def test_one_open_blocker_keeps_it_open(self) -> None:
+        """Guard: red if only some blockers are checked."""
+        self.assertEqual(self.verdict([markers.Blocker(1, True, True, "c1"), markers.Blocker(2, True, False, None)]), "open")
+
+    def test_every_closed_blocker_must_be_at_or_behind_reviewed_in_any_order(self) -> None:
+        """Guard: red if one early fix covers a later one (any/all), or only the first or last blocker is compared."""
+        early, late = markers.Blocker(1, True, True, "c1"), markers.Blocker(2, True, True, "c3")
+        self.assertEqual(self.verdict([early, late]), "open")
+        self.assertEqual(self.verdict([late, early]), "open")
+        self.assertEqual(self.verdict([markers.Blocker(1, True, True, "c0"), markers.Blocker(2, True, True, "c1"), late]), "open")
+
+    def test_an_open_blocker_anywhere_keeps_it_open(self) -> None:
+        """Guard: red if only the first blocker's state is read."""
+        done, waiting = markers.Blocker(1, True, True, "c1"), markers.Blocker(2, True, False, None)
+        self.assertEqual(self.verdict([done, waiting]), "open")
+        self.assertEqual(self.verdict([waiting, done]), "open")
+        self.assertEqual(self.verdict([done, done, waiting]), "open")
+
+    def test_what_cannot_be_judged_is_manual_never_covered(self) -> None:
+        """Guard: red if any of these fail-closed checks is removed."""
+        cases = {
+            "other repo": [markers.Blocker(1, False, True, "c1")],
+            "no fix": [markers.Blocker(1, True, True, None)],
+            "fix off main": [markers.Blocker(1, True, True, "zz")],
+            "no blockers": [],
+            "second in another repo": [markers.Blocker(1, True, True, "c1"), markers.Blocker(2, False, True, "c1")],
+            "second with no fix": [markers.Blocker(1, True, True, "c1"), markers.Blocker(2, True, True, None)],
+            "second fix off main": [markers.Blocker(1, True, True, "c1"), markers.Blocker(2, True, True, "zz")],
+        }
+        for name, blockers in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.verdict(blockers), "manual")
+        self.assertEqual(self.verdict([markers.Blocker(1, True, True, "c1")], reviewed=None), "manual")
+        self.assertEqual(self.verdict([markers.Blocker(1, True, True, "c1")], reviewed="zz"), "manual")
+
+
+class TickItem8(unittest.TestCase):
+    BODY = "intro\n\n## Feature pipeline\n\n- [x] 7. Build\n- [ ] 8. Post-merge review pass (later)\n- [ ] 9. Architecture pass\n\n## Other\n- [ ] 8. Post-merge review pass\n"
+
+    def test_ticks_only_item_8_in_the_section_and_keeps_every_other_line(self) -> None:
+        """Guard: red if another line or the out-of-section item 8 changes, or the annotation is dropped."""
+        out = markers.tick_item_8(self.BODY, "note")
+        self.assertEqual(out, self.BODY.replace("- [ ] 8. Post-merge review pass (later)", "- [x] 8. Post-merge review pass (later) (note)"))
+
+    def test_already_ticked_is_unchanged(self) -> None:
+        """Guard: red if a ticked item is rewritten or un-ticked."""
+        body = self.BODY.replace("- [ ] 8. Post-merge review pass (later)", "- [x] 8. Post-merge review pass")
+        self.assertEqual(markers.tick_item_8(body, "note"), body)
+
+    def test_missing_section_or_item_is_none(self) -> None:
+        """Guard: red if an item 8 outside the section is ticked."""
+        self.assertIsNone(markers.tick_item_8("## Other\n- [ ] 8. Post-merge review pass\n", "n"))
+        self.assertIsNone(markers.tick_item_8("## Feature pipeline\n- [ ] 9. Architecture pass\n", "n"))
+
+    def test_crlf_endings_survive(self) -> None:
+        """Guard: red if the line ending is swallowed into the annotation."""
+        out = markers.tick_item_8("## Feature pipeline\r\n- [ ] 8. Post-merge review pass\r\n", "n")
+        self.assertEqual(out, "## Feature pipeline\r\n- [x] 8. Post-merge review pass (n)\r\n")
+
+
+class TickItem8Sections(unittest.TestCase):
+    def test_an_item_8_in_a_later_section_is_never_ticked(self) -> None:
+        """Guard: red if the section end is not honoured, so a later section's item 8 is ticked."""
+        body = "## Feature pipeline\n- [x] 7. Build\n## Other\n- [ ] 8. Post-merge review pass\n"
+        self.assertIsNone(markers.tick_item_8(body, "n"))
+        both = "## Feature pipeline\n- [ ] 8. Post-merge review pass\n## Other\n- [ ] 8. Post-merge review pass\n"
+        self.assertEqual(markers.tick_item_8(both, "n"), "## Feature pipeline\n- [x] 8. Post-merge review pass (n)\n## Other\n- [ ] 8. Post-merge review pass\n")
+        ticked_first = "## Feature pipeline\n- [x] 8. Post-merge review pass\n## Other\n- [ ] 8. Post-merge review pass\n"
+        self.assertEqual(markers.tick_item_8(ticked_first, "n"), ticked_first)
+
+
+class BodyBlockers(unittest.TestCase):
+    def read(self, body: str) -> list[tuple[str, int]]:
+        with mock.patch.object(markers, "gh_json", return_value=[]):
+            return markers.listed_blockers({"number": 1, "body": body, "author_association": "OWNER"}, "o/r")
+
+    def test_an_issue_url_is_read(self) -> None:
+        """Guard: red if a pasted issue URL is dropped, or loses its repo."""
+        self.assertEqual(self.read("Blocked by: https://github.com/x/y/issues/12 and #3"), [("x/y", 12), ("o/r", 3)])
+        self.assertEqual(self.read("## Blocked by\n- https://github.com/o/r/issues/4"), [("o/r", 4)])
+
+    def test_an_issue_url_with_a_dotted_hyphenated_slug_and_a_long_number_is_read(self) -> None:
+        """Guard: red if the URL pattern drops `.` or `-` from the owner or repo, or reads only one digit of the number."""
+        self.assertEqual(self.read("Blocked by: https://github.com/a.b-c/d.e-f/issues/1234"), [("a.b-c/d.e-f", 1234)])
+
+    def test_heading_levels_one_to_six_start_the_list_and_seven_hashes_do_not(self) -> None:
+        """Guard: red if the heading pattern accepts a seventh hash, or refuses level one or six."""
+        self.assertEqual(self.read(f"# Blocked by\n- #{5}"), [("o/r", 5)])
+        self.assertEqual(self.read(f"###### Blocked by\n- #{5}"), [("o/r", 5)])
+        self.assertEqual(self.read(f"####### Blocked by\n- #{5}"), [])
+
+    def test_a_continuation_of_an_inline_line_is_read(self) -> None:
+        """Guard: red if a wrapped line or a bullet under an inline `Blocked by` line is dropped."""
+        self.assertEqual(self.read(f"Blocked by: #{5},\n#{6}"), [("o/r", 5), ("o/r", 6)])
+        self.assertEqual(self.read(f"Blocked by: #{5}\n- #{6}\n\n- #{7}"), [("o/r", 5), ("o/r", 6)])
+
+    def test_a_line_that_yields_no_reference_is_unreadable(self) -> None:
+        """Guard: red if a wrapped, mis-shaped or unparsed list entry is skipped instead of failing closed."""
+        for name, body in {
+            "wrapped onto a prose second line": f"Blocked by: #{5},\nand the other one",
+            "prose entry in a heading list": f"## Blocked by\n- #{5}\n- see the other ticket",
+            "other tracker id": f"## Blocked by\n- GH-{6}",
+            "unparsed id beside a parsed one": f"Blocked by: #{5} and GH-{6}",
+            "sub-heading inside the list": f"## Blocked by\n- #{5}\n### More\n- #{6}",
+            "inline with nothing": "Blocked by: none",
+        }.items():
+            with self.subTest(name), self.assertRaises(markers.UnreadableBlockers):
+                self.read(body)
+
+    def test_ordinary_text_around_a_list_is_not_unreadable(self) -> None:
+        """Guard: red if prose outside a list, a blank line in one, or the next section is read as list content."""
+        body = f"Intro mentions nothing.\n\n## Blocked by\n\n- #{5}\n\n- #{6}\n\n## Notes\nSee GH-{7} later.\nBlocked by: #{8}\n\nAfter the blank line: GH-{9}\n"
+        self.assertEqual(self.read(body), [("o/r", 5), ("o/r", 6), ("o/r", 8)])
+
+    def test_marked_up_forms_of_the_inline_line_are_read(self) -> None:
+        """Guard: red if a bold, quoted, indented or differently bulleted `Blocked by` line is read as prose."""
+        for body in (
+            f"**Blocked by:** o/companion#{6}",
+            f"**Blocked by**: o/companion#{6}",
+            f"__Blocked by:__ o/companion#{6}",
+            f"- **Blocked by:** o/companion#{6}",
+            f"+ Blocked by: o/companion#{6}",
+            f"1. Blocked by: o/companion#{6}",
+            f"2) Blocked by: o/companion#{6}",
+            f"> Blocked by: o/companion#{6}",
+            f"> > **Blocked by:** o/companion#{6}",
+            f"\t- [ ] **Blocked by** o/companion#{6}",
+            f"12. Blocked by: o/companion#{6}",
+            f"-Blocked by: o/companion#{6}",
+            f"- [x]Blocked by: o/companion#{6}",
+        ):
+            with self.subTest(body):
+                self.assertEqual(self.read(body), [("o/companion", 6)])
+
+    def test_a_tab_is_read_as_a_space_in_every_prefix_position(self) -> None:
+        """Guard: red if a tab is refused before a quote mark, after one, after a bullet or after a checkbox, or in a heading's indent or quote gap."""
+        for body in (f"\tBlocked by: #{5}", f">\tBlocked by: #{5}", f"-\tBlocked by: #{5}", f"- [ ]\tBlocked by: #{5}", f"\t> \t- [x]\t**Blocked by:** #{5}"):
+            with self.subTest(body):
+                self.assertEqual(self.read(body), [("o/r", 5)])
+        for heading in ("\t## Blocked by", ">\t## Blocked by", "\t>\t## Blocked by"):
+            with self.subTest(heading):
+                self.assertEqual(self.read(f"{heading}\n- #{5}"), [("o/r", 5)])
+
+    def test_a_mention_inside_a_longer_word_is_not_a_mention(self) -> None:
+        """Guard: red if the sentence check loses either word boundary of `Blocked by`."""
+        self.assertEqual(self.read(f"It was unblocked by #{5} earlier.\nThe Blocked bytes #{6} are odd."), [])
+
+    def test_a_bare_bold_or_plain_line_heads_the_list_under_it(self) -> None:
+        """Guard: red if a `Blocked by` line with no reference does not take the lines under it as its list."""
+        self.assertEqual(self.read(f"**Blocked by:**\n- #{5}\n- x/y#{6}"), [("o/r", 5), ("x/y", 6)])
+        self.assertEqual(self.read(f"Blocked by:\n\n1. #{5}\n+ #{6}"), [("o/r", 5), ("o/r", 6)])
+        self.assertEqual(self.read(f"**Blocked by**\n> - #{5}\n\n## Notes\nGH-{7} later"), [("o/r", 5)])
+        for bare in ("__Blocked by__", "Blocked by \t", "Blocked by _: *", "*Blocked by*:"):
+            with self.subTest(bare):
+                self.assertEqual(self.read(f"{bare}\n- #{5}"), [("o/r", 5)])
+
+    def test_a_bare_line_with_no_list_under_it_is_unreadable(self) -> None:
+        """Guard: red if a `Blocked by` line that names nothing, with no list under it, reads as no blockers."""
+        for name, body in {
+            "bold line alone": "**Blocked by:**",
+            "plain line then a heading": "Blocked by:\n## Notes\n- #5",
+            "bold line then another such line with nothing under it": f"**Blocked by:**\nBlocked by:\n- #{5}",
+            "bare line then a rule": "Blocked by:\n---\nfooter",
+        }.items():
+            with self.subTest(name), self.assertRaises(markers.UnreadableBlockers):
+                self.read(body)
+
+    def test_each_way_a_bare_line_can_end_is_checked(self) -> None:
+        """Guard: red if the heading, another bare line, an inline line or the end of the body stops ending a bare `Blocked by` line with an error."""
+        # A rule line's own `end_bare()` is equivalent to the next ender's, since a rule does not reset `bare_since`; the case still raises through that later ender.
+        for name, body in {
+            "a heading ends it": "**Blocked by:**\n## Notes\n- #5",
+            "a thematic break ends it": "**Blocked by:**\n---\n- #5",
+            "another bare line ends it": "**Blocked by:**\nBlocked by:\n- #5",
+            "an inline line ends it": "**Blocked by:**\nBlocked by: #1",
+            "an inline line with a list under it ends it": "**Blocked by:**\nBlocked by: #1\n- #2",
+            "the end of the body ends it": "Intro\n\n**Blocked by:**",
+        }.items():
+            with self.subTest(name), self.assertRaises(markers.UnreadableBlockers):
+                self.read(body)
+        self.assertEqual(self.read("**Blocked by:**\n- #5\nBlocked by: #1"), [("o/r", 5), ("o/r", 1)])
+
+    def test_marked_up_and_suffixed_headings_start_the_list(self) -> None:
+        """Guard: red if a heading with a colon, bold, a parenthesised suffix, a quote mark or indentation is not read as the list."""
+        for heading in ("## Blocked by:", "## **Blocked by**", "## **Blocked by:**", "## Blocked by (slices)", "## Blocked by (slices):", "   ## Blocked by", "> ## Blocked by", "> > ## Blocked by", "## __Blocked by__", "## __Blocked by:__", "## *Blocked by*", "## **Blocked by**:", "## Blocked by:__", "## Blocked by:**", "## Blocked by(slices)", "## Blocked by :", "## Blocked by (slices) :", "## **Blocked by (slices)**", "## __Blocked by (slices)__", "> ## Blocked by", ">## Blocked by"):
+            with self.subTest(heading):
+                self.assertEqual(self.read(f"{heading}\n- #{5}\n+ #{6}\n1. #{7}\n\n## Notes\n- GH-{8}"), [("o/r", 5), ("o/r", 6), ("o/r", 7)])
+
+    def test_a_heading_that_names_the_blockers_itself_is_unreadable(self) -> None:
+        """Guard: red if a heading that holds a reference after `Blocked by` is skipped as prose."""
+        for heading in (f"# Blocked by https://github.com/o/r/issues/{5}", f"# Blocked by #{5}", f"## **Blocked by** #{5}", f"## Blocked by (#{5})", f"## Blocked by (see o/x#{5}):"):
+            with self.subTest(heading), self.assertRaises(markers.UnreadableBlockers):
+                self.read(heading)
+
+    def test_a_mid_sentence_mention_with_a_reference_is_unreadable(self) -> None:
+        """Guard: red if a sentence holding `Blocked by` and a reference is skipped, or one with no reference is not."""
+        for sentence in (f"This slice is Blocked by #{5} for now.", f"note: Blocked by #{5}", f"It is wrong (see Blocked by https://github.com/o/r/issues/{6})"):
+            with self.subTest(sentence), self.assertRaises(markers.UnreadableBlockers):
+                self.read(f"Intro.\n\n{sentence}")
+        self.assertEqual(self.read("It was Blocked by nothing, see GH-1 later."), [])
+
+    def test_a_bare_label_list_takes_the_level_of_the_heading_it_sits_under(self) -> None:
+        """Guard: red if a bare `Blocked by` line's list ignores heading levels (a deeper heading ends it silently) or ends at any heading."""
+        for level in range(1, 6):
+            deeper = "#" * (level + 1)
+            for name, body in {
+                "under a heading of the same level": f"{'#' * level} Notes\nBlocked by:\n- #5\n{deeper} Sub\n- #6",
+                "bold label": f"{'#' * level} Notes\n**Blocked by:**\n- #5\n{deeper} Sub\n- #6",
+                "after a `Blocked by` heading": f"{'#' * level} Blocked by\nBlocked by:\n- #5\n{deeper} S\n- #6",
+            }.items():
+                with self.subTest(level=level, name=name), self.assertRaises(markers.UnreadableBlockers):
+                    self.read(body)
+        with self.assertRaises(markers.UnreadableBlockers):
+            self.read("Blocked by:\n- #5\n### Sub\n- #6")
+        with self.assertRaises(markers.UnreadableBlockers):
+            self.read("Blocked by:\n- #5\n#### Sub\n- #6")
+        self.assertEqual(self.read("## Notes\nBlocked by:\n- #5\n## Next\n- #6"), [("o/r", 5)])
+        self.assertEqual(self.read("### Notes\nBlocked by:\n- #5\n## Next\n- #6"), [("o/r", 5)])
+
+    def test_an_indented_heading_inside_an_open_list_is_unreadable(self) -> None:
+        """Guard: red if an indented non-`Blocked by` heading ends a list or continued label silently, or a column-0 or quoted one stops ending it."""
+        for name, body in {
+            "one space": "## Blocked by\n- #5\n ## X\n- #6",
+            "two spaces": "## Blocked by\n- #5\n  ## X\n- #6",
+            "three spaces": "## Blocked by\n- #5\n   ## X\n- #6",
+            "four spaces": "## Blocked by\n- #5\n    ## X\n- #6",
+            "tab": "## Blocked by\n- #5\n\t## X\n- #6",
+            "quoted": "> ## Blocked by\n> - #5\n>   ## X\n> - #6",
+            "quoted, tab after the marker": "> ## Blocked by\n> - #5\n>\t## X\n> - #6",
+            "quoted, indented before the marker": "> ## Blocked by\n> - #5\n  > ## X\n> - #6",
+            "continued label": "Blocked by: #5,\n  ## X\n#6",
+            "bare label list": "Blocked by:\n- #5\n  ## X\n- #6",
+        }.items():
+            with self.subTest(name), self.assertRaises(markers.UnreadableBlockers):
+                self.read(body)
+        self.assertEqual(self.read("## Blocked by\n- #5\n## Next\n- #6"), [("o/r", 5)])
+        self.assertEqual(self.read("> ## Blocked by\n> - #5\n> ## Next\n> - #6"), [("o/r", 5)])
+        self.assertEqual(self.read("> > ## Blocked by\n> > - #5\n> > ## Next\n- #6"), [("o/r", 5)])
+        self.assertEqual(self.read("Intro\n  ## Aside\nBlocked by: #5"), [("o/r", 5)])
+        self.assertEqual(self.read("> ## Blocked by\n> - #5\n>## Next\n- #6"), [("o/r", 5)])
+        self.assertEqual(self.read("## Blocked by\n- #5\n   ## Blocked by\n- #6"), [("o/r", 5), ("o/r", 6)])
+
+    def test_a_digit_after_by_is_never_skipped(self) -> None:
+        """Guard: red if `blocked by5 #6` is skipped mid-sentence, or a heading with a digit after `by` is read as no list."""
+        for name, body in {
+            "at line start": "blocked by5 and #6",
+            "mid-sentence": "This is blocked by5 and #6 here",
+            "mid-sentence url": "This is blocked by5 and https://github.com/o/r/issues/6 here",
+            "mid-sentence owner/name": "This is blocked by5 and x/y#6 here",
+            "heading, digit joined": "## Blocked by5\n- #6",
+            "heading, digit apart": "## Blocked by 5\n- #6",
+            "bold heading": "## **Blocked by** 5\n- #6",
+        }.items():
+            with self.subTest(name), self.assertRaises(markers.UnreadableBlockers):
+                self.read(body)
+        self.assertEqual(self.read("The Blocked bytes #6 are odd."), [])
+        self.assertEqual(self.read("Intro\n\nThis is Blocked by5 alone."), [])
+        self.assertEqual(self.read("## Blocked by (2 slices)\n- #6"), [("o/r", 6)])
+        self.assertEqual(self.read("## Blocked by two\n- #6"), [])
+
+    def test_a_parenthesised_note_after_a_reference_is_read(self) -> None:
+        """Guard: red if a note after a reference makes the list unreadable, its digits become blockers, or it is dropped when it follows no reference."""
+        body = f"## Blocked by\n\n- #{1} (part 2, cleanup)\n- #{2} (Q7)\n- x/y#{3}(part 4)\n- https://github.com/o/r/issues/{4} (part 5)\n"
+        self.assertEqual(self.read(body), [("o/r", 1), ("o/r", 2), ("x/y", 3), ("o/r", 4)])
+        self.assertEqual(self.read(f"Blocked by: #{5} (part 4)"), [("o/r", 5)])
+        self.assertEqual(self.read(f"Blocked by: #{5} (follow-up, part 4)"), [("o/r", 5)])
+        self.assertEqual(self.read(f"## Blocked by\n- (#{5} (part 4), #{6})"), [("o/r", 5), ("o/r", 6)])
+        for note in ("PR text, part 4", "parts 2-3", "sub-issue, part 4", "Step 2 - 3", "phase 3, cleanup", "stage 3", "phase 2", "slice 5", "step 10", "stages 9-10", "Q12", "q7"):
+            with self.subTest(note):
+                self.assertEqual(self.read(f"Blocked by: #{5} ({note})"), [("o/r", 5)])
+        self.assertEqual(self.read(f"Blocked by: #{5} (part 4), #{6} (part 5)"), [("o/r", 5), ("o/r", 6)])
+        for name, text in {
+            "note opener missing": f"## Blocked by\n- #{5} (#{6}'s part 4)",
+            "note opener missing on the first entry": f"## Blocked by\n- (#{5}, 6)",
+            "note alone": "## Blocked by\n- (part 4)",
+            "digits after a closed note": f"## Blocked by\n- #{5} (part 4) and 9",
+            "unterminated note": f"## Blocked by\n- #{5} (part 4",
+            "note after prose, not a reference": f"## Blocked by\n- #{5} and the other one (7)",
+            "labelled note after prose": f"## Blocked by\n- #{5} and the other one (part 4)",
+            "digit glued after a dropped note": f"## Blocked by\n- #{5} (part 4)6",
+            "digit glued after a dropped note on a url": f"## Blocked by\n- https://github.com/o/r/issues/{5} (part 4)6",
+            "nested note": f"## Blocked by\n- #{5} (part 4 (Q7))",
+            "label then a letter": f"## Blocked by\n- #{5} (step 5a)",
+        }.items():
+            with self.subTest(name), self.assertRaises(markers.UnreadableBlockers):
+                self.read(text)
+
+    def test_a_note_naming_a_reference_is_never_dropped(self) -> None:
+        """Guard: red if a note holding a blocker reference is dropped unread, which would close a pass ticket early."""
+        for text in (f"- #{5} (and #{6})", f"- #{5} (after x/y#{6})", f"- #{5} (GH-{6})", f"- #{5} (see https://github.com/o/r/issues/{6})", f"- #{5} (see http://github.com/o/r/issues/{6})", f"- #{5} (also issue {6})", f"- #{5} (and # {6})", f"- #{5} (GH{6})", f"- #{5} (o/r/issues/{6})", f"- #{5} (https://github.com/o/r/pull/{6})", f"- #{5} (ticket {6})", f"- #{5} (tickets {6})", f"- #{5} (PR {6})", f"- #{5} (PRs {6})", f"- #{5} (pull {6})", f"- #{5} (issues {6})", f"- #{5} (Issue {6})", f"- #{5} (ABC-{6})", f"- #{5} (abc-{6})", f"- #{5} (and {6})", f"- #{5} (needs {6} first)", f"- #{5} (pull request {6})", f"- #{5} (issue number {6})", f"- #{5} (Tickets: {6})", f"- #{5} (Issue: {6})", f"- #{5} (PR: {6})", f"- #{5} (issue no. {6})", f"- #{5} (also blocked by {6})", f"- #{5} (2000-01-06)", f"- #{5} (xslice {6})", f"- #{5} (v{6}.0)"):
+            with self.subTest(text):
+                body = f"## Blocked by\n{text}\n"
+                try:
+                    got = self.read(body)
+                except markers.UnreadableBlockers:
+                    continue
+                self.assertIn(("x/y" if "x/y" in text else "o/r", 6), got)
+
+    def test_a_trailing_footer_after_a_rule_is_not_list_content(self) -> None:
+        """Guard: red if a rule-line footer inside or after the `Blocked by` section is read as a list entry, a rule fails to end the list, or a list entry after the rule is dropped."""
+        footer = "_a footer line_"
+        self.assertEqual(self.read(f"## Blocked by\n- #{5}\n- #{6} (Q7)\n\n---\n{footer}\n"), [("o/r", 5), ("o/r", 6)])
+        self.assertEqual(self.read(f"Blocked by: #{5}\n---\n{footer}\n"), [("o/r", 5)])
+        for rule in ("***", "___", "-----", "****", "____", "*****", "_____", "  ---  "):
+            with self.subTest(rule):
+                self.assertEqual(self.read(f"## Blocked by\n- #{5}\n{rule}\n{footer}\n"), [("o/r", 5)])
+        for not_rule in ("--", "**", "__", "--- x"):
+            with self.subTest(not_rule), self.assertRaises(markers.UnreadableBlockers):
+                self.read(f"## Blocked by\n- #{5}\n{not_rule}\n")
+        below = {
+            "second rule": f"## Blocked by\n- #{5}\n---\n---\n- #{6}\n",
+            "plus bullet": f"## Blocked by\n- #{5}\n---\n+ #{6}\n",
+            "numbered entry": f"## Blocked by\n- #{5}\n---\n1. #{6}\n",
+            "star bullet": f"## Blocked by\n- #{5}\n---\n* #{6}\n",
+            "indented bullet": f"## Blocked by\n- #{5}\n---\n  - #{6}\n",
+            "quoted bullet": f"## Blocked by\n- #{5}\n---\n> - #{6}\n",
+            "unspaced bullet": f"## Blocked by\n- #{5}\n---\n-#{6}\n",
+            "unbulleted": f"## Blocked by\n- #{5}\n---\n#{6}\n",
+            "bold footer naming one": f"## Blocked by\n- #{5}\n---\n**Note:** see #{6}\n",
+            "other tracker id": f"## Blocked by\n- #{5}\n---\n- GH-{6}\n",
+            "url only": f"## Blocked by\n- #{5}\n---\n- https://github.com/o/r/issues/{6}\n",
+            "right under the heading": f"## Blocked by\n---\n- #{6}\n",
+            "after an inline line": f"Blocked by: #{5}\n---\n- #{6}\n",
+        }
+        for name, text in below.items():
+            with self.subTest(name), self.assertRaisesRegex(markers.UnreadableBlockers, "below the rule"):
+                self.read(text)
+        self.assertEqual(self.read(f"## Blocked by\n- #{5}\n---\n- a plain note\n"), [("o/r", 5)])
+        for footer_line in ("_Filed on a date_", "_another footer line_", "_from sha-1_", "_phase Q7_", "_GH6_", "_Exported by a tool_"):
+            with self.subTest(footer_line):
+                self.assertEqual(self.read(f"## Blocked by\n- #{5}\n---\n{footer_line}\n"), [("o/r", 5)])
+        with self.assertRaisesRegex(markers.UnreadableBlockers, "#6"):
+            self.read(f"## Blocked by\n- #{5}\n---\n- #{6}\n")
+        self.assertEqual(self.read(f"## Blocked by\n- #{5}\n---\n## Notes\n- #{7} is unrelated\n"), [("o/r", 5)])
+        self.assertEqual(self.read(f"Intro\n---\n- #{7} is unrelated\n\n## Blocked by\n- #{5}\n"), [("o/r", 5)])
+
+    def test_the_unreadable_reason_names_the_line(self) -> None:
+        """Guard: red if the reason loses the offending line."""
+        with self.assertRaisesRegex(markers.UnreadableBlockers, "GH-6"):
+            self.read(f"Blocked by: GH-{6}")
+
+
+class ListedBlockers(unittest.TestCase):
+    def listed(self, issue: dict, api: list[dict]) -> list[tuple[str, int]]:
+        with mock.patch.object(markers, "gh_json", return_value=api):
+            return markers.listed_blockers({"number": 9, **issue}, "o/r")
+
+    def test_the_native_list_is_united_with_the_body_list(self) -> None:
+        """Guard: red if the body is ignored once the API returned blockers, or a repeat is listed twice."""
+        api = [{"number": 5, "repository_url": "https://api.github.com/repos/o/r"}]
+        issue = {"body": f"Blocked by: #{5} o/companion#{6}", "author_association": "OWNER"}
+        self.assertEqual(self.listed(issue, api), [("o/r", 5), ("o/companion", 6)])
+        self.assertEqual(self.listed({"body": f"Blocked by: #{5}", "author_association": "NONE"}, api), [("o/r", 5)])
+
+    def test_the_native_list_is_read_with_paging(self) -> None:
+        """Guard: red if the dependency list is read without paging, or from the wrong issue."""
+        with mock.patch.object(markers, "gh_json", return_value=[]) as read:
+            markers.listed_blockers({"number": 9, "body": "", "author_association": "OWNER"}, "o/r")
+        read.assert_called_once_with("repos/o/r/issues/9/dependencies/blocked_by?per_page=100", paginate=True)
+
+    def test_body_fallback_reads_a_heading_list_and_an_inline_line_from_a_trusted_author(self) -> None:
+        """Guard: red if either body shape is dropped, or a cross-repo ref loses its repo."""
+        body = "text #1\n## Blocked by\n- #5\n- x/y#6\n\n## Next\n- #7\nBlocked by: #8"
+        self.assertEqual(self.listed({"body": body, "author_association": "OWNER"}, []), [("o/r", 5), ("x/y", 6), ("o/r", 8)])
+
+    def test_an_untrusted_body_is_ignored(self) -> None:
+        """Guard: red if the trust check on the body fallback is removed."""
+        self.assertEqual(self.listed({"body": "Blocked by: #5", "author_association": "NONE"}, []), [])
+
+
+class PassHelpersExact(unittest.TestCase):
+    """Edges the other pass tests leave to chance: reasons, regex shapes and the exact `gh` argv."""
+
+    def test_the_manual_reasons_are_exact(self) -> None:
+        """Guard: red if a fail-closed reason is lost or blank."""
+        order = ["c0", "c1"]
+        self.assertEqual(markers.pass_coverage(order, None, [markers.Blocker(1, True, True, "c0")]), ("manual", "`reviewed` is missing or not on main"))
+        self.assertEqual(markers.pass_coverage(order, "zz", [markers.Blocker(1, True, True, "c0")])[1], "`reviewed` is missing or not on main")
+        self.assertEqual(markers.pass_coverage(order, "c1", [markers.Blocker(4, True, True, None)]), ("manual", "blocker #4 is closed with no fix commit on main"))
+        self.assertEqual(markers.pass_coverage(order, "c1", [markers.Blocker(4, True, True, "zz")])[1], "blocker #4 is closed with no fix commit on main")
+
+    def test_a_capital_x_tick_is_already_ticked(self) -> None:
+        """Guard: red if `[X]` is not read as ticked."""
+        body = "## Feature pipeline\n- [X] 8. Post-merge review pass\n"
+        self.assertEqual(markers.tick_item_8(body, "n"), body)
+
+    def test_a_null_body_lists_no_blockers(self) -> None:
+        """Guard: red if a null issue body is not read as empty."""
+        with mock.patch.object(markers, "gh_json", return_value=[]):
+            self.assertEqual(markers.listed_blockers({"number": 1, "body": None, "author_association": "OWNER"}, "o/r"), [])
+
+    def test_blocked_by_line_shapes(self) -> None:
+        """Guard: red if a bullet, a checkbox, a colon, the case or the line anchors change what is read."""
+        def refs(line: str) -> list[tuple[str, int]]:
+            with mock.patch.object(markers, "gh_json", return_value=[]):
+                return markers.listed_blockers({"number": 1, "body": line, "author_association": "OWNER"}, "o/r")
+        for line in ("Blocked by: #5", "blocked by #5", "- Blocked by: #5", "* Blocked by #5", "  - [ ] Blocked by: #5", "- [x] Blocked by #5", "- [X] Blocked by #5", "BLOCKED BY:#5"):
+            with self.subTest(line):
+                self.assertEqual(refs(line), [("o/r", 5)])
+        for line in ("see Blocked by", "####### Blocked by", "Blockedby #5"):
+            with self.subTest(line):
+                self.assertEqual(refs(line), [])
+        for line in ("note: Blocked by #5", "# Blocked by #5"):
+            with self.subTest(line), self.assertRaises(markers.UnreadableBlockers):
+                refs(line)
+
+    def test_multi_digit_numbers_and_a_level_six_heading(self) -> None:
+        """Guard: red if an issue number is cut to one digit or a six-hash heading no longer ends the list."""
+        with mock.patch.object(markers, "gh_json", return_value=[]):
+            got = markers.listed_blockers({"number": 1, "body": f"Blocked by: #{12} x/y#{123}\n###### Notes\n- #{45}", "author_association": "OWNER"}, "o/r")
+            under = markers.listed_blockers({"number": 1, "body": f"###### Blocked by\n- #{12}\n## Notes\n- #{45}", "author_association": "OWNER"}, "o/r")
+        self.assertEqual(got, [("o/r", 12), ("x/y", 123)])
+        self.assertEqual(under, [("o/r", 12)])
+
+    def test_issue_ref_shapes(self) -> None:
+        """Guard: red if a dotted or hyphenated repo slug, or the lookbehind, changes."""
+        def refs(text: str) -> list[tuple[str, int]]:
+            with mock.patch.object(markers, "gh_json", return_value=[]):
+                return markers.listed_blockers({"number": 1, "body": f"Blocked by: {text}", "author_association": "OWNER"}, "o/r")
+        self.assertEqual(refs("my-org/my.repo#7"), [("my-org/my.repo", 7)])
+        self.assertEqual(refs("a.b-c/d-e_f.g#8 #9"), [("a.b-c/d-e_f.g", 8), ("o/r", 9)])
+        for text in ("abc#5", "foo/#5", "x/y/#5"):
+            with self.subTest(text), self.assertRaises(markers.UnreadableBlockers):
+                refs(text)
+
+    def test_the_archive_marker_needs_a_full_sha_and_a_space_after(self) -> None:
+        """Guard: red if the sha length, hex class or trailing space is loosened."""
+        order = ["a" * 40]
+        def comment(sha: str, tail: str = " review-clean=none -->") -> list[dict]:
+            return [{"body": f"<!-- post-merge-review-archive reviewed={sha}{tail}", "author_association": "OWNER", "html_url": "u"}]
+        self.assertIsNotNone(markers.archive_after(order, comment("a" * 40), 0))
+        digits = ["0123456789" * 4]
+        self.assertIsNotNone(markers.archive_after(digits, comment(digits[0]), 0))
+        self.assertIsNone(markers.archive_after(order, comment("a" * 39), 0))
+        self.assertIsNone(markers.archive_after(order, comment("A" * 40), 0))
+        self.assertIsNone(markers.archive_after(order, comment("a" * 40, "x"), 0))
+        self.assertIsNone(markers.archive_after(order, [{"body": None, "author_association": "OWNER"}], 0))
+
+    def test_an_archive_at_exactly_the_fix_is_accepted(self) -> None:
+        """Guard: red if `>=` becomes `>`."""
+        order = ["a" * 40, "b" * 40]
+        found = [{"body": f"<!-- post-merge-review-archive reviewed={'b' * 40} -->", "author_association": "OWNER", "html_url": "u"}]
+        self.assertIsNotNone(markers.archive_after(order, found, 1))
+
+    def test_gh_write_passes_the_exact_argv(self) -> None:
+        """Guard: red if any argument of the `gh api` call is dropped or reordered."""
+        with mock.patch.object(markers.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            markers.gh_write("repos/o/r/issues/7", "PATCH", state="closed", state_reason="completed")
+        self.assertEqual(run.call_args.args[0], ["gh", "api", "--silent", "-X", "PATCH", "repos/o/r/issues/7", "-f", "state=closed", "-f", "state_reason=completed"])
+
+    def test_the_title_prefix_and_label_are_the_feature_pipeline_contract(self) -> None:
+        """Guard: red if the contract strings drift from the ones `feature-pipeline` job (b) files."""
+        self.assertEqual((markers.PASS_LABEL, markers.PASS_TITLE_PREFIX), ("main-health", "Post-merge review pass for "))
+
+
+class CloseCoveredPasses(unittest.TestCase):
+    ORDER = ["c0", "c1", "c2", "c3"]
+    TRACKER = "## Feature pipeline\n- [ ] 8. Post-merge review pass\n"
+
+    def run_cmd(self, blockers: list[tuple[str, int]], *, closed: bool = True, fix: str | None = "c1", parent: bool = True,
+                tracker_body: str | None = None, patch_fails: bool = False, archives: list[dict] | None = None,
+                fail_path: str | None = None, parent_url: str | None = None, reviewed: str | None = "c2", body_none: bool = False, pass_extra: dict | None = None, later_tracker_body: str | None = None, later_body_none: bool = False,
+                states: dict[int, str] | None = None, fixes: dict[int, str] | None = None, extra_issues: list[dict] | None = None, read_raises: dict[str, Exception] | None = None, write_raises: dict[str, Exception] | None = None, reread_raises: Exception | None = None):
+        calls: list[tuple[str, str]] = []
+        self.fields: list[tuple[str, dict]] = []
+        tracker_reads: list[int] = []
+        pass_issue = {"number": 7, "title": "Post-merge review pass for X", "parent_issue_url": (parent_url or "https://api.github.com/repos/o/r/issues/3") if parent else None, "author_association": "OWNER", "body": "", **(pass_extra or {})}
+
+        self.reads: list[tuple[str, dict]] = []
+
+        def gh(path: str, **_kw: object):
+            self.reads.append((path, _kw))
+            if read_raises and path in read_raises:
+                raise read_raises[path]
+            if path == "repos/o/r":
+                return {"default_branch": "main"}
+            if "labels=main-health" in path:
+                return [*(extra_issues or []), pass_issue, {"number": 8, "title": "Other", "labels": []}]
+            if path.endswith("/dependencies/blocked_by?per_page=100"):
+                return [{"number": n, "repository_url": f"https://api.github.com/repos/{slug}"} for slug, n in blockers]
+            if path.endswith(("/issues/3", "/issues/30")):
+                tracker_reads.append(1)
+                if reread_raises and len(tracker_reads) > 1:
+                    raise reread_raises
+                if later_body_none and len(tracker_reads) > 1:
+                    return {"body": None}
+                if later_tracker_body is not None and len(tracker_reads) > 1:
+                    return {"body": later_tracker_body}
+                return {"body": None if body_none else (self.TRACKER if tracker_body is None else tracker_body)}
+            if path.endswith("/comments?per_page=100"):
+                return archives if archives is not None else [{"body": "<!-- post-merge-review-archive reviewed=" + "c2" + " -->", "author_association": "OWNER", "html_url": "http://archive"}]
+            number = int(path.rsplit("/", 1)[-1])
+            return {"state": (states or {}).get(number, "closed" if closed else "open")}
+
+        def fix_of(repo: str, order: list[str], default_branch: str, number: int):
+            self.fix_calls.append((repo, order, default_branch, number))
+            return (fixes or {}).get(number, fix)
+
+        def write(path: str, method: str, **fields: str):
+            if write_raises and path in write_raises:
+                raise write_raises[path]
+            calls.append((path, method))
+            self.fields.append((method + " " + path, fields))
+            bad = (patch_fails and path.endswith(("/issues/3", "/issues/30"))) or path == fail_path
+            return subprocess.CompletedProcess([], 1 if bad else 0, "", "boom" if bad else "")
+
+        err = io.StringIO()
+        self.fix_calls: list[tuple] = []
+        with mock.patch.object(markers, "repo_slug", return_value="o/r"), mock.patch.object(markers, "order_of_main", return_value=self.ORDER), \
+                mock.patch.object(markers, "remote_marker", return_value=reviewed) as self.marker_mock, mock.patch.object(markers, "gh_json", side_effect=gh), \
+                mock.patch.object(markers, "follow_up_fix", side_effect=fix_of), mock.patch.object(markers, "gh_write", side_effect=write), \
+                mock.patch.object(markers, "answer", return_value="60") as self.answer_mock, mock.patch("sys.stderr", err):
+            code = markers.cmd_close_covered_passes()
+        return code, calls, err.getvalue()
+
+    def test_covered_comments_then_closes_then_ticks_the_tracker(self) -> None:
+        """Guard: red if the order changes, a step is skipped or the sweep touches a non-pass ticket."""
+        code, calls, err = self.run_cmd([("o/r", 5)])
+        self.assertEqual(code, 0)
+        self.assertEqual(calls, [("repos/o/r/issues/7/comments", "POST"), ("repos/o/r/issues/7", "PATCH"), ("repos/o/r/issues/3", "PATCH")])
+        self.assertIn("FEATURE-PASS-CLOSED #7 tracker #3", err)
+
+    def test_nothing_is_written_when_not_covered_or_not_judgeable(self) -> None:
+        """Guard: red if open, cross-repo, parentless or tickless cases write anything."""
+        for name, kwargs in {
+            "open blocker": dict(blockers=[("o/r", 5)], closed=False, fix=None),
+            "fix after reviewed": dict(blockers=[("o/r", 5)], fix="c3"),
+            "cross repo": dict(blockers=[("x/y", 5)]),
+            "no blockers": dict(blockers=[]),
+            "no parent": dict(blockers=[("o/r", 5)], parent=False),
+            "no item 8": dict(blockers=[("o/r", 5)], tracker_body="## Feature pipeline\n- [x] 7. Build\n"),
+        }.items():
+            with self.subTest(name):
+                _, calls, err = self.run_cmd(**kwargs)  # type: ignore[arg-type]
+                self.assertEqual(calls, [])
+                self.assertEqual("FEATURE-PASS-CLOSED" in err, False)
+
+    def test_manual_cases_are_reported_and_open_is_quiet(self) -> None:
+        """Guard: red if a judged-manual ticket is silent, or an open one is reported."""
+        self.assertIn("FEATURE-PASS-MANUAL #7", self.run_cmd([("x/y", 5)])[2])
+        self.assertEqual(self.run_cmd([("o/r", 5)], closed=False, fix=None)[2], "")
+
+    def test_a_failed_tracker_patch_after_the_close_is_reported(self) -> None:
+        """Guard: red if the tick failure is swallowed."""
+        _, calls, err = self.run_cmd([("o/r", 5)], patch_fails=True)
+        self.assertIn(("repos/o/r/issues/7", "PATCH"), calls)
+        self.assertIn("FEATURE-PASS-TICK-FAILED #3", err)
+        self.assertNotIn("FEATURE-PASS-CLOSED", err)
+
+    def test_the_comment_cites_the_earliest_archive_at_or_after_the_fix(self) -> None:
+        """Guard: red if an untrusted or earlier-than-fix archive is cited."""
+        order = [ch * 40 for ch in "abcd"]
+
+        def archive(sha: str, assoc: str, url: str) -> dict:
+            return {"body": f"<!-- post-merge-review-archive reviewed={sha} review-clean=none covered=1 -->", "author_association": assoc, "html_url": url}
+
+        archives = [archive(order[0], "OWNER", "http://early"), archive(order[2], "NONE", "http://forged"), archive(order[3], "OWNER", "http://late"), archive(order[2], "OWNER", "http://right")]
+        self.assertEqual(markers.archive_after(order, archives, 1)["html_url"], "http://right")
+        self.assertIsNone(markers.archive_after(order, archives[:2], 1))
+
+
+    def test_a_parent_in_another_repo_is_never_ticked(self) -> None:
+        """Guard: red if the parent's repo is not compared with ours."""
+        _, calls, err = self.run_cmd([("o/r", 5)], parent_url="https://api.github.com/repos/x/y/issues/3")
+        self.assertEqual(calls, [])
+        self.assertIn("no parent tracker in this repo", err)
+
+    def test_manual_reasons_name_the_cause_and_a_missing_parent(self) -> None:
+        """Guard: red if the manual line loses the judged reason or the no-parent fallback."""
+        self.assertIn("FEATURE-PASS-MANUAL #7: the ticket lists no blockers", self.run_cmd([])[2])
+        self.assertIn("FEATURE-PASS-MANUAL #7: no parent tracker in this repo", self.run_cmd([("o/r", 5)], parent=False)[2])
+
+    def test_a_failed_comment_or_close_stops_the_later_writes(self) -> None:
+        """Guard: red if a failed step does not stop the sequence or goes unreported."""
+        _, calls, err = self.run_cmd([("o/r", 5)], fail_path="repos/o/r/issues/7/comments")
+        self.assertEqual(calls, [("repos/o/r/issues/7/comments", "POST")])
+        self.assertIn("FEATURE-PASS-MANUAL #7: boom", err)
+        _, calls, err = self.run_cmd([("o/r", 5)], fail_path="repos/o/r/issues/7")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("FEATURE-PASS-MANUAL #7: boom", err)
+        self.assertNotIn("FEATURE-PASS-CLOSED", err)
+
+    def test_a_tracker_with_no_body_is_manual_not_a_crash(self) -> None:
+        """Guard: red if a null tracker body is not read as empty."""
+        _, calls, err = self.run_cmd([("o/r", 5)], body_none=True)
+        self.assertEqual(calls, [])
+        self.assertIn("FEATURE-PASS-MANUAL", err)
+
+    def test_an_already_ticked_tracker_is_not_patched_again(self) -> None:
+        """Guard: red if an unchanged body is still written back."""
+        _, calls, err = self.run_cmd([("o/r", 5)], tracker_body="## Feature pipeline\n- [x] 8. Post-merge review pass\n")
+        self.assertEqual(calls, [("repos/o/r/issues/7/comments", "POST"), ("repos/o/r/issues/7", "PATCH")])
+        self.assertIn("FEATURE-PASS-CLOSED", err)
+
+    def written(self, **kw: object) -> list[tuple[str, dict]]:
+        self.run_cmd([("o/r", 5)], **kw)  # type: ignore[arg-type]
+        return self.fields
+
+    def test_a_multi_digit_parent_tracker_number_is_accepted(self) -> None:
+        """Guard: red if the parent URL's issue number is read as one digit."""
+        _, calls, _ = self.run_cmd([("o/r", 5)], parent_url="https://api.github.com/repos/o/r/issues/30")
+        self.assertEqual(len(calls), 3)
+
+    def test_the_comment_cites_the_archive_or_names_reviewed(self) -> None:
+        """Guard: red if the citation fallback or the archive link is dropped."""
+        self.ORDER = [ch * 40 for ch in "0123"]
+        kw = dict(fix=self.ORDER[1], reviewed=self.ORDER[2])
+        archive = {"body": f"<!-- post-merge-review-archive reviewed={self.ORDER[2]} -->", "author_association": "OWNER", "html_url": "http://archive"}
+        self.assertIn(f"Run record: `reviewed` at {self.ORDER[2]}.", self.written(archives=[], **kw)[0][1]["body"])
+        self.assertIn("Run record: http://archive.", self.written(archives=[archive], **kw)[0][1]["body"])
+
+    def test_each_write_carries_its_exact_fields(self) -> None:
+        """Guard: red if a field of the comment, close or tick is dropped."""
+        writes = self.written()
+        self.assertEqual([w[0] for w in writes], ["POST repos/o/r/issues/7/comments", "PATCH repos/o/r/issues/7", "PATCH repos/o/r/issues/3"])
+        self.assertIn("#5 at c1", writes[0][1]["body"])
+        self.assertEqual(writes[1][1], {"state": "closed", "state_reason": "completed"})
+        self.assertEqual(set(writes[2][1]), {"body"})
+        self.assertIn("- [x] 8. Post-merge review pass (post-merge review pass #7, covered by `reviewed`)", writes[2][1]["body"])
+
+    def test_a_tracker_that_loses_item_8_during_the_close_reports_the_tick_failure(self) -> None:
+        """Guard: red if a body with no unticked item 8 after the close is treated as ticked."""
+        _, calls, err = self.run_cmd([("o/r", 5)], later_tracker_body="## Feature pipeline\n- [x] 7. Build\n")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("FEATURE-PASS-TICK-FAILED #3", err)
+        _, calls, err = self.run_cmd([("o/r", 5)], later_body_none=True)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("FEATURE-PASS-TICK-FAILED #3", err)
+
+    def test_without_reviewed_nothing_is_read_at_all(self) -> None:
+        """Guard: red if a missing marker lets the sweep read or write anything."""
+        with mock.patch.object(markers, "repo_slug", return_value="o/r"), mock.patch.object(markers, "order_of_main", return_value=[]), \
+                mock.patch.object(markers, "remote_marker", return_value=None), mock.patch.object(markers, "gh_json", side_effect=AssertionError("read")), \
+                mock.patch.object(markers, "gh_write", side_effect=AssertionError("wrote")):
+            self.assertEqual(markers.cmd_close_covered_passes(), 0)
+
+    def test_no_reviewed_marker_means_no_calls_and_pull_requests_are_skipped(self) -> None:
+        """Guard: red if a missing marker proceeds, or a PR or untitled issue is treated as a pass ticket."""
+        self.assertEqual(self.run_cmd([("o/r", 5)], reviewed=None)[1], [])
+        self.assertEqual(self.run_cmd([("o/r", 5)], pass_extra={"pull_request": {}})[1], [])
+        self.assertEqual(self.run_cmd([("o/r", 5)], pass_extra={"title": None})[1], [])
+
+    def test_a_later_blocker_past_reviewed_keeps_the_ticket_open_in_either_order(self) -> None:
+        """Guard: red if one early fix covers a later one, or only the first or last blocker is judged end to end."""
+        for name, fixes in {"late last": {5: "c1", 6: "c3"}, "late first": {5: "c3", 6: "c1"}}.items():
+            with self.subTest(name):
+                code, calls, err = self.run_cmd([("o/r", 5), ("o/r", 6)], fixes=fixes)
+                self.assertEqual((code, calls, err), (0, [], ""))
+        for name, states in {"open last": {5: "closed", 6: "open"}, "open first": {5: "open", 6: "closed"}}.items():
+            with self.subTest(name):
+                self.assertEqual(self.run_cmd([("o/r", 5), ("o/r", 6)], states=states, fixes={5: "c1", 6: "c1"})[1], [])
+
+    def test_each_blocker_is_judged_by_its_own_number(self) -> None:
+        """Guard: red if a blocker's state or fix is read from the pass ticket or another blocker."""
+        code, calls, _ = self.run_cmd([("o/r", 5)], states={5: "open", 7: "closed"})
+        self.assertEqual(calls, [])
+        _, calls, _ = self.run_cmd([("o/r", 5)], fixes={5: "c3", 7: "c1"})
+        self.assertEqual(calls, [])
+        self.run_cmd([("o/r", 5), ("o/r", 6)], fixes={5: "c0", 6: "c1"})
+        self.assertEqual(self.fix_calls, [("o/r", self.ORDER, "main", 5), ("o/r", self.ORDER, "main", 6)])
+
+    def test_every_covered_blocker_is_named_in_the_comment(self) -> None:
+        """Guard: red if the comment names only one of several blockers."""
+        self.run_cmd([("o/r", 5), ("o/r", 6)], fixes={5: "c0", 6: "c1"})
+        self.assertIn("(#5 at c0, #6 at c1)", self.fields[0][1]["body"])
+
+    def test_the_marker_and_tracker_are_looked_up_by_their_own_names(self) -> None:
+        """Guard: red if the sweep reads another marker or another answer than the design names."""
+        self.run_cmd([("o/r", 5)])
+        self.marker_mock.assert_called_once_with("reviewed")
+        self.answer_mock.assert_called_once_with("post_merge_review_tracker")
+
+    def test_the_sweep_reads_open_main_health_issues_and_pages_every_list(self) -> None:
+        """Guard: red if the sweep lists closed or unlabelled issues, or any list stops at its first page."""
+        self.run_cmd([("o/r", 5)])
+        reads = dict(self.reads)
+        self.assertEqual(reads["repos/o/r/issues?labels=main-health&state=open&per_page=100"], {"paginate": True})
+        self.assertEqual(reads["repos/o/r/issues/7/dependencies/blocked_by?per_page=100"], {"paginate": True})
+        self.assertEqual(reads["repos/o/r/issues/60/comments?per_page=100"], {"paginate": True})
+
+    def test_the_newest_blocking_fix_picks_the_archive(self) -> None:
+        """Guard: red if the oldest fix, not the newest, decides which run record is cited."""
+        self.ORDER = [ch * 40 for ch in "0123"]
+
+        def archive(sha: str, url: str) -> dict:
+            return {"body": f"<!-- post-merge-review-archive reviewed={sha} -->", "author_association": "OWNER", "html_url": url}
+
+        self.run_cmd([("o/r", 5), ("o/r", 6)], fixes={5: self.ORDER[0], 6: self.ORDER[1]}, reviewed=self.ORDER[2],
+                     archives=[archive(self.ORDER[0], "http://early"), archive(self.ORDER[2], "http://late")])
+        self.assertIn("Run record: http://late.", self.fields[0][1]["body"])
+
+    def test_only_titled_pass_tickets_are_swept(self) -> None:
+        """Guard: red if a title that merely contains the prefix is treated as a pass ticket."""
+        stray = {"number": 9, "title": "x Post-merge review pass for Y", "parent_issue_url": None, "author_association": "OWNER", "body": ""}
+        code, calls, err = self.run_cmd([("o/r", 5)], extra_issues=[stray])
+        self.assertNotIn("#9", err)
+        self.assertEqual(len(calls), 3)
+
+    def test_one_unreadable_ticket_is_reported_and_the_sweep_carries_on(self) -> None:
+        """Guard: red if a failing ticket stops the sweep, goes unreported, or the exit hides it."""
+        broken = {"number": 9, "title": "Post-merge review pass for Y", "parent_issue_url": None, "author_association": "OWNER", "body": ""}
+        code, calls, err = self.run_cmd([("o/r", 5)], extra_issues=[broken],
+                                        read_raises={"repos/o/r/issues/9/dependencies/blocked_by?per_page=100": RuntimeError("HTTP 410")})
+        self.assertEqual(code, 2)
+        self.assertIn("FEATURE-PASS-MANUAL #9: HTTP 410", err)
+        self.assertIn("FEATURE-PASS-CLOSED #7 tracker #3", err)
+        self.assertEqual(len(calls), 3)
+        for error in (ValueError("bad json"), KeyError("repository_url")):
+            with self.subTest(type(error).__name__):
+                code, calls, err = self.run_cmd([("o/r", 5)], extra_issues=[broken], read_raises={"repos/o/r/issues/9/dependencies/blocked_by?per_page=100": error})
+                self.assertEqual(code, 2)
+                self.assertIn("FEATURE-PASS-MANUAL #9:", err)
+                self.assertIn("FEATURE-PASS-CLOSED #7", err)
+
+    def test_a_timed_out_write_before_the_close_is_reported_not_raised(self) -> None:
+        """Guard: red if a timeout while commenting escapes the sweep or the close still runs."""
+        code, calls, err = self.run_cmd([("o/r", 5)], write_raises={"repos/o/r/issues/7/comments": subprocess.TimeoutExpired("gh", 1)})
+        self.assertEqual((code, calls), (2, []))
+        self.assertIn("FEATURE-PASS-MANUAL #7:", err)
+
+    def test_a_failed_reread_or_timed_out_tick_after_the_close_is_reported(self) -> None:
+        """Guard: red if an error after the close is not reported against the tracker, or aborts the sweep."""
+        for name, kwargs in {
+            "re-read fails": dict(reread_raises=RuntimeError("HTTP 502")),
+            "tick times out": dict(write_raises={"repos/o/r/issues/3": subprocess.TimeoutExpired("gh", 1)}),
+        }.items():
+            with self.subTest(name):
+                code, calls, err = self.run_cmd([("o/r", 5)], **kwargs)  # type: ignore[arg-type]
+                self.assertEqual(calls[:2], [("repos/o/r/issues/7/comments", "POST"), ("repos/o/r/issues/7", "PATCH")])
+                self.assertIn("FEATURE-PASS-TICK-FAILED #3", err)
+                self.assertNotIn("FEATURE-PASS-CLOSED", err)
+                self.assertEqual(code, 0)
+
+    def test_an_unreadable_blocked_by_list_is_reported_and_nothing_is_written(self) -> None:
+        """Guard: red if a list the parser cannot read whole lets the ticket close, or is silent."""
+        code, calls, err = self.run_cmd([], pass_extra={"body": "Blocked by: GH-6"})
+        self.assertEqual((code, calls), (0, []))
+        self.assertIn("FEATURE-PASS-MANUAL #7: cannot read the `Blocked by` line", err)
+
+    def test_a_cross_repo_body_blocker_next_to_a_native_one_is_manual(self) -> None:
+        """Guard: red if the body list is ignored once the native list has an entry."""
+        code, calls, err = self.run_cmd([("o/r", 5)], pass_extra={"body": f"Blocked by: o/companion#{6}"})
+        self.assertEqual(calls, [])
+        self.assertIn("FEATURE-PASS-MANUAL #7: blocker #6 is in another repo", err)
+
+
+class FixRecordDecisionByOwner(unittest.TestCase):
+    """`fix_record_decision_by_owner`: one test per refusal, each red with its rule removed."""
+
+    def decide(self, issue: dict | None = None, card: str = "dc-4821", choice: str = "Accept", date: str = "2026-01-01", reason: str = "stale"):
+        return markers.fix_record_decision_by_owner(issue if issue is not None else _closed_issue(), card, choice, date, reason)
+
+    def test_an_unlabelled_ticket_is_refused(self) -> None:
+        """Guard: red if the label is not required; a non-finding issue would take an owner-confirmed fix."""
+        token, quote = self.decide(issue=_closed_issue(labels=[]))
+        self.assertEqual(token, f"FIX-REFUSED #7: not a {markers.FINDING_LABEL} ticket")
+        self.assertIsNone(quote)
+
+    def test_an_open_ticket_is_refused(self) -> None:
+        """Guard: red if an open ticket takes a fix; nothing has been resolved yet."""
+        token, quote = self.decide(issue=_closed_issue(state="open"))
+        self.assertIn("not closed", token)
+        self.assertIsNone(quote)
+
+    def test_a_ticket_closed_as_not_planned_or_duplicate_is_skipped(self) -> None:
+        """Guard: red if a never-blocking close is recorded as a fix; no fix is owed."""
+        for reason in ("not_planned", "duplicate"):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.decide(issue=_closed_issue(state_reason=reason)), ("FIX-SKIPPED-NOT-PLANNED #7", None))
+
+    def test_a_missing_card_choice_or_date_is_refused(self) -> None:
+        """Guard: red if any of the three is optional; the owner's record is the whole trust anchor."""
+        for card, choice, date in (("", "Accept", "2026-01-01"), ("dc-4821", "", "2026-01-01"), ("dc-4821", "Accept", ""), (" ", "Accept", "2026-01-01"), ("dc-4821", " ", "2026-01-01"), ("dc-4821", "Accept", " ")):
+            with self.subTest(card=card, choice=choice, date=date):
+                token, quote = self.decide(card=card, choice=choice, date=date)
+                self.assertIn("required", token)
+                self.assertIsNone(quote)
+
+    def test_a_closed_labelled_ticket_with_the_owner_record_is_recorded(self) -> None:
+        token, quote = self.decide()
+        self.assertEqual(token, "FIX-RECORDED-BY-OWNER #7")
+        self.assertEqual(quote, 'Owner chose "Accept" on decision card dc-4821, 2026-01-01. Reason: stale.')
+
+    def test_a_missing_or_unknown_reason_is_refused(self) -> None:
+        """Guard: red if the reason category is optional or open-ended; the comment must say which case applied."""
+        for reason in ("", "because", "Stale"):
+            with self.subTest(reason=reason):
+                token, quote = self.decide(reason=reason)
+                self.assertIn("reason must be one of", token)
+                self.assertIsNone(quote)
+        for reason in ("already-fixed", "stale", "decided"):
+            with self.subTest(reason=reason):
+                self.assertEqual(self.decide(reason=reason)[0], "FIX-RECORDED-BY-OWNER #7")
+
+
+class RecordFixByOwner(unittest.TestCase):
+    """`record_fix_by_owner` with git and `gh` stubbed."""
+
+    ORDER = ["a" * 40, FIX_SHA]
+
+    def run_record(self, issue: dict | None = None, post_fails: bool = False, reason: str = "stale"):
+        posted: list[list[str]] = []
+
+        def run(cmd: list[str], **_kw: object):
+            posted.append(cmd)
+            return subprocess.CompletedProcess(cmd, 1 if post_fails else 0, "", "boom" if post_fails else "")
+
+        with mock.patch.object(markers, "git") as git, mock.patch.object(markers, "order_of_main", return_value=self.ORDER), \
+                mock.patch.object(markers, "gh_json", return_value=issue if issue is not None else _closed_issue()), \
+                mock.patch.object(markers.subprocess, "run", side_effect=run), mock.patch("sys.stderr", io.StringIO()) as err:
+            self.git = git
+            code = markers.record_fix_by_owner("o/r", 7, "dc-4821", "Accept", "2026-01-01", reason)
+        self.err = err.getvalue()
+        return code, posted
+
+    def test_the_issue_gets_the_fix_comment_the_reader_parses_against_the_main_tip(self) -> None:
+        """Guard: red if the body is not a marker `FIX_RE` reads, or its sha is not the tip."""
+        code, posted = self.run_record()
+        self.assertEqual(code, 0)
+        self.assertEqual(self.err.strip(), "FIX-RECORDED-BY-OWNER #7")
+        self.assertEqual(len(posted), 1)
+        self.assertEqual(posted[0][:6], ["gh", "api", "--silent", "-X", "POST", "repos/o/r/issues/7/comments"])
+        self.git.assert_called_once_with("fetch", "origin", "main")
+        body = next(arg for arg in posted[0] if arg.startswith("body="))[len("body="):]
+        found = markers.FIX_RE.search(body)
+        assert found is not None
+        self.assertEqual(found.group(1), FIX_SHA)
+        self.assertIn('Owner chose "Accept" on decision card dc-4821, 2026-01-01. Reason: stale.', body)
+
+    def test_the_comment_says_a_change_fixed_it_only_for_the_already_fixed_reason(self) -> None:
+        """Guard: red if every reason gets the "No commit closed this finding" text, which is false when a merged PR fixed it."""
+
+        def posted_body(reason: str) -> str:
+            _code, posted = self.run_record(reason=reason)
+            return next(arg for arg in posted[0] if arg.startswith("body="))
+
+        self.assertIn("already fixed this finding", posted_body("already-fixed"))
+        self.assertNotIn("No commit closed", posted_body("already-fixed"))
+        for reason in ("stale", "decided"):
+            self.assertIn("No commit closed this finding", posted_body(reason))
+
+    def test_a_not_planned_ticket_posts_nothing_and_exits_0(self) -> None:
+        """Guard: red if a skip is treated as a refusal, or still posts."""
+        self.assertEqual(self.run_record(issue=_closed_issue(state_reason="not_planned")), (0, []))
+
+    def test_a_refusal_posts_nothing_and_exits_2(self) -> None:
+        self.assertEqual(self.run_record(issue=_closed_issue(state="open")), (2, []))
+        self.assertEqual(self.err.strip(), "FIX-REFUSED #7: not closed")
+
+    def test_a_failed_post_exits_2(self) -> None:
+        """Guard: red if a failed `gh` post reads as recorded."""
+        code, posted = self.run_record(post_fails=True)
+        self.assertEqual((code, len(posted)), (2, 1))
+        self.assertIn("FIX-RECORD-FAILED #7: boom", self.err)
+
+
 class MainDispatch(unittest.TestCase):
     def test_an_unknown_subcommand_is_a_usage_error(self) -> None:
         self.assertEqual(markers.main(["bogus"]), 2)
@@ -2105,11 +2914,37 @@ class MainDispatch(unittest.TestCase):
             with self.subTest(argv=argv), mock.patch("sys.stderr"):
                 self.assertEqual(markers.main(argv), 2)
 
-    def test_record_fix_passes_the_pr_and_every_named_ticket(self) -> None:
-        """Guard: red if `--issue` values are dropped or the PR number is not passed through."""
-        with mock.patch.object(markers, "repo_slug", return_value="o/r"), mock.patch.object(markers, "record_fix", return_value=0) as rec:
-            self.assertEqual(markers.main(["record-fix", "5", "--issue", "7", "--issue", "8"]), 0)
-        rec.assert_called_once_with("o/r", 5, [7, 8])
+    def test_close_covered_passes_takes_no_arguments(self) -> None:
+        """Guard: red if the exact-argument match is loosened."""
+        with mock.patch.object(markers, "cmd_close_covered_passes", return_value=0) as cmd, mock.patch("sys.stderr"):
+            self.assertEqual(markers.main(["close-covered-passes"]), 0)
+            self.assertEqual(markers.main(["close-covered-passes", "x"]), 2)
+        cmd.assert_called_once_with()
+
+    def test_record_fix_by_owner_needs_every_flag_and_its_own_name(self) -> None:
+        """Guard: red if a missing or misnamed flag, another subcommand's name or a non-numeric issue still dispatches."""
+        full = ["--card", "c", "--choice", "a", "--date", "d", "--reason", "stale"]
+        bad = [
+            ["record-fix-by-owner"],
+            ["record-fix-by-owner", "x", *full],
+            ["record-fix-by-owner", "-7", *full],
+            ["record-fix", "7", *full],
+            ["record-fix-by-owner", "7", "--card", "c", "--choice", "a", "--date", "d"],
+            ["record-fix-by-owner", "7", *full, "--extra", "x"],
+            ["record-fix-by-owner", "7", "--card", "a", "--card", "b", "--choice", "a", "--date", "d", "--reason", "stale"],
+            ["record-fix-by-owner", "7", "--wrong", "c", "--choice", "a", "--date", "d", "--reason", "stale"],
+        ]
+        for argv in bad:
+            with self.subTest(argv=argv), mock.patch("sys.stderr"), mock.patch.object(markers, "repo_slug", return_value="o/r"), \
+                    mock.patch.object(markers, "record_fix_by_owner") as rec:
+                self.assertEqual(markers.main(argv), 2)
+                rec.assert_not_called()
+
+    def test_record_fix_by_owner_dispatches_with_every_flag(self) -> None:
+        with mock.patch.object(markers, "repo_slug", return_value="o/r"), \
+                mock.patch.object(markers, "record_fix_by_owner", return_value=0) as mocked:
+            self.assertEqual(markers.main(["record-fix-by-owner", "7", "--card", "c", "--choice", "a", "--date", "d", "--reason", "stale"]), 0)
+        mocked.assert_called_once_with("o/r", 7, "c", "a", "d", "stale")
 
     def test_record_decided_via_passes_the_issue_and_every_via_number(self) -> None:
         """Guard: red if a comma-separated `--via` number is dropped or the issue number is not passed through."""

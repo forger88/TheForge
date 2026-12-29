@@ -9,10 +9,15 @@ Interface contract:
   copies the paths in `.forge/donated-files.txt` (a file that already matches is unchanged), commits them on the branch
   `forge-donation/<primary commit>` under a bot identity, opens a pull request, runs the same byte comparison the
   companion's `donated-files` hook runs, and merges with squash. It never pushes `main`.
+- A `!<path>` line in `.forge/donated-files.txt` withdraws a path. Once every listed path matches, `push` removes each
+  withdrawn path the companion still holds, and nothing else, in its own pull request on the branch
+  `forge-donation/<primary commit>-withdraw` (never in the copy pull request: the companion grades a donation with its own
+  copy of the checkers, which only understand a deletion once the copy pull request has landed). `check` reports `differs` for a leftover.
 - One companion's failure is recorded and the loop goes on. Output is one `<repo>: <outcome>` line per companion, and
   the exit status is 1 if any companion failed.
 - `init` registers a companion: it donates the donated set plus the push-once seeds (`CLAUDE.md`, `forge-values.yml`
-  and the four per-repo `docs/agents/` docs) as one pull request, refuses a companion that already holds any seed, and adds the registry
+  and the four per-repo `docs/agents/` docs) as one pull request, refuses a companion that already holds any seed or any path the list
+  withdraws (so init deletes no file the companion already held), and adds the registry
   row only once that pull request has merged. It commits the registry row on a new branch `register-companion-<name>` cut from the clean `main`, leaving `main` untouched for the caller to push and open as a pull request.
 - A donated path or seed that is, or sits under, a symlink in the primary is refused for every command, and every donated file and
   seed is read from the reviewed commit, never the working tree, so a symlink or an edit swapped in during a run is never donated.
@@ -34,7 +39,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, cast
 
@@ -91,6 +96,7 @@ class Context:
     slug: str
     sha: str
     ticket: str = ""
+    withdrawn: list[str] = field(default_factory=list)
     remote_url: Callable[[str], str] = lambda repo: f"https://github.com/{repo}.git"
     github: Callable[[str], GitHub] | None = None
 
@@ -178,12 +184,16 @@ def seed_texts(root: Path, values: dict[str, str], sha: str) -> dict[str, str]:
     return {target: render_seed(text(name), values, yaml_quoted=target == forge_values.VALUES_FILE) for name, target in SEEDS.items()}
 
 
-def pull_request_body(ctx: Context) -> str:
+def pull_request_body(ctx: Context, withdrawal: bool = False) -> str:
     fields = check_review_gate.load_pr_template_fields(ctx.root / ".github" / "pull_request_template.md")
     known = {
-        "Before": "this repo's donated files differ from the primary repo's",
-        "After": f"they equal the primary repo's {ctx.sha[:12]}, byte for byte",
-        "How": "`donate.py` copied the paths in the primary's `.forge/donated-files.txt`, and nothing else",
+        "Before": "this repo holds files the primary repo withdraws" if withdrawal else "this repo's donated files differ from the primary repo's",
+        "After": f"they equal the primary repo's {ctx.sha[:12]}, byte for byte" + (", and the withdrawn paths are gone" if withdrawal else ""),
+        "How": (
+            "`donate.py` removed the paths the primary's `.forge/donated-files.txt` withdraws, and nothing else"
+            if withdrawal
+            else "`donate.py` copied the paths in the primary's `.forge/donated-files.txt`, and nothing else"
+        ),
         "Ticket": f"{ctx.slug}#{ctx.ticket}",
         "Policy": f"{ctx.slug}@{ctx.sha}",
         "Review": check_review_gate.DONATION_REVIEW,
@@ -191,13 +201,13 @@ def pull_request_body(ctx: Context) -> str:
     return "\n\n".join(f"{label}: {known.get(label, 'n/a (donation from the primary repo)')}" for label, _ in fields) + "\n"
 
 
-def open_or_find_pull_request(ctx: Context, repo: str, branch: str, title: str) -> tuple[int, str]:
+def open_or_find_pull_request(ctx: Context, repo: str, branch: str, title: str, withdrawal: bool) -> tuple[int, str]:
     api = ctx.api(repo)
     owner = repo.split("/")[0]
     existing = cast(list, api.call("GET", f"/repos/{repo}/pulls?head={owner}:{branch}&state=open")[0])
     if existing:
         return int(existing[0]["number"]), str(existing[0].get("html_url", ""))
-    made = cast(dict, api.call("POST", f"/repos/{repo}/pulls", {"title": title, "head": branch, "base": BASE_BRANCH, "body": pull_request_body(ctx)})[0])
+    made = cast(dict, api.call("POST", f"/repos/{repo}/pulls", {"title": title, "head": branch, "base": BASE_BRANCH, "body": pull_request_body(ctx, withdrawal)})[0])
     return int(made["number"]), str(made.get("html_url", ""))
 
 
@@ -207,19 +217,73 @@ def merge(ctx: Context, repo: str, number: int, head_sha: str) -> None:
         raise DonationError(f"the merge of pull request {number} was refused")
 
 
-def differing(ctx: Context, clone: Path) -> list[str]:
-    """Donated paths whose content committed at the clone's HEAD (what a merge takes) is not the primary's at `ctx.sha`.
+def differing(ctx: Context, clone: Path, withdrawals: bool = True) -> list[str]:
+    """Donated paths whose content committed at the clone's HEAD (what a merge takes) is not the primary's at `ctx.sha`, plus, when `withdrawals`, each withdrawn path present at either.
 
     Compares committed objects on both sides (`check_donated_files.differences_at`), never a working-tree file.
     """
     try:
-        return check_donated_files.differences_at(clone, "HEAD", ctx.root, ctx.sha, ctx.paths)
+        return check_donated_files.differences_at(clone, "HEAD", ctx.root, ctx.sha, ctx.paths, ctx.withdrawn if withdrawals else ())
     except ValueError as err:
         raise DonationError(f"could not compare the donated files: {err}") from err
 
 
 def clone_companion(ctx: Context, repo: str, clone: Path) -> None:
+    """Clones the companion with HEAD on its `main`, the branch every donation targets, whatever its default branch."""
     git(ctx, None, "clone", "--quiet", "--", authenticated_url(ctx.remote_url(repo), ctx.token), str(clone))
+    git(ctx, clone, "checkout", "-q", "-B", BASE_BRANCH, f"origin/{BASE_BRANCH}")
+
+
+def commit_and_merge(ctx: Context, repo: str, clone: Path, branch: str, subject: str, withdrawal: bool, check: Callable[[], list[str]]) -> str:
+    """Commits the staged change on `branch`, pushes, opens (or finds) the pull request, verifies with `check` and merges; returns its URL."""
+    message = f"{subject}\n\nPrimary commit: {ctx.slug}@{ctx.sha}\nTicket: {ctx.slug}#{ctx.ticket}"
+    git(ctx, clone, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}", "commit", "-q", "-m", message)
+    git(ctx, clone, "push", "-q", "origin", f"+refs/heads/{branch}:refs/heads/{branch}")
+    number, url = open_or_find_pull_request(ctx, repo, branch, subject, withdrawal)
+    left = check()
+    if left:
+        raise DonationError(f"the donated files still differ after the {'withdrawal' if withdrawal else 'copy'}: {', '.join(left)}")
+    merge(ctx, repo, number, git(ctx, clone, "rev-parse", "HEAD"))
+    return url
+
+
+def copy_donation(ctx: Context, repo: str, clone: Path, seeds: dict[str, str] | None) -> str:
+    """The copy pull request: writes the donated paths and seeds, never deletes; returns its URL."""
+    branch = f"{BRANCH_PREFIX}{ctx.sha[:12]}"
+    git(ctx, clone, "checkout", "-q", "-b", branch)
+    for path in ctx.paths:
+        destination = inside(clone, path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        content, executable = committed_file(ctx.root, ctx.sha, path)
+        destination.write_bytes(content)
+        destination.chmod(0o755 if executable else 0o644)
+    for target, text in (seeds or {}).items():
+        destination = inside(clone, target)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(text)
+    git(ctx, clone, "add", "--", *ctx.paths, *(seeds or {}))
+    return commit_and_merge(ctx, repo, clone, branch, f"Donate the primary repo's forge files at {ctx.sha[:12]}", False, lambda: differing(ctx, clone, False))
+
+
+def withdrawn_held(ctx: Context, clone: Path) -> list[str]:
+    """The withdrawn paths the companion's committed HEAD holds as a file or symlink (the lookup `check_donated_files` uses)."""
+    held = check_donated_files.tree_entries(clone, "HEAD", list(ctx.withdrawn))
+    return [path for path in ctx.withdrawn if path in held]
+
+
+def withdraw_donation(ctx: Context, repo: str, clone: Path) -> str:
+    """The withdrawal pull request: removes exactly the withdrawn paths the companion holds; returns its URL, or "" when none is held."""
+    git(ctx, clone, "fetch", "-q", "origin", BASE_BRANCH)
+    git(ctx, clone, "checkout", "-q", "-B", BASE_BRANCH, f"origin/{BASE_BRANCH}")
+    for path in ctx.withdrawn:
+        inside(clone, path)
+    present = withdrawn_held(ctx, clone)
+    if not present:
+        return ""
+    branch = f"{BRANCH_PREFIX}{ctx.sha[:12]}-withdraw"
+    git(ctx, clone, "checkout", "-q", "-b", branch)
+    git(ctx, clone, "--literal-pathspecs", "rm", "-q", "--", *present)
+    return commit_and_merge(ctx, repo, clone, branch, f"Withdraw the files the primary repo no longer donates at {ctx.sha[:12]}", True, lambda: differing(ctx, clone))
 
 
 def push_one(ctx: Context, repo: str, seeds: dict[str, str] | None = None) -> Outcome:
@@ -232,31 +296,17 @@ def push_one(ctx: Context, repo: str, seeds: dict[str, str] | None = None) -> Ou
         for target in seeds or {}:
             if (clone / target).exists():
                 raise DonationError(f"{target} already exists in {repo}; init never overwrites a companion's own file")
-        if not differing(ctx, clone) and not seeds:
-            return Outcome(repo, "unchanged")
-        branch = f"{BRANCH_PREFIX}{ctx.sha[:12]}"
-        git(ctx, clone, "checkout", "-q", "-b", branch)
-        for path in ctx.paths:
-            destination = inside(clone, path)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            content, executable = committed_file(ctx.root, ctx.sha, path)
-            destination.write_bytes(content)
-            destination.chmod(0o755 if executable else 0o644)
-        for target, text in (seeds or {}).items():
-            destination = inside(clone, target)
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_text(text)
-        git(ctx, clone, "add", "--", *ctx.paths, *(seeds or {}))
-        subject = f"Donate the primary repo's forge files at {ctx.sha[:12]}"
-        message = f"{subject}\n\nPrimary commit: {ctx.slug}@{ctx.sha}\nTicket: {ctx.slug}#{ctx.ticket}"
-        git(ctx, clone, "-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}", "commit", "-q", "-m", message)
-        git(ctx, clone, "push", "-q", "origin", f"+refs/heads/{branch}:refs/heads/{branch}")
-        number, url = open_or_find_pull_request(ctx, repo, branch, subject)
-        left = differing(ctx, clone)
-        if left:
-            raise DonationError(f"the donated files still differ after the copy: {', '.join(left)}")
-        merge(ctx, repo, number, git(ctx, clone, "rev-parse", "HEAD"))
-        return Outcome(repo, "merged", url)
+        held = withdrawn_held(ctx, clone) if seeds else []
+        if held:
+            raise DonationError(f"{', '.join(held)} already exists in {repo} and the primary withdraws it; init never deletes a companion's own file, so move or remove it in the companion first")
+        urls = []
+        if differing(ctx, clone, False) or seeds:
+            urls.append(copy_donation(ctx, repo, clone, seeds))
+        # `init` never withdraws: a failure after its copy merged would strand the seeds, and the refusal above is its only check.
+        withdrawn_url = withdraw_donation(ctx, repo, clone) if ctx.withdrawn and not seeds else ""
+        if withdrawn_url:
+            urls.append(withdrawn_url)
+        return Outcome(repo, "merged", " ".join(urls)) if urls else Outcome(repo, "unchanged")
     except Exception as err:  # noqa: BLE001 -- one companion's failure must not stop the others
         return Outcome(repo, "failed:", redact(str(err), ctx.token))
     finally:
@@ -289,7 +339,7 @@ def primary_context(root: Path, ticket: str, need_token: bool) -> Context:
     if git(probe, root, "rev-parse", "--abbrev-ref", "HEAD") != BASE_BRANCH or git(probe, root, "status", "--porcelain"):
         raise DonationError(f"the primary checkout must be a clean {BASE_BRANCH}: donating reviewed content only")
     probe.sha = git(probe, root, "rev-parse", "HEAD")
-    probe.paths = forge_values.donated_paths(root)
+    probe.paths, probe.withdrawn = forge_values.parse_donated_list((root / forge_values.DONATED_FILE).read_text())
     for donated in probe.paths:
         link = check_donated_files.symlinked_component(root, donated)
         if link:

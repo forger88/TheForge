@@ -4,17 +4,10 @@
 (`.forge/review-gate.md`, "Full gate and light gate"; the template-field check is SDLC-041's
 "the PR body follows the template".)
 
-The self-review step this check backs up is the builder's own judgement call
-about which gate applies and whether an exemption exists. That judgement is
-exactly where real self-merges have gone wrong: one cited an invented
-exemption to skip Standards/Spec review and self-review entirely, another
-self-declared the light gate on a plain config-file change -- a non-doc file
-the light gate (prose-only docs only) never covers. Both were drafting-time
-misjudgments against rules that were already clear, which is why this check
-has no allowlist of "valid" exemption phrases to keep in sync with the rules:
-it recognizes exactly the full-gate and light-gate paths below, and a
-`Review:` line citing anything else still has to independently satisfy one
-of them.
+The builder's own judgement about which gate applies and whether an exemption exists is where real
+self-merges have gone wrong, so this check keeps no allowlist of "valid" exemption phrases: it
+recognizes exactly the full-gate and light-gate paths below, and a `Review:` line citing anything
+else still has to satisfy one of them.
 
 Usage:
     check_review_gate.py BODY_FILE FILES_FILE [TODAY] [--model-tiers FILE] [--pr-template FILE] [--values-root DIR]
@@ -44,7 +37,7 @@ in the body (SDLC-124); the single role, and a repo with no values file, need no
 A body whose last `Review:` line reads `Review: donation; <reason>` is graded as a donation pull request
 instead (`.forge/review-gate.md`, "A donation pull request in a companion repo"): it passes the `Review:`
 check only when the role is `companion`, REF (`--head-ref`, the PR's head branch, empty for a fork) starts
-`forge-donation/`, and every path in FILES_FILE is on the primary's donated list (FILE after `--donated-list`,
+`forge-donation/`, and every path in FILES_FILE is on the primary's donated list, listed or withdrawn (FILE after `--donated-list`,
 defaulting to the primary's `.forge/donated-files.txt`). It judges that shape, never file contents.
 
 `--cross-pr` fails when a Standards or Spec sub-agent id in BODY_FILE's `Review:` field also appears
@@ -177,6 +170,8 @@ CLEAN_CONTEXT_IDENTITY_REQUIRED_FROM = date(2026, 12, 27)
 # A Self-review entry records one context, builder's own or clean-context, never both; same grace-period reason.
 SELF_REVIEW_CONTEXT_REQUIRED_FROM = date(2026, 12, 13)
 GOVERNED_FIELDS_REQUIRED_FROM = date(2026, 12, 13)
+# A full-gate Self-review is never mechanical-tier (`.forge/orchestration.md`); same grace-period reason.
+SELF_REVIEW_TIER_REQUIRED_FROM = date(2027, 1, 3)
 # Hazard: mirrors the PR template's `Process:` placeholder list; change both together
 # (test_check_review_gate_governed_fields.ProcessPatternsMatchTheTemplate).
 PROCESS_GOVERNED_PATTERNS = (
@@ -219,7 +214,8 @@ SECURITY_DOCS_SHAPES = ("none matched", "rows", "delta", "citation correction", 
 SECURITY_DOCS_EDIT_SHAPES = frozenset({"delta", "citation correction", "design-exit", "fold"})
 SECURITY_DOCS_PREFIX = "docs/security/"
 DEFAULT_THREAT_MODEL = Path(__file__).resolve().parent.parent / SECURITY_DOCS_PREFIX / "threat-model.md"
-THREAT_ROW_ID_RE = re.compile(r"\b[A-Z]{1,3}\d+[a-z]?\b")
+# Built from the matcher's one ID shape; with no matcher the check is skipped, so the regex matches nothing.
+THREAT_ROW_ID_RE = re.compile(rf"\b{threat_model_match.ROW_ID}\b" if threat_model_match is not None else r"(?!)")
 SELF_REVIEW_LABELS = (
     ("1 guards", r"1\s+guards"),
     ("2 dependents", r"2\s+dependents"),
@@ -276,21 +272,14 @@ SUB_AGENT_ID_RE = re.compile(
 # somewhere in the id (the lookahead), then the id's word characters.
 _CITED_ID_CORE = r"[`*_]{0,2}(?=[\w.-]{0,63}\d)([A-Za-z0-9][\w.-]{1,63})[`*]{0,2}"
 _CITED_VERBS = r"(?:found|flagged|raised|identified|ran|reported|caught)"
-# A different citation shape from SUB_AGENT_ID_RE's performer-slot form: prose that credits a
-# superseded sub-agent, named with or without parentheses, markdown wrapper characters or a
-# trailing tier note, with having actually reviewed and found something (e.g. "a Standards
-# sub-agent (<id>) flagged a stale example", "sub-agent <id> raised a naming clash", "sub-agent
-# (<id>, build-tier) had reported a gap", "subagent `<id>` caught a stale example"). Requiring
-# the trailing (or leading "had") verb keeps this from matching an unrelated parenthetical after
-# "sub-agent" (a model or tier note, or the ordinary "sub-agent <id> of <session>" shape
-# SUB_AGENT_ID_RE already owns).
+# Prose crediting a superseded sub-agent with having found something (e.g. "sub-agent <id> raised a
+# naming clash", "sub-agent (<id>, build-tier) had reported a gap"). The verb requirement keeps it off
+# an unrelated parenthetical and off the "sub-agent <id> of <session>" shape SUB_AGENT_ID_RE owns.
 CITED_REVIEWER_ID_RE = re.compile(
     rf"sub-?agent\s*\(?\s*{_CITED_ID_CORE}(?:\s*,\s*[^()]{{0,40}})?\)?\s+(?:had\s+)?{_CITED_VERBS}\b",
     re.IGNORECASE,
 )
-# The passive-voice twin of CITED_REVIEWER_ID_RE: "<verb> by ... sub-agent (<id>)" (e.g. "a stale
-# example flagged by a superseded Standards sub-agent (<id>)"). The active pattern's word order
-# (id before verb) can't be reused here, since the verb comes first.
+# The passive twin of CITED_REVIEWER_ID_RE: "flagged by a superseded sub-agent (<id>)".
 CITED_REVIEWER_ID_PASSIVE_RE = re.compile(
     rf"{_CITED_VERBS}\b\s+by\s+[\w\s]{{0,60}}?sub-?agent\s*\(?\s*{_CITED_ID_CORE}",
     re.IGNORECASE,
@@ -305,25 +294,16 @@ TEMPLATE_FIELD_RE = re.compile(r"^(?P<label>[A-Z][A-Za-z0-9 /-]{0,40}?):(?:[ \t]
 # `Review:` is graded in full by `check()`; reporting it here too would double every miss.
 SPECIALISED_FIELDS = frozenset({"Review", "Security docs"})
 
-# The template puts `Review:` at the start of its own line/paragraph, so a PR
-# body that quotes the field's format elsewhere (to explain a departure, say)
-# does so mid-sentence or indented, not as its own line-starting occurrence.
+# The template puts `Review:` at the start of its own line, so a body quoting the format mid-sentence does not match.
 REVIEW_LINE_START_RE = re.compile(r"^Review:\s*Standards:", re.IGNORECASE | re.MULTILINE)
-# Self-review's capture stops only at a blank line or end of string; a
-# trailing trailer block is stripped afterwards by
-# _strip_trailing_trailer_block, which a single-line lookahead here can't
-# tell apart from a self-review entry's own hyphenated label line.
+# Self-review's capture stops only at a blank line or end of string; _strip_trailing_trailer_block
+# removes a trailing trailer block afterwards.
 REVIEW_FIELD_RE = re.compile(
     r"Review:\s*Standards:\s*(?P<standards>.*?)\.\s*Spec:\s*(?P<spec>.*?)\.\s*Self-review:\s*(?P<selfreview>.*?)\s*\.?\s*(?=\n\s*\n|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
-# Known commit-trailer keys only, not any hyphenated `Key:` shape: a
-# self-review entry's own label (`Fast-path:`, `Reuse:`) never collides with
-# one of these, including when such a label is the self-review's last line
-# with nothing after it -- the ambiguity a generic hyphenated-word pattern
-# would still have. `-by`/`-By` covers the common git-trailer family
-# (Signed-off-by, Reviewed-by, Acked-by, Tested-by, Reported-by,
-# Suggested-by, Co-authored-by) without naming each one.
+# Known commit-trailer keys only, so a self-review entry's own hyphenated label (`Fast-path:`) never
+# reads as one; `-by` covers the git-trailer family (Signed-off-by, Reviewed-by, Co-authored-by, ...).
 _TRAILER_LINE_RE = re.compile(
     r"^(?:[\w-]*-by|Claude-Session|Change-Id|Fixes|Cc|Bug):\s", re.IGNORECASE
 )
@@ -501,11 +481,12 @@ def performer_slot(text: str, tier_models: dict[str, set[str]] | None = None) ->
     return " ".join(slot)
 
 
-def tier_failure(label: str, text: str, tier_models: dict[str, set[str]] | None) -> str | None:
+def tier_failure(label: str, text: str, tier_models: dict[str, set[str]] | None, full_gate: bool = False) -> str | None:
     """None when the entry's performer slot names a tier its model can serve.
 
-    Build- and mechanical-tier claims are never model-checked; an unknown
-    model passes. `tier_models` None skips the model comparison only.
+    Build- and mechanical-tier claims are model-checked only for `full_gate`, where a performer that
+    names mechanical-tier and no other tier, or only by the families `tier_models` maps to mechanical-tier
+    alone, fails. An unknown model passes. A `tier_models` of None skips the model comparison.
     """
     slot = performer_slot(text, tier_models)
     tiers = [m.group(1).lower() for m in TIER_RE.finditer(slot)]
@@ -515,9 +496,12 @@ def tier_failure(label: str, text: str, tier_models: dict[str, set[str]] | None)
             f"record design-tier, review-tier, build-tier or mechanical-tier there, the tier its performer "
             f"actually ran at (SDLC-098; .forge/review-gate.md, \"A review record names its performer's real tier\")."
         )
-    if tier_models is None:
-        return None
-    matched = [f for f in tier_models if re.search(re.escape(f), slot, re.IGNORECASE)]
+    matched = [f for f in tier_models or () if re.search(re.escape(f), slot, re.IGNORECASE)]
+    if full_gate and (set(tiers) == {"mechanical"} or (matched and all(tier_models[f] == {"mechanical"} for f in matched))):
+        return (
+            f"Review: {label} names a mechanical-tier performer on a full-gate PR; the mandatory self-review runs "
+            f"at build-tier or above (.forge/orchestration.md, \"Capability tiers\"; SDLC-098)."
+        )
     for tier in tiers:
         if tier in STRONG_TIERS and matched and not any(tier in tier_models[f] for f in matched):
             served = sorted({t for f in matched for t in tier_models[f]})
@@ -869,7 +853,8 @@ def check(
         if today >= SELF_REVIEW_CONTEXT_REQUIRED_FROM:
             failures.extend(self_review_context_failures(selfreview, tier_models))
     for label, text in accepted:
-        failure = tier_failure(label, text, tier_models)
+        full_gate = label == "Self-review" and not eligible and today >= SELF_REVIEW_TIER_REQUIRED_FROM
+        failure = tier_failure(label, text, tier_models, full_gate)
         if failure:
             failures.append(failure)
     failures.extend(shared_performer_failures([(label, performer_slot(text)) for label, text in accepted]))
@@ -1045,23 +1030,31 @@ def governed_field_failures(
     return failures
 
 
+# Hazard: mirrors guard_rules.py's TEMPLATED_NAME_RE (this checker ships to consuming projects, so it cannot import it).
+TEMPLATED_NAME_RE = re.compile(r"\{% if [^%]*%\}(?P<name>[^{}%]+)\{% endif %\}")
+
+
+def rendered_file_name(name: str) -> str:
+    """A file name with its trailing `.jinja` and its Jinja conditional wrapper removed; any other name unchanged."""
+    m = TEMPLATED_NAME_RE.fullmatch(name.removesuffix(".jinja"))
+    return m["name"] if m else name.removesuffix(".jinja")
+
+
 def guard_rules_targets(paths: list[str]) -> list[str]:
     """Guard scripts among `paths`: the filter `guard_rules.py`'s own `default_targets` applies."""
     targets = []
     for path in paths:
         p = Path(path)
-        if path.endswith(".py") and str(p.parent) in GUARD_SCRIPT_DIRS and not p.name.startswith("test_"):
+        name = rendered_file_name(p.name)
+        if name.endswith(".py") and str(p.parent) in GUARD_SCRIPT_DIRS and not name.startswith("test_"):
             targets.append(path)
     return targets
 
 
 def guard_rules_evidence_failures(body: str, fields: list[tuple[str, str]], paths: list[str], scripts_dir: Path) -> list[str]:
-    """`Evidence:` must carry `guard_rules.py`'s own one-line summary when the PR changes a guard script.
+    """`Evidence:` must carry `guard_rules.py`'s one-line summary when the PR changes a guard script.
 
-    Feature-detected on `guard_rules.py` sitting beside this checker: the helper is root-only in
-    TheForgeStaging today and ships to no consuming project, so this stays a no-op everywhere else
-    (`.forge/review-gate.md`, "A guard-script change runs guard_rules.py before merge").
-    Grades only a field the template check found filled, as `governed_field_failures` does.
+    A no-op unless `guard_rules.py` sits beside this checker. Grades only a filled field.
     """
     if not (scripts_dir / "guard_rules.py").is_file():
         return []
@@ -1102,9 +1095,7 @@ def rule_list_entries(evidence: str) -> list[str] | None:
 def rule_list_failures(body: str, fields: list[tuple[str, str]], selfreview: str | None, today: date) -> list[str]:
     """A PR claiming guards in its Self-review `1 guards:` clause needs a well-formed `Rule list (before fix):` on `Evidence:`.
 
-    Shape only: that the list was written before the fix, and is complete, stays a review judgement
-    (.forge/review-gate.md, "A mechanical check backs up the gate choice"). Grades only a filled Evidence
-    field and a Self-review entry whose `1 guards:` clause exists, as the other field checks do.
+    Shape only: that the list was written before the fix, and is complete, stays a review judgement.
     """
     if today < RULE_LIST_REQUIRED_FROM or selfreview is None or not field_is_real(selfreview):
         return []
@@ -1143,10 +1134,8 @@ def sample_floor(entries: list[str]) -> int:
 def checked_rule_failures(listed: list[str], named: list[str]) -> list[str]:
     """Why the `checked:` items of a sampled Standards entry do not name rules of the builder's `Rule list`.
 
-    An item names an entry when it appears, as whole words and without regard to case, in the entry's rule text
-    (the part before its `\u2192`). Each item must name exactly one entry, no two items may name the same entry,
-    and every `SAMPLE_MUST_RE` entry must be named, so a sample cannot be padded with duplicates or invented
-    rules or skip the entries a reviewer must re-neuter.
+    An item names an entry when it appears, as whole words and case-insensitively, in the entry's rule text
+    (before its `\u2192`). Each item names exactly one entry, no entry twice, and every `SAMPLE_MUST_RE` entry is named.
     """
     texts = [re.split(r"\u2192|->", entry)[0] for entry in listed]
     failures: list[str] = []
@@ -1173,11 +1162,9 @@ def guard_result_failures(body: str, fields: list[tuple[str, str]], today: date)
 
     Without a `checked: <rule> | ...;` sub-clause `n` must cover the whole rule list (a full re-neuter); with
     one, its items must number `n`, `n` must reach `sample_floor` of the list, and the items must name distinct
-    entries of the list including every `manual` or `(added after fix)` one (`checked_rule_failures`).
-    Shape only: that each rule was really neutered alone, that the sample was the reviewer's own pick and that
-    a failed sample was followed by a full re-run stay the Standards reviewer's work and the merger's. Grades only a
-    real Standards entry (the light gate's `n/a` is exempt) of a PR that claims a guard, through a rule list
-    or a Self-review `1 guards:` clause, exactly as `rule_list_failures` reads a claim.
+    entries including every `manual` or `(added after fix)` one (`checked_rule_failures`).
+    Shape only: that each rule was really neutered, and the sample's honesty, stay the reviewer's and merger's work.
+    Grades only a real Standards entry of a PR that claims a guard, as `rule_list_failures` reads a claim.
     """
     entries = review_entries(body)
     if today < GUARD_RESULT_REQUIRED_FROM or entries is None or not field_is_real(entries[0]):
@@ -1485,7 +1472,7 @@ def main(argv: list[str]) -> int:
         try:
             if donated_list is None:
                 donated_list = forge_values.primary_root(values_root) / forge_values.DONATED_FILE
-            donated = forge_values.parse_donated(donated_list.read_text(encoding="utf-8"))
+            donated = [p for part in forge_values.parse_donated_list(donated_list.read_text(encoding="utf-8")) for p in part]
         except (OSError, ValueError) as exc:
             failures.append(f"Review: could not read the primary's donated-files list ({exc}) ({DONATION_RULE}).")
     failures += check(body, paths, models, today, role=role, head_ref=head_ref, donated=donated)

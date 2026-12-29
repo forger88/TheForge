@@ -24,6 +24,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bootstrap  # noqa: E402
 
 
+_REPORT_DIR = tempfile.TemporaryDirectory()
+
+
+def setUpModule() -> None:
+    """Keep every test's `bootstrap.main()` call from writing a report into the real checkout."""
+    patcher = mock.patch.object(bootstrap, "REPORT", Path(_REPORT_DIR.name) / "unused-report.md")
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+    unittest.addModuleCleanup(_REPORT_DIR.cleanup)
+
+
 def _http_error(path: str, code: int, message: str | None = None) -> urllib.error.HTTPError:
     """An HTTPError with a real, readable JSON body, for the cases that read one."""
     fp = io.BytesIO(json.dumps({"message": message}).encode()) if message is not None else None
@@ -738,6 +749,190 @@ class CheckTokenAllowBroadOptsOut(unittest.TestCase):
         bootstrap.check_token(gh, allow_broad=True)  # must not raise
 
 
+class ManualDispatchOnlyCheck(unittest.TestCase):
+    """The shipped always-on review-gate-check workflow is no offender; any other trigger still is."""
+
+    PR_TRIGGER = "on:\n  pull_request:\n    types: [opened]\n"
+
+    def offenders_for(self, files: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            for name, text in files.items():
+                (wf / name).write_text(text)
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                return bootstrap.manual_dispatch_only()
+            finally:
+                os.chdir(cwd)
+
+    def test_the_event_names_are_split_only_at_top_level_commas(self):
+        for text, expected in (
+            ("on: [pull_request, workflow_dispatch]\n", {"pull_request", "workflow_dispatch"}),
+            ("on: {pull_request: {types: [opened, synchronize]}, push: {branches: [a, b]}}\n", {"pull_request", "push"}),
+            ("on: {'push': {branches: [a, b]}, \"workflow_dispatch\": {}}  # pull_request\n", {"push", "workflow_dispatch"}),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(bootstrap.workflow_triggers(text), expected)
+
+    def test_the_shipped_review_gate_check_is_not_an_offender(self):
+        self.assertEqual(self.offenders_for({"review-gate-check.yml": self.PR_TRIGGER}), [])
+
+    def test_another_workflow_on_pull_request_is_still_an_offender(self):
+        self.assertEqual(
+            self.offenders_for({"review-gate-check.yml": self.PR_TRIGGER, "build.yml": self.PR_TRIGGER}),
+            [str(Path(".github/workflows/build.yml"))],
+        )
+
+    def test_every_trigger_is_reported_in_a_workflow_that_sorts_after_the_exempt_file(self):
+        for trigger in ("push", "pull_request", "pull_request_target", "schedule", "workflow_run"):
+            with self.subTest(trigger=trigger):
+                self.assertEqual(
+                    self.offenders_for(
+                        {"review-gate-check.yml": self.PR_TRIGGER, "zz.yml": f"on:\n  {trigger}:\n    x: 1\n"}
+                    ),
+                    [str(Path(".github/workflows/zz.yml"))],
+                )
+
+    def test_a_manual_dispatch_only_workflow_is_no_offender(self):
+        self.assertEqual(self.offenders_for({"zz.yml": "on:\n  workflow_dispatch:\n"}), [])
+
+    def test_the_exempt_set_is_exactly_the_review_gate_check(self):
+        self.assertEqual(bootstrap.ALWAYS_ON_WORKFLOWS, {"review-gate-check.yml": frozenset({"pull_request"})})
+
+    def checklist_for(self, files: dict[str, str]) -> str:
+        buf = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            wf = Path(tmp) / ".github" / "workflows"
+            wf.mkdir(parents=True)
+            for name, text in files.items():
+                (wf / name).write_text(text)
+            cwd = os.getcwd()
+            os.chdir(tmp)
+            try:
+                with mock.patch("sys.stdout", buf):
+                    bootstrap.print_checklist("owner/repo", {}, False)
+            finally:
+                os.chdir(cwd)
+        return buf.getvalue()
+
+    def test_checklist_line_is_unticked_with_the_offender_named(self):
+        out = self.checklist_for({"zz.yml": self.PR_TRIGGER})
+        self.assertIn(f"[ ] every workflow is manual-dispatch only{bootstrap.EXCEPTION_NOTE}: fix {Path('.github/workflows/zz.yml')}", out)
+        self.assertNotIn("[x] every workflow", out)
+
+    def test_checklist_line_is_ticked_when_there_is_no_offender(self):
+        out = self.checklist_for({"review-gate-check.yml": self.PR_TRIGGER})
+        self.assertIn(f"  [x] every workflow is manual-dispatch only{bootstrap.EXCEPTION_NOTE}\n", out)
+
+    def test_the_exemption_is_by_exact_file_name(self):
+        self.assertEqual(
+            self.offenders_for({"review-gate-check.yaml": self.PR_TRIGGER}),
+            [str(Path(".github/workflows/review-gate-check.yaml"))],
+        )
+
+    def test_a_push_trigger_in_the_review_gate_workflow_is_an_offender(self):
+        for name, text in {
+            "block": "on:\n  pull_request:\n  push:\n    branches: [main]\n",
+            "list": "on: [pull_request, push]\n",
+            "scalar": "on: push\n",
+            "target": "on:\n  pull_request_target:\n",
+        }.items():
+            with self.subTest(form=name):
+                self.assertEqual(
+                    self.offenders_for({"review-gate-check.yml": text}),
+                    [str(Path(".github/workflows/review-gate-check.yml"))],
+                )
+
+    def test_every_trigger_form_of_pull_request_in_the_review_gate_workflow_is_allowed(self):
+        for text in ("on: pull_request\n", "on: [pull_request]\n", "on:\n  - pull_request\n", "on: {pull_request: {types: [opened]}}\n", "on: {pull_request: {types: [opened, synchronize]}}\n", "on:\n  'pull_request':\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.offenders_for({"review-gate-check.yml": text}), [])
+
+    def test_every_trigger_form_is_read_in_any_other_workflow(self):
+        for text in (
+            "on: push\n",
+            "on: [workflow_dispatch, push]\n",
+            "on:\n  - schedule\n",
+            "on: {workflow_run: {workflows: [x]}}\n",
+            "'on':\n  push:\n",
+            "on:\n  workflow_dispatch:\n  push:\n",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.offenders_for({"other.yml": text}), [str(Path(".github/workflows/other.yml"))])
+
+    def test_workflow_dispatch_alone_is_no_offender_in_any_form(self):
+        for text in ("on: workflow_dispatch\n", "on: [workflow_dispatch]\n", "on:\n  workflow_dispatch:  # manual\n", "on: workflow_dispatch  # not push\n", "on:\n  workflow_dispatch:\n  # push:\n", "on:\n  'workflow_dispatch':\n", "name: x\non:\n  workflow_dispatch:\n\njobs:\n  on:\n    push: 1\n"):
+            with self.subTest(text=text):
+                self.assertEqual(self.offenders_for({"other.yml": text}), [])
+
+    def test_the_printed_checklist_line_names_the_exception(self):
+        out = io.StringIO()
+        with mock.patch.object(bootstrap, "manual_dispatch_only", return_value=[]), mock.patch("sys.stdout", out):
+            bootstrap.print_checklist("owner/repo", {}, True)
+        self.assertIn("every workflow is manual-dispatch only, bar review-gate-check.yml on pull_request", out.getvalue())
+
+    def test_the_printed_checklist_line_lists_offenders_unticked(self):
+        out = io.StringIO()
+        with mock.patch.object(bootstrap, "manual_dispatch_only", return_value=["a.yml", "b.yml"]), mock.patch("sys.stdout", out):
+            bootstrap.print_checklist("owner/repo", {}, True)
+        self.assertIn(
+            "[ ] every workflow is manual-dispatch only, bar review-gate-check.yml on pull_request: fix a.yml, b.yml",
+            out.getvalue(),
+        )
+
+    def test_every_offending_workflow_is_reported_not_only_the_first(self):
+        self.assertEqual(
+            self.offenders_for({"a.yml": self.PR_TRIGGER, "b.yml": self.PR_TRIGGER}),
+            [str(Path(".github/workflows/a.yml")), str(Path(".github/workflows/b.yml"))],
+        )
+
+    def test_the_trigger_key_and_its_comments_are_read_in_every_shape(self):
+        for text, expected in (
+            ('"on":\n  push:\n', {"push"}),
+            ("on:\n  workflow_dispatch:\n# a note at column zero\n  push:\n", {"workflow_dispatch", "push"}),
+            ("on:\n  workflow_dispatch:\n\n  push:\n", {"workflow_dispatch", "push"}),
+            ("on:\n  - 'push'\n  - \"workflow_dispatch\"\n", {"push", "workflow_dispatch"}),
+            ("on:\n  - [push, workflow_dispatch]\n", {"push", "workflow_dispatch"}),
+            ("on: [workflow_dispatch, 'x#y', push]\n", {"workflow_dispatch", "x#y", "push"}),
+            ("# on: push\non:\n  workflow_dispatch: # push\n", {"workflow_dispatch"}),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(bootstrap.workflow_triggers(text), expected)
+
+    def test_a_key_that_merely_ends_in_on_or_is_nested_is_not_the_trigger_key(self):
+        for text, expected in (
+            ('jobs:\n  t:\n    with:\n      python-version: "3"\non:\n  workflow_dispatch:\n', {"workflow_dispatch"}),
+            ("jobs:\n  t:\n    with:\n      on: push\non:\n  workflow_dispatch:\n", {"workflow_dispatch"}),
+            ("version: 3\non: workflow_dispatch\n", {"workflow_dispatch"}),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(bootstrap.workflow_triggers(text), expected)
+
+    def test_an_empty_trigger_name_is_dropped(self):
+        for text in ("on: []\n", "on: {}\n", "on: ''\n"):
+            with self.subTest(text=text):
+                self.assertEqual(bootstrap.workflow_triggers(text), set())
+        self.assertEqual(bootstrap.workflow_triggers("on: [workflow_dispatch, ]\n"), {"workflow_dispatch"})
+
+    def test_an_unindented_block_list_and_multi_line_flow_forms_are_read(self):
+        for text, expected in (
+            ("on:\n- push\n- workflow_dispatch\njobs:\n  t: {}\n", {"push", "workflow_dispatch"}),
+            ("on: [workflow_dispatch,\n  push]\njobs: {}\n", {"workflow_dispatch", "push"}),
+            ("on: {workflow_dispatch: {},\n  push: {branches:\n    [main]}}\njobs: {}\n", {"workflow_dispatch", "push"}),
+            ("on: [\n  workflow_dispatch, # c\n  push,\n]\n", {"workflow_dispatch", "push"}),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(bootstrap.workflow_triggers(text), expected)
+
+    def test_a_multi_line_push_trigger_is_an_offender(self):
+        self.assertEqual(
+            self.offenders_for({"zz.yml": "on: {workflow_dispatch: {},\n  push: {branches: [main]}}\n"}),
+            [str(Path(".github/workflows/zz.yml"))],
+        )
+
+
 class MarkerTrackerTests(unittest.TestCase):
     def test_post_merge_finding_label_is_created(self):
         self.assertIn("post-merge-finding", bootstrap.LABELS)
@@ -747,6 +942,215 @@ class MarkerTrackerTests(unittest.TestCase):
         self.assertIn("## Run log", body)
         self.assertIn("| Findings |", body)
         self.assertNotIn("**Watermark:**", body)
+
+
+class SavesTheRunReport(unittest.TestCase):
+    """The guard tests: each must go red when the report write, its append, its redaction or its error capture is removed."""
+
+    TOKEN = "github_pat_secretvalue"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.answers = self.dir / ".copier-answers.yml"
+        self.answers.write_text("repo_owner: owner\nrepo_name: repo\n")
+        self.report = self.dir / "docs" / "bootstrap-report.md"
+        self.out = io.StringIO()
+
+    def run_main(self, argv: list[str], gh=None, print_token: bool = False, env_token: str | None = None) -> int:
+        def labels(_gh: object) -> None:
+            if print_token:
+                print(f"leaked {self.TOKEN}")
+
+        with (
+            mock.patch.object(sys, "argv", ["bootstrap.py", *argv]),
+            mock.patch.dict(os.environ, {"GITHUB_TOKEN": self.TOKEN if env_token is None else env_token}),
+            mock.patch.object(bootstrap, "ANSWERS", self.answers),
+            mock.patch.object(bootstrap, "VALUES", self.dir / "forge-values.yml"),
+            mock.patch.object(bootstrap, "REPORT", self.report),
+            mock.patch.object(bootstrap, "GitHub", gh or (lambda token, repo, dry_run: FakeGitHub(token))),
+            mock.patch.object(bootstrap, "ensure_labels", labels),
+            mock.patch.object(bootstrap, "ensure_trackers", lambda _gh, answers: {key: "1" for key in bootstrap.TRACKERS}),
+            mock.patch.object(bootstrap, "manual_dispatch_only", return_value=[]),
+            mock.patch("sys.stdout", self.out),
+        ):
+            return bootstrap.main()
+
+    def test_a_refused_token_under_from_copier_is_saved_and_still_exits_zero(self) -> None:
+        refused = lambda token, repo, dry_run: FakeGitHub(token, oauth_scopes="repo")  # noqa: E731
+        self.assertEqual(self.run_main(["--from-copier"], refused), 0)
+        saved = self.report.read_text()
+        self.assertIn("Skipping bootstrap's GitHub steps", saved)
+        self.assertIn("Exit: 0", saved)
+        self.assertIn("--from-copier", saved)
+        self.assertIn(f"Saved this run's report to {self.report}", self.out.getvalue())
+
+    def test_a_second_run_appends_and_leaves_the_first_section_alone(self) -> None:
+        self.run_main(["--from-copier"])
+        first = self.report.read_text()
+        self.run_main([])
+        second = self.report.read_text()
+        self.assertTrue(second.startswith(first))
+        self.assertEqual(second.count("\n## "), 2)
+        self.assertEqual(second.count("# Bootstrap run report"), 1)
+
+    def test_a_hand_run_refusal_is_recorded_and_still_raises_the_same_exit(self) -> None:
+        refused = lambda token, repo, dry_run: FakeGitHub(token, oauth_scopes="repo")  # noqa: E731
+        with self.assertRaises(SystemExit) as cm:
+            self.run_main([], refused)
+        message = cm.exception.code
+        self.assertIsInstance(message, str)
+        saved = self.report.read_text()
+        self.assertIn(message, saved)
+        self.assertIn("Exit: 1", saved)
+
+    def test_an_unexpected_exception_is_recorded_and_still_raised(self) -> None:
+        with mock.patch.object(bootstrap, "check_token", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError):
+            self.run_main([])
+        self.assertIn("RuntimeError: boom", self.report.read_text())
+
+    def test_the_token_value_never_reaches_the_file(self) -> None:
+        self.run_main([], print_token=True)
+        saved = self.report.read_text()
+        self.assertNotIn("secretvalue", saved)
+        self.assertIn("leaked <redacted>", saved)
+
+    def test_a_token_ending_in_cr_or_newline_never_reaches_the_file_through_an_exception(self) -> None:
+        for tail in ("\r", "\n", "\r\n"):
+            with self.subTest(tail=tail):
+                token = self.TOKEN + tail
+                error = ValueError(f"Invalid header value {('Bearer ' + token).encode()!r}")
+                with mock.patch.object(bootstrap, "check_token", side_effect=error), self.assertRaises(ValueError):
+                    self.run_main([], env_token=token)
+                saved = self.report.read_text()
+                self.assertIn("ValueError: Invalid header value", saved)
+                self.assertNotIn("secretvalue", saved)
+                self.report.unlink()
+
+    def test_a_token_ending_in_cr_or_newline_never_reaches_the_file_through_a_system_exit_note(self) -> None:
+        for tail in ("\r", "\n"):
+            with self.subTest(tail=tail):
+                token = self.TOKEN + tail
+                with mock.patch.object(bootstrap, "check_token", side_effect=SystemExit(f"failed with {token!r}")), self.assertRaises(SystemExit):
+                    self.run_main([], env_token=token)
+                saved = self.report.read_text()
+                self.assertIn("failed with", saved)
+                self.assertNotIn("secretvalue", saved)
+                self.report.unlink()
+
+    def test_a_token_with_a_trailing_cr_or_newline_is_stripped_before_use(self) -> None:
+        for tail in ("\r", "\n"):
+            with self.subTest(tail=tail):
+                seen: list[str | None] = []
+
+                def gh(token, repo, dry_run, seen=seen):
+                    seen.append(token)
+                    return FakeGitHub(token)
+
+                self.assertEqual(self.run_main([], gh, print_token=True, env_token=self.TOKEN + tail), 0)
+                self.assertEqual(seen, [self.TOKEN])
+                self.assertNotIn("secretvalue", self.report.read_text())
+                self.report.unlink()
+
+    def test_a_token_with_a_control_character_inside_is_refused_without_quoting_it(self) -> None:
+        for token in ("github_pat_secret\rvalue", "github_pat_secret\x07value", "github_pat_secret value", "github_pat_secret\u00e9value"):
+            with self.subTest(token=token):
+                self.assertEqual(self.run_main(["--from-copier"], env_token=token), 0)
+                saved = self.report.read_text()
+                self.assertIn("GITHUB_TOKEN contains", saved)
+                self.assertNotIn("secret", saved)
+                self.report.unlink()
+
+    def test_the_refusal_never_prints_the_token_to_the_terminal(self) -> None:
+        # The saved report redacts the token anyway, so only the captured terminal output and the exit message can catch a quoting refusal.
+        for token in ("github_pat_secret\rvalue", "github_pat_secret\x07value", "github_pat_secret value", "github_pat_secret\u00e9value"):
+            with self.subTest(token=token):
+                forms = (token, token.strip(), repr(token), repr(token)[1:-1], "secret")
+                self.out = io.StringIO()
+                self.assertEqual(self.run_main(["--from-copier"], env_token=token), 0)
+                terminal = self.out.getvalue()
+                self.assertIn("GITHUB_TOKEN contains", terminal)
+                for form in forms:
+                    self.assertNotIn(form, terminal)
+                self.report.unlink()
+                with self.assertRaises(SystemExit) as raised:
+                    self.run_main([], env_token=token)
+                exit_message = str(raised.exception.code)
+                self.assertIn("GITHUB_TOKEN contains", exit_message)
+                for form in forms:
+                    self.assertNotIn(form, exit_message)
+                self.report.unlink()
+
+    def test_the_repr_escaped_form_of_a_token_is_redacted_too(self) -> None:
+        token = "github_pat_secret\rvalue"
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": token}), mock.patch.object(bootstrap, "REPORT", self.report):
+            bootstrap.save_report("", 1, f"ValueError: {token!r}\n")
+        saved = self.report.read_text()
+        self.assertNotIn("secret", saved)
+        self.assertIn("<redacted>", saved)
+
+    def test_a_run_with_no_token_set_leaves_the_report_unredacted(self) -> None:
+        for blank in ("", "  \n"):
+            with self.subTest(blank=blank):
+                with mock.patch.dict(os.environ, {"GITHUB_TOKEN": blank}), mock.patch.object(bootstrap, "REPORT", self.report):
+                    bootstrap.save_report("plain output", 0, "")
+                saved = self.report.read_text()
+                self.assertIn("plain output", saved)
+                self.assertNotIn("<redacted>", saved)
+                self.report.unlink()
+
+    def test_a_dry_run_writes_no_report(self) -> None:
+        self.run_main(["--dry-run"])
+        self.assertFalse(self.report.exists())
+
+    def test_a_run_outside_a_project_writes_no_report(self) -> None:
+        self.answers.unlink()
+        with self.assertRaises(SystemExit):
+            self.run_main([])
+        self.assertFalse(self.report.exists())
+
+    def test_a_run_with_no_flags_says_so_in_its_heading(self) -> None:
+        self.run_main([])
+        saved = self.report.read_text()
+        self.assertTrue(saved.startswith("# Bootstrap run report\n"))
+        self.assertIn("bootstrap.py no flags\n", saved)
+
+    def test_an_exit_code_and_a_bare_exit_are_recorded_as_they_are(self) -> None:
+        for exit_arg, expected in ((3, 3), (None, None)):
+            with self.subTest(exit_arg=exit_arg):
+                self.report.unlink(missing_ok=True)
+                with mock.patch.object(bootstrap, "_run", side_effect=SystemExit(exit_arg)), self.assertRaises(SystemExit) as cm:
+                    self.run_main([])
+                self.assertEqual(cm.exception.code, expected)
+                self.assertIn(f"Exit: {expected or 0}\n", self.report.read_text())
+
+    def test_an_interrupt_is_recorded_with_its_real_exit_code_and_still_raised(self) -> None:
+        for error, expected in ((KeyboardInterrupt(), 130), (GeneratorExit("stop"), 1)):
+            with self.subTest(error=type(error).__name__):
+                self.report.unlink(missing_ok=True)
+                with mock.patch.object(bootstrap, "_run", side_effect=error), self.assertRaises(type(error)):
+                    self.run_main([])
+                saved = self.report.read_text()
+                self.assertIn(f"Exit: {expected}\n", saved)
+                self.assertIn(type(error).__name__, saved)
+
+    def test_a_non_zero_return_is_recorded_and_returned(self) -> None:
+        with mock.patch.object(bootstrap, "_run", return_value=2):
+            self.assertEqual(self.run_main(["--refresh-manifest"]), 2)
+        self.assertIn("Exit: 2\n", self.report.read_text())
+
+    def test_a_run_that_only_finds_the_values_file_still_saves_its_report(self) -> None:
+        self.answers.unlink()
+        (self.dir / "forge-values.yml").write_text("role: 'sideways'\n")
+        self.assertEqual(self.run_main(["--from-copier"]), 0)
+        self.assertIn("Skipping bootstrap", self.report.read_text())
+
+    def test_an_unwritable_report_path_warns_and_still_exits_zero(self) -> None:
+        (self.dir / "docs").write_text("a file, not a directory")
+        self.assertEqual(self.run_main(["--from-copier"]), 0)
+        self.assertIn("Could not save this run's report", self.out.getvalue())
+        self.assertNotIn("Saved this run's report", self.out.getvalue())
 
 
 if __name__ == "__main__":

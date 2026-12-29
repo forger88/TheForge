@@ -19,7 +19,7 @@ from render_diagrams import (  # noqa: E402
     render_mermaid,
     render_svg_to_png,
 )
-from render_diagrams import _run  # noqa: E402
+from render_diagrams import _external_image_refs, _run  # noqa: E402
 
 # A font already present on the filesystem of any environment that can run
 # these tests (the one this repository's own font-matching tooling targets
@@ -177,6 +177,117 @@ class RenderD2OverridesTests(unittest.TestCase):
         self.assertNotIn("--layout=dagre", argv)
 
 
+_REMOTE_SVG = '<svg><image href="https://example.invalid/icon.png"/></svg>'
+
+
+class RenderD2ExternalImageTests(unittest.TestCase):
+    def test_bundling_is_off_for_no_overrides_and_every_override_key(self):
+        for overrides in (
+            None,
+            {"layout": "elk"},
+            {"theme": 3},
+            {"pad": 9},
+            {"scale": 2},
+            {"layout": "elk", "theme": 3, "pad": 9, "scale": 2},
+        ):
+            with self.subTest(overrides=overrides):
+                self.assertIn("--bundle=false", _captured_argv(overrides))
+
+    def test_the_scan_finds_external_references_and_skips_local_ones(self):
+        svg = (
+            '<svg><image href="https://example.invalid/a.png"/>'
+            '<use xlink:href="//example.invalid/b.svg"/>'
+            "<image src='http://example.invalid/c.png'/>"
+            '<style>.x{background:url("https://example.invalid/d.png")}</style>'
+            '<use href="#local"/><image href="data:image/png;base64,AAAA"/>'
+            "<style>.y{fill:url(#grad)}</style>"
+            '<a href="https://example.invalid/page" xlink:href="https://example.invalid/page">'
+            "<rect/></a></svg>"
+        )
+        self.assertEqual(
+            [
+                "https://example.invalid/a.png",
+                "//example.invalid/b.svg",
+                "http://example.invalid/c.png",
+                "https://example.invalid/d.png",
+            ],
+            _external_image_refs(svg),
+        )
+
+    @unittest.skipUnless(shutil.which("d2"), "d2 is not on PATH")
+    def test_a_shape_link_is_not_an_external_image(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            destination = Path(temporary_directory) / "diagram.png"
+            render_d2("a: {link: https://example.invalid/page}\n", destination)
+            self.assertTrue(destination.read_bytes().startswith(b"\x89PNG"))
+
+    def test_an_svg_with_an_external_image_is_refused_before_rasterizing(self):
+        def fake_run(command):
+            Path(command[-1]).write_text(_REMOTE_SVG, encoding="utf-8")
+            return mock.Mock()
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            destination = Path(temporary_directory) / "diagram.png"
+            with (
+                mock.patch("render_diagrams._run", side_effect=fake_run),
+                mock.patch("render_diagrams.vlc.svg_to_png") as rasterize,
+            ):
+                with self.assertRaises(BuildError) as context:
+                    render_d2("a -> b", destination)
+            self.assertIn("https://example.invalid/icon.png", str(context.exception))
+            rasterize.assert_not_called()
+            self.assertEqual([], list(Path(temporary_directory).iterdir()))
+
+    def test_the_refusal_names_a_data_uri_not_a_local_path(self):
+        """A relative path never works: d2 resolves it from its temporary render directory."""
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            svg = Path(temporary_directory) / "a.svg"
+            svg.write_text(_REMOTE_SVG, encoding="utf-8")
+            with self.assertRaises(BuildError) as context:
+                render_svg_to_png(svg, Path(temporary_directory) / "a.png")
+        self.assertIn("data: URI", str(context.exception))
+        self.assertNotIn("local file", str(context.exception))
+
+    def test_the_build_guide_names_a_data_uri_not_a_local_path(self):
+        guide = (TOOLS_DIR.parent / "development" / "documentation-build.md.jinja").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("embed the image as a `data:` URI", guide)
+        self.assertNotIn("local file path", guide)
+
+
+class RenderSvgToPngExternalImageTests(unittest.TestCase):
+    def test_an_svg_with_an_external_image_is_refused_before_the_rasterizer_runs(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            svg = Path(temporary_directory) / "a.svg"
+            svg.write_text(_REMOTE_SVG, encoding="utf-8")
+            with mock.patch("render_diagrams.vlc.svg_to_png") as rasterize:
+                with self.assertRaises(BuildError):
+                    render_svg_to_png(svg, Path(temporary_directory) / "a.png")
+            rasterize.assert_not_called()
+
+    def test_a_mermaid_svg_with_an_external_image_is_refused_too(self):
+        def fake_run(command):
+            Path(command[command.index("-o") + 1]).write_text(_REMOTE_SVG, encoding="utf-8")
+            return mock.Mock()
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            chromium = Path(temporary_directory) / "chrome"
+            chromium.write_text("", encoding="utf-8")
+            destination = Path(temporary_directory) / "diagram.png"
+            with (
+                mock.patch("render_diagrams._run", side_effect=fake_run),
+                mock.patch("render_diagrams.vlc.svg_to_png") as rasterize,
+            ):
+                with self.assertRaises(BuildError) as context:
+                    render_mermaid(
+                        "flowchart TD\n    A --> B", destination, chromium_executable=str(chromium)
+                    )
+            self.assertIn("https://example.invalid/icon.png", str(context.exception))
+            rasterize.assert_not_called()
+            self.assertEqual(["chrome"], [p.name for p in Path(temporary_directory).iterdir()])
+
+
 class RunHelperTests(unittest.TestCase):
     def test_a_command_not_on_path_raises_build_error(self):
         with self.assertRaises(BuildError):
@@ -269,6 +380,37 @@ class RenderD2RealBinaryTests(unittest.TestCase):
             destination = Path(temporary_directory) / "diagram.png"
             render_d2("browser -> api: upload", destination)
             self.assertTrue(destination.is_file())
+            self.assertTrue(destination.read_bytes().startswith(b"\x89PNG"))
+
+
+_NO_NETWORK_ENV = {
+    "HTTP_PROXY": "http://127.0.0.1:9",
+    "HTTPS_PROXY": "http://127.0.0.1:9",
+    "http_proxy": "http://127.0.0.1:9",
+    "https_proxy": "http://127.0.0.1:9",
+}
+_REMOTE_ICON_D2 = "a: {icon: https://example.invalid/icon.png}\n"
+
+
+@unittest.skipUnless(shutil.which("d2"), "d2 is not on PATH")
+class RenderD2RealBinaryExternalImageTests(unittest.TestCase):
+    def test_a_remote_icon_is_refused_without_d2_fetching_it(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            destination = Path(temporary_directory) / "diagram.png"
+            with mock.patch.dict("os.environ", _NO_NETWORK_ENV):
+                with self.assertRaises(BuildError) as context:
+                    render_d2(_REMOTE_ICON_D2, destination)
+        self.assertIn("external images", str(context.exception))
+        self.assertNotIn("failed to bundle", str(context.exception))
+
+    def test_a_data_uri_icon_still_renders(self):
+        pixel = (
+            "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4"
+            "nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            destination = Path(temporary_directory) / "diagram.png"
+            render_d2(f"a: {{icon: {pixel}}}\n", destination)
             self.assertTrue(destination.read_bytes().startswith(b"\x89PNG"))
 
 

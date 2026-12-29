@@ -14,8 +14,16 @@
 # title/body/commits/identities scan gets none (see the comment where $dir
 # is created, below).
 #
-# Usage: scripts/check-merge-text.sh <pr-number> [--message-file FILE]
+# Usage: scripts/check-merge-text.sh <pr-number> [--message-file FILE] [--write-message FILE]
 #        scripts/check-merge-text.sh <pr-number> --verify-merged [--message-file FILE] [--head-sha SHA]
+#
+# --write-message FILE writes the exact message the scan checked to FILE, once
+# every check has passed: the --message-file text, or the reconstructed title
+# plus body, normalised the way --verify-merged compares it. Merge with that
+# file's bytes (first line the title, line 3 onward the message), never a
+# hand copy of the printed text. Any older file at FILE is removed before the
+# first network call, so a failed run leaves nothing to merge with. It does not
+# combine with --verify-merged.
 #
 # --verify-merged runs after the merge: it reads the squash commit actually
 # written to the base branch and fails unless its message equals the one the
@@ -65,8 +73,8 @@
 # script cannot see before merging -- see CLAUDE.md for why that is accepted.
 #
 # It also runs the PR-time review guards (check_review_gate.py, and
-# check_sdlc_wording_hold.py / check_forge_sync_trust_record.py when their
-# trigger files change); see the comment where they run, below.
+# check_forge_sync_pr.py, the forge-sync trust, SDLC-hold and integrator-steps
+# checks, when `_commit` changes); see the comment where they run, below.
 set -euo pipefail
 
 # A git call below (the repo_dir `git init`, or check-denylist.sh's own
@@ -89,12 +97,17 @@ case "$pr" in
 esac
 shift
 message_file=""
+write_message=""
 verify_merged_mode=0
 expect_head_sha=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --message-file)
       message_file="${2:?usage: check-merge-text.sh <pr-number> [--message-file FILE]}"
+      shift 2
+      ;;
+    --write-message)
+      write_message="${2:?usage: check-merge-text.sh <pr-number> [--write-message FILE]}"
       shift 2
       ;;
     --verify-merged)
@@ -115,10 +128,24 @@ if [ -n "$expect_head_sha" ] && [ "$verify_merged_mode" -ne 1 ]; then
   echo "check-merge-text: --head-sha only applies with --verify-merged." >&2
   exit 2
 fi
+if [ -n "$write_message" ] && [ "$verify_merged_mode" -eq 1 ]; then
+  echo "check-merge-text: --write-message does not apply with --verify-merged." >&2
+  exit 2
+fi
+if [ -n "$write_message" ] && [ -d "$write_message" ]; then
+  echo "check-merge-text: --write-message target '$write_message' is a directory." >&2
+  exit 2
+fi
+if [ -n "$write_message" ] && [ -n "$message_file" ] && [ "$write_message" -ef "$message_file" ]; then
+  echo "check-merge-text: --write-message and --message-file name the same file; write to a different path." >&2
+  exit 2
+fi
 if [ -n "$message_file" ] && [ ! -f "$message_file" ]; then
   echo "check-merge-text: no such message file '$message_file'." >&2
   exit 2
 fi
+# A file left by an earlier or failed run must never be mistaken for this scan's message.
+[ -z "$write_message" ] || rm -f -- "$write_message"
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=denylist-path.sh
 . "$here/denylist-path.sh"
@@ -769,9 +796,10 @@ fetch_or_empty() {
   fi
 }
 
-# The SDLC hold check and the forge-sync trust record both trigger off
-# .copier-answers.yml, since every sync touches it; the lifecycle doc's
-# own presence in the PR's file list is not the trigger (see above).
+# The forge-sync guards (trust record, SDLC wording hold, integrator steps) all trigger off
+# .copier-answers.yml, since every sync touches it; the lifecycle doc's own presence in the PR's file
+# list is not the trigger. check_forge_sync_pr.py runs all three and decides from the answers files
+# whether `_commit` moved; a clone failure or unresolvable `_commit` fails it closed.
 answers_status="$(pr_file_status .copier-answers.yml)"
 if [ -n "$answers_status" ]; then
   if [ "$answers_status" = "added" ]; then
@@ -780,60 +808,11 @@ if [ -n "$answers_status" ]; then
     fetch_pr_version "$base_sha" .copier-answers.yml "$dir/answers_old.yml"
   fi
   fetch_pr_version "$head_sha" .copier-answers.yml "$dir/answers_new.yml"
-  python3 "$here/check_forge_sync_trust_record.py" "$dir/body" "$dir/answers_old.yml" "$dir/answers_new.yml" \
-    || guard_failed "forge-sync trust record"
-
   fetch_or_empty "$base_sha" docs/software-development-lifecycle.md "$dir/sdlc_old.md"
   fetch_or_empty "$head_sha" docs/software-development-lifecycle.md "$dir/sdlc_new.md"
-
-  old_commit="$(python3 -c "import sys; sys.path.insert(0,'$here'); import bootstrap; print(bootstrap.parse_answers(open(sys.argv[1]).read()).get('_commit') or '')" "$dir/answers_old.yml")"
-  new_commit="$(python3 -c "import sys; sys.path.insert(0,'$here'); import bootstrap; print(bootstrap.parse_answers(open(sys.argv[1]).read()).get('_commit') or '')" "$dir/answers_new.yml")"
-  # Read from BASE, never head: a sync PR's own head answers file is
-  # attacker-controlled, and pointing _src_path elsewhere there must not
-  # change what this check verifies against.
-  src_path="$(python3 -c "import sys; sys.path.insert(0,'$here'); import bootstrap; print(bootstrap.parse_answers(open(sys.argv[1]).read()).get('_src_path') or '')" "$dir/answers_old.yml")"
-
-  if [ -n "$old_commit" ] && [ -n "$new_commit" ] && [ "$old_commit" != "$new_commit" ]; then
-    if [ -z "$src_path" ]; then
-      echo "check-merge-text: .copier-answers.yml has no _src_path; cannot verify the SDLC hold for PR $pr." >&2
-      exit 1
-    fi
-    case "$old_commit" in -*) echo "check-merge-text: _commit (old) begins with '-': $old_commit" >&2; exit 1 ;; esac
-    case "$new_commit" in -*) echo "check-merge-text: _commit (new) begins with '-': $new_commit" >&2; exit 1 ;; esac
-    # A clone/fetch failure here fails the scan (set -e), not a silent
-    # skip: a private _src_path this environment cannot reach is an open
-    # gap (docs/security/threat-model.md, §8), not something papered over.
-    src_url="$(python3 -c "import sys; sys.path.insert(0,'$here'); from _git_subprocess import source_url; print(source_url(sys.argv[1]))" "$src_path")"
-    rm -rf "$dir/upstream-clone"
-    git clone --quiet -- "$src_url" "$dir/upstream-clone"
-    # Each commit must resolve -- an unresolvable rev fails closed, distinct
-    # from a doc legitimately absent at a resolvable commit (below).
-    git -C "$dir/upstream-clone" rev-parse --verify --quiet --end-of-options "$old_commit^{commit}" > /dev/null
-    git -C "$dir/upstream-clone" rev-parse --verify --quiet --end-of-options "$new_commit^{commit}" > /dev/null
-    git -C "$dir/upstream-clone" show --end-of-options "$old_commit:template/docs/software-development-lifecycle.md" > "$dir/sdlc_upstream_old.md" 2>/dev/null || : > "$dir/sdlc_upstream_old.md"
-    git -C "$dir/upstream-clone" show --end-of-options "$new_commit:template/docs/software-development-lifecycle.md" > "$dir/sdlc_upstream_new.md" 2>/dev/null || : > "$dir/sdlc_upstream_new.md"
-  else
-    : > "$dir/sdlc_upstream_old.md"
-    : > "$dir/sdlc_upstream_new.md"
-  fi
-
-  python3 "$here/check_sdlc_wording_hold.py" "$dir/body" "$dir/answers_old.yml" "$dir/answers_new.yml" \
-    "$dir/sdlc_old.md" "$dir/sdlc_new.md" "$dir/sdlc_upstream_old.md" "$dir/sdlc_upstream_new.md" \
-    || guard_failed "SDLC wording hold"
-
-  # Same trigger and the same clone as the SDLC-hold check above (when one
-  # was made: a project with no _src_path reachable here never reaches this
-  # line, and there's nothing to check either). check_integrator_steps.py
-  # reads docs/release-notes.md and any docs/release-notes/*.integrator-steps.json
-  # sidecar from the clone's own root, never a subdir -- release notes
-  # describe changes to TheForge itself, not the seed a generated project
-  # receives.
-  if [ -n "$old_commit" ] && [ -n "$new_commit" ] && [ "$old_commit" != "$new_commit" ] \
-      && [ -f "$here/check_integrator_steps.py" ]; then
-    python3 "$here/check_integrator_steps.py" --template "$dir/upstream-clone" --old "$old_commit" --new "$new_commit" \
-      --pr-body "$dir/body" \
-      || guard_failed "integrator steps"
-  fi
+  python3 "$here/check_forge_sync_pr.py" --body "$dir/body" --old-answers "$dir/answers_old.yml" --new-answers "$dir/answers_new.yml" \
+    --old-sdlc "$dir/sdlc_old.md" --new-sdlc "$dir/sdlc_new.md" \
+    || guard_failed "forge-sync PR"
 fi
 
 (cd "$dir" && "$here/check-no-issue-refs.sh" --warn title body commits identities squash-scanned)
@@ -849,6 +828,14 @@ if [ "$recheck_sha" != "$head_sha" ]; then
   exit 1
 fi
 
+if [ -n "$write_message" ]; then
+  # The scanned $dir/squash itself, never a second build of title and body.
+  normalise_message "$dir/squash" > "$dir/squash-written"
+  mv -- "$dir/squash-written" "$write_message" 2>/dev/null || cp -- "$dir/squash-written" "$write_message" \
+    || { echo "check-merge-text: could not write '$write_message'." >&2; exit 1; }
+  message_file="$write_message"
+fi
+
 echo "check-merge-text: PR $pr's merge text and commit identities are clean."
 # Everything above was fetched and scanned at head commit $head_sha; a push
 # to the PR between this scan and the merge changes what actually lands,
@@ -859,7 +846,11 @@ echo "check-merge-text: PR $pr's merge text and commit identities are clean."
 # first if the head commit has moved.
 echo "Scanned at head commit $head_sha -- pin the merge to it (e.g. 'gh pr merge $pr --match-head-commit $head_sha ...'), or re-run this script first if the PR's head has moved since."
 echo "After merging, verify the landed message: scripts/check-merge-text.sh $pr --verify-merged${message_file:+ --message-file '$message_file'} --head-sha $head_sha"
-if [ -n "$message_file" ]; then
+if [ -n "$write_message" ]; then
+  echo "Wrote the scanned message to '$write_message'. Merge with exactly that file: commit_title is its first line" \
+       "(head -n 1), commit_message is everything from line 3 (tail -n +3), through" \
+       "gh api -X PUT repos/<owner>/<repo>/pulls/$pr/merge with sha pinned to $head_sha. Message:"
+elif [ -n "$message_file" ]; then
   echo "This is the exact message from '$message_file', already scanned above -- merge with it unchanged:"
 else
   echo "This script guessed the merge message as the title plus the body; merge through the API with" \

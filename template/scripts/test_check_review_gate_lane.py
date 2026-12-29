@@ -39,6 +39,10 @@ class LaneField(unittest.TestCase):
         earlier = {8: pr("ccc3", "ddd4", lane_of=5), 9: "<!-- closed without merging -->\n" + pr("eee5", "fff6", lane_of=5)}
         self.assertEqual(gate.lane_chain(mine, earlier), [8])
 
+    def test_named_rows_reads_a_hyphenated_id(self) -> None:
+        """Guard: red if the lane's row reader stopped following the gate's ID pattern."""
+        self.assertEqual(lane._named_rows("Security docs: rows T-API-7, T3a matched — still true\n\nEvidence: x"), {"T-API-7", "T3a"})
+
     def test_lane_original_reads_every_digit(self) -> None:
         self.assertEqual(gate.lane_original(f"Lane: small-fix of #{1234}\n"), 1234)
 
@@ -137,6 +141,11 @@ class LaneConditions(unittest.TestCase):
         original = ["template/scripts/thing.py", "docs/x.md"]
         paths = ["scripts/thing.py", "scripts/test_thing.py", "docs/forge-overrides.md"]
         self.assertEqual(lane.lane_footprint_failures(paths, original, ""), [])
+
+    def test_a_templated_name_original_admits_its_test(self) -> None:
+        """Guard: red if the test-stem were read from the raw templated name, refusing the original's own test."""
+        original = ["template/scripts/{% if flag == 'on' %}thing.py{% endif %}"]
+        self.assertEqual(lane.lane_footprint_failures(["scripts/test_thing.py"], original, ""), [])
 
     def test_footprint_rejects_a_file_the_original_did_not_touch(self) -> None:
         self.assertEqual(len(lane.lane_footprint_failures(["scripts/other.py"], ["scripts/thing.py"], "")), 1)

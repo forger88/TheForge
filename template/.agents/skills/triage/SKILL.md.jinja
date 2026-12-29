@@ -71,6 +71,12 @@ of these apply — otherwise it goes to `ready-for-build`:
    boundary; data newly stored, logged, exported or shown to another
    user; file handling; or a control `docs/security/threat-model.md` or
    another `docs/security/` doc names.
+6. It makes a non-trivial user-interface change: it adds, removes, moves
+   or regroups a control, column, panel, menu, dialog, screen or step of
+   a flow, or changes how an existing surface's controls are laid out or
+   styled as a set. A change to copy, colour, spacing or an icon inside
+   an existing component, or a fix restoring a surface's intended look,
+   is trivial and does not meet this.
 
 On any doubt, route to `ready-for-structure`: a spurious design pass is
 cheap, and the structural debt a wrong guess leaves behind is not. See
@@ -117,6 +123,7 @@ When handed an issue that `docs/agents/triage-labels.md` ("State labels") says n
      3. It needs a new seam or adapter — for example to isolate a raw third-party interface, or add a new Protocol or port.
      4. Two or more structurally different implementations would look the same from outside, especially where nearby code shows this has broken before (a hazard note).
      5. It touches the security surface: a new or changed endpoint, command, message type or other input path; an authentication, authorisation or permission check; secrets or credentials; a new external call or trust boundary; data newly stored, logged, exported or shown to another user; file handling; or a control `docs/security/threat-model.md` or another `docs/security/` doc names.
+     6. It makes a non-trivial user-interface change: it adds, removes, moves or regroups a control, column, panel, menu, dialog, screen or step of a flow, or changes how an existing surface's controls are laid out or styled as a set; a change to copy, colour, spacing or an icon inside an existing component, or a fix restoring a surface's intended look, is trivial and does not meet this.
 
      On any doubt, route to `ready-for-structure` (`docs/agents/triage-labels.md` has the full rationale): a spurious design pass is cheap, and the structural debt a wrong guess leaves behind is not.
      A post-merge finding is fixed in the project that found it, with no "blocked by" edge on upstream work (`.forge/post-merge-review.md`, "A finding is fixed where it was found").

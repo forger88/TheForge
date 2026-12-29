@@ -424,7 +424,8 @@ tracked somewhere.
    document and the ADR files: invariants, a module map, a build-vs-buy
    line per new module, a threat-model delta, and one section per
    implementation slice with its interface, seam, guard test, file scope
-   and blocking edges.
+   and blocking edges, and, for a non-trivial user-interface change, a UI
+   design of the whole surface it changes.
 6. **Ticket it and queue it.** On the owner's word, the coordinator
    arranges for each slice to become a ticket, with the post-merge review
    ticket and the stage 8 architecture pass ticket filed behind them. The
@@ -436,7 +437,8 @@ tracked somewhere.
    user and operator guides and the security docs carry the feature.
 8. **Architecture pass.** Once the post-merge review has covered the
    feature's PRs, a design-tier agent that did not build the feature
-   reviews the files it touched as a whole, and triages every finding.
+   reviews the files it touched as a whole, including any user interface it
+   built, and triages every finding.
 
 - **SDLC-025**: Every new feature passes through stages 1 to 8 in order,
   and its issue's pipeline checklist records each stage as it completes
@@ -446,6 +448,19 @@ tracked somewhere.
   skips stages 5 and 8, and its own issue becomes its build ticket.
 - **SDLC-026**: The stage 3 design comment includes a security section,
   and the stage 5 design doc carries a threat-model delta.
+- **SDLC-126**: A change that makes a non-trivial change to a user
+  interface, as the routing criteria define it, has that interface
+  designed before it is built, with a well-defined UI design skill,
+  against the whole surface it changes rather than only its own part. In
+  the feature pipeline that design is part of stage 5, and a mock-up of
+  the whole affected surface goes to the repo owner as a product decision
+  before the design doc merges, unless one cannot be produced, in which
+  case the design records why. Work that skips the pipeline gets the same
+  design in its design-exit pass. Each build that makes such a change
+  checks the running interface against its design before it merges, and
+  the feature's architecture pass checks the built interface again for
+  drift and quality problems; a check that cannot run is recorded as a
+  finding, never skipped silently.
 - **SDLC-027**: The stage 5 design doc names, for every new module, the
   library adopted or the libraries considered and why each was rejected.
 - **SDLC-028**: One design-doc slice becomes one ticket, split only along
@@ -701,8 +716,9 @@ Each floor lives in its suite's own test configuration, so it applies
 identically wherever that suite runs under coverage, in CI and in the
 local full-suite stand-in.
 
-CI minutes are kept deliberately low. Every check workflow runs on manual
-dispatch only, and only the Main Health thread dispatches them.
+CI minutes are kept deliberately low. Every check workflow except the
+review-gate check runs on manual dispatch only, and only the Main Health
+thread dispatches them; the review-gate check runs on each pull request.
 
 - **SDLC-049**: Behaviour is built test-first, through the seam a caller
   uses.

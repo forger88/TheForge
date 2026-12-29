@@ -5,8 +5,9 @@ Its procedure is `.agents/skills/watch-main-ci/SKILL.md`; this file states what 
 
 ## What it watches
 
-- **The scheduled CI pass.** CI workflows run on manual dispatch only, to save CI minutes, and the thread dispatches the full pass on `main` on a fixed schedule (twice a day by default), only when something has merged since the last pass.
-- **A local full-suite stand-in.** Between passes `main` has no CI signal, so the thread runs the full suite locally on its own schedule and records the result as a comment on the local full-suite evidence tracker, plus per-check and aggregate commit statuses wherever the token may write them (some sandboxed GitHub proxies refuse; the tracker comment is the record every environment can produce).
+- **The scheduled CI pass.** CI workflows run on manual dispatch only, to save CI minutes, except `review-gate-check.yml`, which runs on every pull request because it reads only the PR's body and changed-file list, and the thread dispatches the full pass on `main` on a fixed schedule (twice a day by default), only when something has merged since the last pass.
+  A project whose `ci_mode` answer is `local` has no scheduled CI pass (`.forge/ci-and-checks.md`).
+- **A local full-suite stand-in.** Between scheduled CI passes (or throughout, where the project runs none) `main` has no CI signal, so the thread runs the full suite locally on its own schedule and records the result as a comment on the local full-suite evidence tracker, plus per-check and aggregate commit statuses wherever the token may write them (some sandboxed GitHub proxies refuse; the tracker comment is the record every environment can produce).
   This works around unaffordable CI minutes: if CI gets cheap enough, dispatch it more often and shrink the stand-in.
 - **The post-merge review pass** (`.forge/post-merge-review.md`), which it orchestrates and delegates to review-tier sub-agents.
 - **The queue sweep** (`.agents/skills/queue-sweep/SKILL.md`), a daily report-only check for work that fell between threads.
@@ -14,7 +15,7 @@ Its procedure is `.agents/skills/watch-main-ci/SKILL.md`; this file states what 
 ## A verified branch
 
 A `green` branch tracks the newest commit a full pass has verified, moving only forward, by an ordinary non-force push, after a clean pass.
-Anyone needing a verified point to pin to rather than a red `main` uses `green`, and a release tags `green` by default.
+Anyone needing a verified point to pin to rather than a red `main` uses `green`, and a release tags `clean-green`'s tip (SDLC-111).
 
 ## Escalation
 

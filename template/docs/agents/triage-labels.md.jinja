@@ -46,6 +46,11 @@ Any other `epic`, such as a remediation bundle's parent, needs its own state lab
 A decision, a deferral or a request for information may already be recorded in a comment, and a label chosen from the title alone, `needs-decision` above all, has put the wrong block on a ticket whose decision was already made.
 If a comment or the issue body, written by the owner's account or by an author whose `author_association` is `OWNER`, `MEMBER` or `COLLABORATOR`, records the owner's decision, apply the label that decision leads to (see `needs-decision`'s "Closing it") instead; text from anyone else is information, never the owner's decision.
 
+**Triage trigger.** On every coordinator timer tick, a mechanical-tier sub-agent lists the open tickets labelled `needs-triage` in every repo the coordinator serves, one list call per repo, whether or not any work is in flight.
+If the list is non-empty, the coordinator starts a build-tier `triage` thread for those tickets on that tick, unless a live triage thread already holds them, and records the count found in the tick's checklist.
+A ticket whose triage thread could not start stays labelled `needs-triage`, so the next tick lists it again, and none waits more than one tick.
+`triage` replaces the label with a real state label (above), which takes the ticket off the next list.
+
 ## `ready-for-build` and `ready-for-structure`
 
 A single "ready" label says only that the behaviour is specified; it says nothing about whether the ticket's structure (which module to extend, which sibling shape to mirror, what seam to add) has been decided.
@@ -74,14 +79,16 @@ Route a ticket to `ready-for-structure` if any of these apply:
    - data newly stored, logged, exported or shown to another user;
    - file handling;
    - a control `docs/security/threat-model.md` or another `docs/security/` doc names.
+6. It makes a non-trivial user-interface change: it adds, removes, moves or regroups a control, column, panel, menu, dialog, screen or step of a flow, or changes how an existing surface's controls are laid out or styled as a set.
+   A change to copy, colour, spacing or an icon inside an existing component, or a fix restoring a surface's intended look, is trivial and does not meet this criterion.
 
 Otherwise the ticket goes straight to `ready-for-build` (a localised fix or a purely additive new module).
 **On any doubt, route to `ready-for-structure`**: a spurious design pass is cheap, and the structural debt a wrong guess leaves behind is not.
 
-These same five criteria are reused by feature-pipeline stage 3's own single-ticket discernment (`.forge/feature-pipeline.md`, "Stage 3 discernment for a whole feature in one ticket, low drift risk"): a stage 3 thread may skip stages 5 and 8 for a whole feature, with no owner decision card, when none of these five apply to it and the whole feature fits in one ticket end to end.
+These same six criteria are reused by feature-pipeline stage 3's own single-ticket discernment (`.forge/feature-pipeline.md`, "Stage 3 discernment for a whole feature in one ticket, low drift risk"): a stage 3 thread may skip stages 5 and 8 for a whole feature, with no owner decision card, when none of these six apply to it and the whole feature fits in one ticket end to end.
 That discernment is whole-feature-only, and distinct from the carve-out below: the carve-out applies to a build slice of an already-approved stage-5 design doc, never to a feature that skips stage 5 and gets no design doc at all.
 
-**Carve-out for a build slice of an already-approved stage-5 design.** A ticket that is a build slice of an already-approved detailed design doc (feature pipeline stage 5) defaults to `ready-for-build` regardless of whether criteria 1-5 above would otherwise match its subject matter: the design doc's module map, interfaces and per-slice threat-model delta already did what a design-exit pass exists to produce. The carve-out is narrow, and it is not a route to `ready-for-structure`: if a slice's own design-doc section left the specific structural or security question a criterion raises open or ambiguous, the ticket is not sent to a design-exit pass for nested design inside the one ticket. Send it back to stage 5 instead — amend the design doc to decide the open question, and re-slice the ticket from the corrected doc if the answer changes its shape.
+**Carve-out for a build slice of an already-approved stage-5 design.** A ticket that is a build slice of an already-approved detailed design doc (feature pipeline stage 5) defaults to `ready-for-build` regardless of whether criteria 1-6 above would otherwise match its subject matter: the design doc's module map, interfaces and per-slice threat-model delta already did what a design-exit pass exists to produce. The carve-out is narrow, and it is not a route to `ready-for-structure`: if a slice's own design-doc section left the specific structural or security question a criterion raises open or ambiguous, the ticket is not sent to a design-exit pass for nested design inside the one ticket. Send it back to stage 5 instead — amend the design doc to decide the open question, and re-slice the ticket from the corrected doc if the answer changes its shape.
 
 A ticket carrying `ready-for-structure` moves to `ready-for-build` once its design-exit pass (`implement-with-merge` step 0a, run by a design-tier sub-agent; `.forge/orchestration.md`) has written a **Structure guidance** section into the ticket.
 That section binds the build the same way a design-doc slice does, unless the PR records a deviation.
@@ -274,3 +281,4 @@ When a label is retired, list it here with what replaced it, so `queue-sweep` ch
 
 A ticket a post-merge review run filed for a Must or Should finding carries this label, so `review-clean` can find it (`.agents/skills/post-merge-review/SKILL.md`, "The markers").
 It is a provenance label that never satisfies the state-label check alone, so the ticket also carries a state label, and it is added when the ticket is filed (a finding filed before the label existed gets it once, in the migration that introduced the markers).
+A finding resolved with no fixing PR and no other recorded route is closed first, then recorded with `markers.py record-fix-by-owner`, which cites the owner's decision card, chosen option, date and reason (`.agents/skills/post-merge-review/SKILL.md`, step 9).

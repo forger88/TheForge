@@ -4,7 +4,7 @@
 
 Do not manually trigger or re-run CI workflows (a manual dispatch, a re-run of a failed run) unless the owner explicitly says to.
 CI minutes are expensive, and the Main Health thread already watches `main` and reports a red build.
-Every check workflow under `.github/workflows/` is triggered by manual dispatch only.
+Every check workflow under `.github/workflows/` is triggered by manual dispatch only, except `review-gate-check.yml`, which runs on every pull request because it reads only the PR's body and changed-file list.
 
 Two exceptions belong to the Main Health thread alone, and cover no other agent and no extra run:
 
@@ -14,6 +14,8 @@ Two exceptions belong to the Main Health thread alone, and cover no other agent 
 The gap between passes has no real-CI signal, so `scripts/local-full-suite.sh` is this project's own local stand-in for it: project-owned, not generated, and its purpose, schedule and evidence format (`watch-main-ci`'s Routine 2) are a stage 0 task, not something left for Main Health to notice is missing.
 When the stand-in's name or publish switch differs from the defaults, stage 0 sets the `local_full_suite_script`/`local_full_suite_publish_var` answers the same way as `coverage_floor` below (`copier update --trust --defaults --skip-tasks --vcs-ref <_commit> --data local_full_suite_script=<path> --data local_full_suite_publish_var=<VAR>`), rather than hand-editing `watch-main-ci`'s table row.
 A change of answer that leaves `_commit` where it is also rebuilds the manifest, with `python3 scripts/bootstrap.py --refresh-manifest` under a `### `forge-manifest.json`` entry in `docs/forge-overrides.md`, because the overrides-log check fails a manifest that records other answers.
+
+The project's CI mode is the owner's decision, set at stage 0 and changed the same way: `copier update --trust --defaults --skip-tasks --vcs-ref <_commit> --data ci_mode=<actions|local>`, with the manifest rebuild above.
 
 ## A ticket's own checks (Default)
 
@@ -36,7 +38,7 @@ A coverage regression on `main` is a gate outage for everyone else's PRs, not a 
 ## Lint is enforced by the pre-commit hook, not CI
 
 The git pre-commit hook (`.pre-commit-config.yaml`) is the real lint gate.
-Install it once per clone with `pre-commit install --install-hooks` (the session-start hook does this where the harness runs it), and check it is installed (`test -f .git/hooks/pre-commit`) before assuming it ran.
+Install it once per clone with `pre-commit install --install-hooks` (the session-start hook does this where the harness runs it), and check it is installed (`test -f "$(git rev-parse --git-path hooks/pre-commit)"`, which also works in a linked worktree, where `.git` is a file) before assuming it ran.
 Never commit with `--no-verify` to get past it: fix what it flags.
 
 A hook makes no network call (Default): one that compares against the default branch reads the `origin/main` ref already in the clone (`git show origin/main:<path>`), and skips with a one-line note when that ref is absent.

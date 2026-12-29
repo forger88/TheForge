@@ -46,7 +46,7 @@ Each row's commit is the upstream commit the copy was taken from, or the closest
 | `resolving-merge-conflicts` | `skills/engineering/resolving-merge-conflicts/SKILL.md` | `321658273c`, 2026-08-19 | No |
 | `retro` | `skills/in-progress/retro/SKILL.md` | `0243b6ec4c`, 2026-09-15 | Yes: source-note wording only |
 | `scaffold-exercises` | `skills/misc/scaffold-exercises/SKILL.md` | `62f43a1817`, 2026-04-28 | No |
-| `setup-matt-pocock-skills` | `skills/engineering/setup-matt-pocock-skills/SKILL.md` | `5c89081d4b`, 2026-08-19 | Yes: notes it runs alongside `scripts/bootstrap.py` rather than replacing or being replaced by it; added a "pulling in an upstream skill by hand" section; keeps an existing `triage-labels.md` rather than recreating one; de-numbered an illustrative tracker reference |
+| `setup-matt-pocock-skills` | `skills/engineering/setup-matt-pocock-skills/SKILL.md` | `5c89081d4b`, 2026-08-19 | Yes: notes it runs alongside `scripts/bootstrap.py` rather than replacing or being replaced by it; added a "pulling in an upstream skill by hand" section; keeps an existing `triage-labels.md` rather than recreating one, without listing a TheForge project's labels; de-numbered an illustrative tracker reference |
 | `setup-pre-commit` | `skills/misc/setup-pre-commit/SKILL.md` | `321658273c`, 2026-08-19 | No |
 | `setup-ts-deep-modules` | `skills/in-progress/setup-ts-deep-modules/SKILL.md` | `321658273c`, 2026-08-19 | Yes: source-note wording only |
 | `tdd` | `skills/engineering/tdd/SKILL.md` | `321658273c`, 2026-08-19 | Yes: a guard-removal-blind anti-pattern and a guard-removal verification section; golden, snapshot and overspecified test guidance |

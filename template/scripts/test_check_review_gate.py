@@ -1327,6 +1327,68 @@ class StrongTierNeedsAMatchingModel(unittest.TestCase):
         self.assertEqual(len(run(standards=entry("a1b2", "design-tier", "Beta 5.5"), spec=entry("c3d4", "build-tier", None), models=remapped)), 1)
 
 
+class FullGateSelfReviewIsNotMechanicalTier(unittest.TestCase):
+    AFTER = date(2027, 1, 3)
+    MARK = "mechanical-tier performer"
+
+    def graded(self, selfreview: str, paths: list[str] = CODE, today: date = AFTER) -> str:
+        return " ".join(check_review_gate.check(body(GOOD_STANDARDS, GOOD_SPEC, selfreview), paths, MODELS, today))
+
+    def test_a_mechanical_tier_word_fails_on_a_full_gate_pr(self) -> None:
+        self.assertIn(self.MARK, self.graded("builder's own, mechanical-tier -- covered all parts; no findings"))
+
+    def test_a_mechanical_only_family_fails_beside_a_build_tier_claim(self) -> None:
+        self.assertIn(self.MARK, self.graded("builder's own, build-tier, Gamma 5.5 -- covered all parts; no findings"))
+
+    def test_a_family_name_with_regex_metacharacters_is_matched_literally(self) -> None:
+        models = check_review_gate.parse_tier_models("Acme-2.0 for mechanical-tier, Beta for build-tier.")
+        own = "builder's own, build-tier, {} -- covered all parts; no findings"
+        flagged = check_review_gate.check(body(GOOD_STANDARDS, GOOD_SPEC, own.format("acme-2.0")), CODE, models, self.AFTER)
+        clear = check_review_gate.check(body(GOOD_STANDARDS, GOOD_SPEC, own.format("acme-2x0")), CODE, models, self.AFTER)
+        self.assertIn(self.MARK, " ".join(flagged))
+        self.assertNotIn(self.MARK, " ".join(clear))
+
+    def test_a_model_without_a_tier_or_family_and_a_missing_tiers_file_are_not_flagged(self) -> None:
+        self.assertNotIn(self.MARK, self.graded("builder's own, build-tier, Delta 5.5 -- covered all parts; no findings"))
+        self.assertNotIn(
+            self.MARK,
+            " ".join(check_review_gate.check(body(GOOD_STANDARDS, GOOD_SPEC, GOOD_SELF), CODE, {}, self.AFTER)),
+        )
+
+    def test_only_a_slot_that_is_mechanical_alone_is_flagged(self) -> None:
+        models = check_review_gate.parse_tier_models("Gamma for mechanical-tier, Beta for build-tier, Dual for build-tier and mechanical-tier.")
+
+        def flag(text: str) -> str | None:
+            return check_review_gate.tier_failure("Self-review", text, models, True)
+
+        self.assertIsNotNone(flag("builder's own, build-tier, Gamma 5.5 -- x"))
+        self.assertIsNone(flag("builder's own, build-tier, Gamma 5.5 and Beta 5.5 -- x"))
+        self.assertIsNone(flag("builder's own, build-tier, Dual 5.5 -- x"))
+
+    def test_a_slot_naming_another_tier_beside_mechanical_is_not_flagged(self) -> None:
+        self.assertNotIn(self.MARK, self.graded("builder's own, build-tier and mechanical-tier -- covered all parts; no findings"))
+
+    def test_no_tiers_mapping_still_grades_the_tier_word(self) -> None:
+        self.assertIsNone(check_review_gate.tier_failure("Self-review", GOOD_SELF, None, True))
+        self.assertIn(self.MARK, check_review_gate.tier_failure("Self-review", "builder's own, mechanical-tier -- x", None, True))
+
+    def test_build_tier_is_not_flagged(self) -> None:
+        self.assertNotIn(self.MARK, self.graded(GOOD_SELF))
+        self.assertNotIn(self.MARK, self.graded("builder's own, build-tier, Beta 5.5 -- covered all parts; no findings"))
+
+    def test_only_the_self_review_entry_is_graded(self) -> None:
+        for slot in (entry("a1b2", "mechanical-tier", "Gamma 5.5"), entry("a1b2", "build-tier", "Gamma 5.5")):
+            with self.subTest(slot=slot):
+                failures = check_review_gate.check(body(slot, GOOD_SPEC, GOOD_SELF), CODE, MODELS, self.AFTER)
+                self.assertNotIn(self.MARK, " ".join(failures))
+
+    def test_the_light_gate_and_dates_before_switch_on_are_not_graded(self) -> None:
+        own = "builder's own, mechanical-tier -- covered all parts; no findings"
+        self.assertNotIn(self.MARK, self.graded(own, today=date(2027, 1, 2)))
+        failures = check_review_gate.check(body(LIGHT_NA, LIGHT_NA, own), ["docs/notes.md"], MODELS, self.AFTER)
+        self.assertNotIn(self.MARK, " ".join(failures))
+
+
 class FamilyNamesAreLiteral(unittest.TestCase):
     def test_a_family_name_with_regex_metacharacters_is_matched_literally(self) -> None:
         models = check_review_gate.parse_tier_models("Acme-2.0 for build-tier.")
